@@ -8,16 +8,33 @@ const serverRoot = path.resolve(__dirname, '../..');
 
 dotenv.config({ path: path.join(serverRoot, '.env') });
 
+const dataDir = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.join(serverRoot, 'data');
+
+export function parseAllowedOrigins(rawOrigin = 'http://localhost:5173') {
+  return String(rawOrigin || '')
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+const rawClientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const clientOrigins = parseAllowedOrigins(rawClientOrigin);
+
 export const config = {
+  isProd: process.env.NODE_ENV === 'production',
   port: Number(process.env.PORT) || 5000,
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+  clientOrigin: clientOrigins[0] || 'http://localhost:5173',
+  clientOrigins,
+  dataDir,
   growwBaseUrl: process.env.GROWW_BASE_URL || 'https://api.groww.in/v1',
   growwApiVersion: process.env.GROWW_API_VERSION || '1.0',
   mongoUri: process.env.MONGO_URI || '',
   sheet: {
     deploymentId: process.env.SHEET_DEPLOYMENT_ID || '',
     webUrl: process.env.SHEET_WEB_URL || '',
-    dataFile: path.join(serverRoot, 'data', 'sheet-data.json'),
+    dataFile: path.join(dataDir, 'sheet-data.json'),
   },
   initialAuth: {
     mode: process.env.GROWW_AUTH_MODE || 'totp',
@@ -31,7 +48,7 @@ export const config = {
     model: process.env.AI_MODEL || '',
   },
   clientAuth: {
-    dataFile: path.join(serverRoot, 'data', 'client-users.json'),
+    dataFile: path.join(dataDir, 'client-users.json'),
     secret: process.env.CLIENT_AUTH_SECRET || '',
     tokenTtlMs: Number(process.env.CLIENT_TOKEN_TTL_MS) || 7 * 24 * 60 * 60 * 1000,
   },

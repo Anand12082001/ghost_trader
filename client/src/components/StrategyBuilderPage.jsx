@@ -620,16 +620,16 @@ export default function StrategyBuilderPage() {
               e.preventDefault();
               loadSymbolChain(symbolInput);
             }}
-            className="flex flex-wrap items-center gap-2"
+            className="flex w-full flex-wrap items-center gap-2 lg:w-auto"
           >
-            <div className="relative">
+            <div className="relative min-w-[170px] flex-1 sm:flex-initial">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={symbolInput}
                 onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
                 placeholder="NIFTY, CRUDEOIL, GOLDM..."
-                className="w-48 rounded-xl border border-blue-400/25 bg-[#040714] py-2 pr-3 pl-8 text-xs font-bold text-white uppercase focus:border-cyan-400/60 focus:outline-none"
+                className="w-full rounded-xl border border-blue-400/25 bg-[#040714] py-2 pr-3 pl-8 text-xs font-bold text-white uppercase focus:border-cyan-400/60 focus:outline-none sm:w-48"
               />
             </div>
             <button

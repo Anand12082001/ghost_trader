@@ -1,5 +1,15 @@
 const CLIENT_TOKEN_STORAGE_KEY = 'gt_client_token';
 
+export const API_BASE_URL = String(import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+export function resolveApiUrl(url) {
+  if (!url || /^https?:\/\//i.test(url)) return url;
+  if (!API_BASE_URL) return url;
+  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
 export function getClientToken() {
   try {
     return localStorage.getItem(CLIENT_TOKEN_STORAGE_KEY) || '';
@@ -22,7 +32,7 @@ export function setClientToken(token) {
 
 async function apiFetch(url, options = {}) {
   const token = getClientToken();
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     cache: 'no-store',
     credentials: 'include',
     headers: {

@@ -35,7 +35,8 @@ import {
   detectIndexSuddenMove,
   evaluateFastMovingStocks,
 } from '../src/services/liveMomentumMonitorService.js';
-import { createClientAuthService } from '../src/services/clientAuthService.js';
+import { createClientAuthService, setClientSessionCookie } from '../src/services/clientAuthService.js';
+import { parseAllowedOrigins } from '../src/config/env.js';
 import {
   calculateGannSquareOf9,
   evaluateStockGannEntry,
@@ -3161,4 +3162,28 @@ test('33. strict Google Mail OTP refuses signup when Gmail SMTP is unconfigured 
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('34. deployment config normalizes multi-origin CORS lists and cross-site HTTPS cookies', () => {
+  assert.deepEqual(
+    parseAllowedOrigins('https://ghost-trader.netlify.app/, http://localhost:5173/ , '),
+    ['https://ghost-trader.netlify.app', 'http://localhost:5173']
+  );
+
+  const headers = {};
+  const mockRes = {
+    setHeader(name, value) {
+      headers[name] = value;
+    },
+  };
+
+  setClientSessionCookie(mockRes, 'sample-token', 60_000, { headers: {} });
+  assert.match(headers['Set-Cookie'], /SameSite=Lax/);
+  assert.doesNotMatch(headers['Set-Cookie'], /SameSite=None/);
+
+  setClientSessionCookie(mockRes, 'sample-token', 60_000, {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  assert.match(headers['Set-Cookie'], /SameSite=None; Secure/);
+});
+
 

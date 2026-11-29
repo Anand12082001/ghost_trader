@@ -1,6 +1,21 @@
 @import "tailwindcss";
 
 :root,
+[data-theme="royal-violet"] {
+  --gt-bg: #070414;
+  --gt-panel-bg: linear-gradient(160deg, rgba(24, 14, 48, 0.72) 0%, rgba(12, 7, 26, 0.8) 100%);
+  --gt-panel-border: rgba(192, 132, 252, 0.22);
+  --gt-glow-bg: linear-gradient(160deg, rgba(33, 18, 66, 0.78) 0%, rgba(15, 8, 34, 0.85) 100%);
+  --gt-glow-border: rgba(232, 121, 249, 0.38);
+  --gt-glow-shadow: rgba(168, 85, 247, 0.4);
+  --gt-btn-bg: linear-gradient(135deg, #7c3aed 0%, #a855f7 52%, #ec4899 100%);
+  --gt-btn-shadow: rgba(168, 85, 247, 0.58);
+  --gt-banner-bg: linear-gradient(125deg, #1b0b3b 0%, #7e22ce 52%, #db2777 100%);
+  --gt-tilt-shadow: rgba(232, 121, 249, 0.28);
+  --gt-thumb: #4c1d95;
+  --gt-thumb-hover: #a855f7;
+}
+
 [data-theme="emerald-gold"] {
   --gt-bg: #030c0a;
   --gt-panel-bg: linear-gradient(160deg, rgba(8, 28, 22, 0.72) 0%, rgba(4, 16, 13, 0.8) 100%);
@@ -31,21 +46,6 @@
   --gt-thumb-hover: #f43f5e;
 }
 
-[data-theme="royal-violet"] {
-  --gt-bg: #070414;
-  --gt-panel-bg: linear-gradient(160deg, rgba(24, 14, 48, 0.72) 0%, rgba(12, 7, 26, 0.8) 100%);
-  --gt-panel-border: rgba(192, 132, 252, 0.22);
-  --gt-glow-bg: linear-gradient(160deg, rgba(33, 18, 66, 0.78) 0%, rgba(15, 8, 34, 0.85) 100%);
-  --gt-glow-border: rgba(232, 121, 249, 0.38);
-  --gt-glow-shadow: rgba(168, 85, 247, 0.4);
-  --gt-btn-bg: linear-gradient(135deg, #7c3aed 0%, #a855f7 52%, #ec4899 100%);
-  --gt-btn-shadow: rgba(168, 85, 247, 0.58);
-  --gt-banner-bg: linear-gradient(125deg, #1b0b3b 0%, #7e22ce 52%, #db2777 100%);
-  --gt-tilt-shadow: rgba(232, 121, 249, 0.28);
-  --gt-thumb: #4c1d95;
-  --gt-thumb-hover: #a855f7;
-}
-
 [data-theme="electric-blue"] {
   --gt-bg: #040714;
   --gt-panel-bg: linear-gradient(160deg, rgba(13, 21, 48, 0.72) 0%, rgba(7, 12, 30, 0.78) 100%);
@@ -62,6 +62,12 @@
 }
 
 @layer base {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
   body {
     font-family: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
     background-color: var(--gt-bg);
@@ -146,6 +152,12 @@
   box-shadow: 0 24px 55px -18px var(--gt-tilt-shadow);
 }
 
+@media (max-width: 640px) {
+  .card-3d-tilt:hover {
+    transform: none;
+  }
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
@@ -153,7 +165,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #050918;
+  background: var(--gt-bg);
 }
 
 ::-webkit-scrollbar-thumb {

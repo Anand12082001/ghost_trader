@@ -262,7 +262,7 @@ export default function MarketExplorer({
     <div className="space-y-4">
       {/* Search & Quick Select Bar */}
       <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-        <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+        <form onSubmit={handleSearch} className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
           <select
             value={exchange}
             onChange={(e) => setExchange(e.target.value)}
@@ -279,14 +279,14 @@ export default function MarketExplorer({
             <option value="CASH">Stocks (CASH)</option>
             <option value="FNO">F&amp;O</option>
           </select>
-          <div className="relative">
+          <div className="relative min-w-[160px] flex-1 sm:flex-initial">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
             <input
               type="text"
               value={inputSymbol}
               onChange={(e) => setInputSymbol(e.target.value.toUpperCase())}
               placeholder="Search stock (e.g. RELIANCE)"
-              className="w-44 rounded-xl border border-blue-400/20 bg-[#050a1c] py-2 pl-8 pr-3 font-mono text-xs text-slate-100 focus:border-blue-400 focus:outline-none"
+              className="w-full rounded-xl border border-blue-400/20 bg-[#050a1c] py-2 pl-8 pr-3 font-mono text-xs text-slate-100 focus:border-blue-400 focus:outline-none sm:w-44"
             />
           </div>
           <button

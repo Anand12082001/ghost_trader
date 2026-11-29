@@ -52,7 +52,7 @@ import { formatDateTime } from './utils/formatters.js';
 export default function App() {
   const [bgTheme, setBgTheme] = useState(() => {
     try {
-      const saved = localStorage.getItem('gt_bg_theme');
+      const saved = localStorage.getItem('gt_bg_theme_v2');
       if (THEME_PRESETS.some((t) => t.id === saved)) return saved;
     } catch {
       // ignore storage errors
@@ -64,7 +64,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', bgTheme);
     try {
-      localStorage.setItem('gt_bg_theme', bgTheme);
+      localStorage.setItem('gt_bg_theme_v2', bgTheme);
     } catch {
       // ignore
     }
@@ -321,12 +321,12 @@ export default function App() {
       {/* Sticky 2-Tier Header: Top Utility Bar + Aligned Horizontal Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-black/55 backdrop-blur-xl">
         {/* Row 1: Brand Identity + Theme & Auth Controls */}
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => handleTabSelect('overview')}
-              className="h-10 w-10 overflow-hidden rounded-xl border border-emerald-400/35 bg-black/60 shadow-[0_0_22px_rgba(16,185,129,0.3)] transition hover:scale-[1.03]"
+              className="h-9 w-9 shrink-0 overflow-hidden rounded-xl border border-emerald-400/35 bg-black/60 shadow-[0_0_22px_rgba(16,185,129,0.3)] transition hover:scale-[1.03] sm:h-10 sm:w-10"
             >
               <img
                 src="/logos/ghost-trader-candlestick.jpg"
@@ -334,14 +334,16 @@ export default function App() {
                 className="h-full w-full object-cover"
               />
             </button>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-white">Ghost Trader</h1>
-                <span className="rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <h1 className="truncate text-sm font-extrabold tracking-tight text-white sm:text-base">
+                  Ghost Trader
+                </h1>
+                <span className="hidden rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 uppercase min-[420px]:inline-block">
                   Pro Console
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="max-w-[165px] truncate text-[10px] text-slate-400 sm:max-w-none sm:text-[11px]">
                 {dashboard?.fetchedAt
                   ? `MONEY synced ${formatDateTime(dashboard.fetchedAt)}`
                   : isAdmin
@@ -352,7 +354,7 @@ export default function App() {
           </div>
 
           {/* Right Action Controls */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             {/* Interactive 3D Theme Selector */}
             <div className="relative">
               <button
@@ -368,7 +370,7 @@ export default function App() {
               </button>
 
               {showThemeMenu && (
-                <div className="glass-panel-glow absolute right-0 z-50 mt-2 w-60 rounded-2xl p-2 shadow-2xl">
+                <div className="glass-panel-glow absolute right-0 z-50 mt-2 w-[min(85vw,15rem)] rounded-2xl p-2 shadow-2xl">
                   <div className="px-2 py-1 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                     Select 3D Theme
                   </div>
@@ -411,7 +413,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openClientAuth('login')}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25"
+                  className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 transition hover:bg-cyan-500/25 sm:gap-1.5 sm:px-3 sm:text-xs"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   Login
@@ -420,7 +422,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openClientAuth('signup')}
-                  className="btn-electric inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white transition"
+                  className="btn-electric inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold text-white transition sm:gap-1.5 sm:px-3.5 sm:text-xs"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
                   Sign Up
@@ -444,8 +446,8 @@ export default function App() {
                       : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
                   }`}
                 >
-                  <UserCheck className="h-3.5 w-3.5" />
-                  <span>{clientUser.name}</span>
+                  <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="max-w-[120px] truncate sm:max-w-none">{clientUser.name}</span>
                   <span className="hidden md:inline opacity-80">
                     · {isAdmin ? 'ADMIN' : `${clientUser.location} · ${clientUser.tradingExperience}`}
                   </span>
@@ -572,39 +574,6 @@ export default function App() {
         {errorMsg && (
           <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
             {errorMsg}
-          </div>
-        )}
-
-        {/* Client Auth Modal (Login / Sign Up + Email OTP / Forgot Password) */}
-        {clientAuthModal.open && (
-          <ClientAuthModal
-            initialMode={clientAuthModal.mode}
-            reason={clientAuthModal.reason}
-            onClose={() =>
-              setClientAuthModal({ open: false, mode: 'login', nextTab: null, reason: '' })
-            }
-            onAuthenticated={handleClientAuthenticated}
-          />
-        )}
-
-        {/* Broker API Settings Modal */}
-        {clientUser && showAuthModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#020510]/85 p-4 backdrop-blur-md">
-            <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto">
-              <AuthPanel
-                authStatus={authStatus}
-                isSamplePreview={isSamplePreview}
-                onToggleSamplePreview={handleToggleSamplePreview}
-                onClose={() => setShowAuthModal(false)}
-                onConnected={async () => {
-                  setShowAuthModal(false);
-                  await loadData(false);
-                }}
-                onDisconnected={async () => {
-                  await loadData(false);
-                }}
-              />
-            </div>
           </div>
         )}
 
@@ -757,7 +726,7 @@ export default function App() {
       {clientUser && activeTab !== 'ai' && (
         <>
           {showAiDrawer && (
-            <div className="fixed right-4 bottom-20 z-40 w-[min(94vw,460px)] shadow-2xl">
+            <div className="fixed right-3 bottom-16 z-40 w-[calc(100vw-1.5rem)] max-w-[460px] shadow-2xl sm:right-5 sm:bottom-20 sm:w-[min(94vw,460px)]">
               <div className="mb-2 flex justify-end">
                 <button
                   type="button"
@@ -783,12 +752,51 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowAiDrawer((v) => !v)}
-            className="btn-electric fixed right-5 bottom-5 z-40 inline-flex items-center gap-2 rounded-full px-4 py-3 text-xs font-extrabold text-white shadow-xl"
+            className="btn-electric fixed right-3 bottom-3 z-40 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[11px] font-extrabold text-white shadow-xl sm:right-5 sm:bottom-5 sm:gap-2 sm:px-4 sm:py-3 sm:text-xs"
           >
-            <Bot className="h-4 w-4" />
-            {showAiDrawer ? 'Hide OK JAANU' : 'Ask OK JAANU'}
+            <Bot className="h-4 w-4 shrink-0" />
+            <span className="sm:hidden">{showAiDrawer ? 'Hide AI' : 'OK JAANU'}</span>
+            <span className="hidden sm:inline">{showAiDrawer ? 'Hide OK JAANU' : 'Ask OK JAANU'}</span>
           </button>
         </>
+      )}
+
+      {/* Client Auth Modal (Login / Sign Up + OTP / Forgot Password) rendered above all stacking contexts */}
+      {clientAuthModal.open && (
+        <ClientAuthModal
+          initialMode={clientAuthModal.mode}
+          reason={clientAuthModal.reason}
+          onClose={() =>
+            setClientAuthModal({ open: false, mode: 'login', nextTab: null, reason: '' })
+          }
+          onAuthenticated={handleClientAuthenticated}
+        />
+      )}
+
+      {/* Broker API Settings Modal */}
+      {clientUser && showAuthModal && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowAuthModal(false);
+          }}
+          className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-[#020510]/85 p-3 backdrop-blur-md sm:items-center sm:p-5"
+        >
+          <div className="my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl overflow-y-auto sm:max-h-[90dvh]">
+            <AuthPanel
+              authStatus={authStatus}
+              isSamplePreview={isSamplePreview}
+              onToggleSamplePreview={handleToggleSamplePreview}
+              onClose={() => setShowAuthModal(false)}
+              onConnected={async () => {
+                setShowAuthModal(false);
+                await loadData(false);
+              }}
+              onDisconnected={async () => {
+                await loadData(false);
+              }}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

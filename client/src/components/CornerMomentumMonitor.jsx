@@ -18,9 +18,9 @@ import {
 import { api } from '../services/api.js';
 
 const CORNER_OPTIONS = [
-  { id: 'top-right', label: 'Top-Right', containerClass: 'top-20 right-4 items-end' },
-  { id: 'top-left', label: 'Top-Left', containerClass: 'top-20 left-4 items-start' },
-  { id: 'bottom-left', label: 'Bottom-Left', containerClass: 'bottom-20 left-4 items-start' },
+  { id: 'top-right', label: 'Top-Right', containerClass: 'top-28 right-3 sm:top-20 sm:right-4 items-end' },
+  { id: 'top-left', label: 'Top-Left', containerClass: 'top-28 left-3 sm:top-20 sm:left-4 items-start' },
+  { id: 'bottom-left', label: 'Bottom-Left', containerClass: 'bottom-16 left-3 sm:bottom-20 sm:left-4 items-start' },
 ];
 
 function playAlertTone(isIndexSpike) {
@@ -453,9 +453,9 @@ export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
       <button
         type="button"
         onClick={() => setDrawerOpen((prev) => !prev)}
-        className="fixed bottom-5 left-5 z-40 inline-flex items-center gap-2.5 rounded-2xl border border-emerald-400/35 bg-slate-950/90 px-3.5 py-2.5 text-left text-xs font-bold text-white shadow-[0_12px_36px_rgba(2,6,23,0.7)] backdrop-blur-xl transition-all hover:border-emerald-400/70 hover:bg-slate-900"
+        className="fixed bottom-3 left-3 z-40 inline-flex items-center gap-2 rounded-2xl border border-emerald-400/35 bg-slate-950/90 px-2.5 py-2 text-left text-[11px] font-bold text-white shadow-[0_12px_36px_rgba(2,6,23,0.7)] backdrop-blur-xl transition-all hover:border-emerald-400/70 hover:bg-slate-900 sm:bottom-5 sm:left-5 sm:gap-2.5 sm:px-3.5 sm:py-2.5 sm:text-xs"
       >
-        <span className="relative flex h-2.5 w-2.5">
+        <span className="relative flex h-2.5 w-2.5 shrink-0">
           {!stats.paused && (
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
           )}
@@ -467,13 +467,14 @@ export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
         </span>
         <div>
           <div className="flex items-center gap-1.5">
-            <span>Live Radar</span>
+            <span>Radar</span>
+            <span className="hidden sm:inline">Live</span>
             <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
               {activatedStocks.length} Fast
             </span>
           </div>
           {niftyQuote && (
-            <div className="mt-0.5 flex items-center gap-2 text-[10px] font-medium text-slate-300">
+            <div className="mt-0.5 hidden items-center gap-2 text-[10px] font-medium text-slate-300 sm:flex">
               <span>
                 NIFTY{' '}
                 <strong className={niftyQuote.dayChangePct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
@@ -482,7 +483,7 @@ export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
                 </strong>
               </span>
               {bankQuote && (
-                <span className="hidden sm:inline">
+                <span>
                   · BN{' '}
                   <strong className={bankQuote.dayChangePct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
                     {bankQuote.ltp}
@@ -496,7 +497,7 @@ export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
 
       {/* Expandable Live Fast-Movers Radar Drawer */}
       {drawerOpen && (
-        <div className="fixed bottom-20 left-5 z-40 flex max-h-[78vh] w-[calc(100vw-2.5rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border border-emerald-400/30 bg-slate-950/95 shadow-[0_24px_80px_rgba(2,6,23,0.9)] backdrop-blur-xl">
+        <div className="fixed bottom-16 left-3 z-40 flex max-h-[74vh] w-[calc(100vw-1.5rem)] max-w-[440px] flex-col overflow-hidden rounded-2xl border border-emerald-400/30 bg-slate-950/95 shadow-[0_24px_80px_rgba(2,6,23,0.9)] backdrop-blur-xl sm:bottom-20 sm:left-5 sm:max-h-[78vh] sm:w-[calc(100vw-2.5rem)]">
           {/* Header */}
           <div className="border-b border-white/10 bg-gradient-to-r from-emerald-950/70 via-slate-950 to-slate-950 px-4 py-3">
             <div className="flex items-center justify-between gap-2">

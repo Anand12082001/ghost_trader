@@ -21,10 +21,22 @@ export function createApp({
   enforceClientAuth = false,
 } = {}) {
   const app = express();
+  app.set('trust proxy', 1);
+
+  const allowedOrigins = config.clientOrigins?.length
+    ? config.clientOrigins
+    : [String(config.clientOrigin || 'http://localhost:5173').replace(/\/+$/, '')];
 
   app.use(
     cors({
-      origin: config.clientOrigin,
+      origin(origin, callback) {
+        if (!origin) return callback(null, true);
+        const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
+        if (allowedOrigins.includes('*') || allowedOrigins.includes(normalizedOrigin)) {
+          return callback(null, true);
+        }
+        return callback(new Error(`Origin ${origin} not allowed by CORS`));
+      },
       credentials: true,
     })
   );

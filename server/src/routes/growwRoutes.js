@@ -148,7 +148,7 @@ export function createGrowwRouter({
   router.post('/client-auth/signup/verify', async (req, res, next) => {
     try {
       const result = await clientAuth.verifySignupOtp(req.body || {});
-      setClientSessionCookie(res, result.token);
+      setClientSessionCookie(res, result.token, undefined, req);
       res.json(result);
     } catch (err) {
       next(err);
@@ -158,7 +158,7 @@ export function createGrowwRouter({
   router.post('/client-auth/login', async (req, res, next) => {
     try {
       const result = await clientAuth.login(req.body || {});
-      setClientSessionCookie(res, result.token);
+      setClientSessionCookie(res, result.token, undefined, req);
       res.json(result);
     } catch (err) {
       next(err);
@@ -177,15 +177,15 @@ export function createGrowwRouter({
   router.post('/client-auth/forgot/reset', async (req, res, next) => {
     try {
       const result = await clientAuth.resetPasswordWithOtp(req.body || {});
-      if (result.token) setClientSessionCookie(res, result.token);
+      if (result.token) setClientSessionCookie(res, result.token, undefined, req);
       res.json(result);
     } catch (err) {
       next(err);
     }
   });
 
-  router.post('/client-auth/logout', (_req, res) => {
-    clearClientSessionCookie(res);
+  router.post('/client-auth/logout', (req, res) => {
+    clearClientSessionCookie(res, req);
     res.json({ ok: true, message: 'Signed out successfully.' });
   });
 

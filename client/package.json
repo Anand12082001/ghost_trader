@@ -9,7 +9,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "ghost-trader": "file:..",
     "lightweight-charts": "^5.3.0",
     "lucide-react": "^1.82.0",
     "react": "^19.3.1",

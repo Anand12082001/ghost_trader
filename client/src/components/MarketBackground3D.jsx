@@ -1,8 +1,19 @@
 import { useEffect, useRef } from 'react';
 
-export const DEFAULT_BG_THEME = 'emerald-gold';
+export const DEFAULT_BG_THEME = 'royal-violet';
 
 export const THEME_PRESETS = [
+  {
+    id: 'royal-violet',
+    name: 'Royal Violet',
+    subtitle: '3D Wave Terrain & Starlight Polyhedron',
+    swatch: 'from-violet-500 via-fuchsia-500 to-amber-300',
+    dotClass: 'bg-violet-400',
+    baseBg: 'bg-[#070414]',
+    auraTop: 'from-violet-600/24 via-fuchsia-500/14 to-transparent',
+    auraMid: 'from-amber-400/14 via-purple-500/12 to-transparent',
+    auraBot: 'from-indigo-700/18 via-pink-500/10 to-transparent',
+  },
   {
     id: 'emerald-gold',
     name: 'Emerald Gold',
@@ -24,17 +35,6 @@ export const THEME_PRESETS = [
     auraTop: 'from-rose-600/22 via-orange-500/12 to-transparent',
     auraMid: 'from-amber-500/16 via-rose-500/12 to-transparent',
     auraBot: 'from-rose-800/18 via-orange-400/10 to-transparent',
-  },
-  {
-    id: 'royal-violet',
-    name: 'Royal Violet',
-    subtitle: '3D Wave Terrain & Starlight Polyhedron',
-    swatch: 'from-violet-500 via-fuchsia-500 to-amber-300',
-    dotClass: 'bg-violet-400',
-    baseBg: 'bg-[#070414]',
-    auraTop: 'from-violet-600/24 via-fuchsia-500/14 to-transparent',
-    auraMid: 'from-amber-400/14 via-purple-500/12 to-transparent',
-    auraBot: 'from-indigo-700/18 via-pink-500/10 to-transparent',
   },
   {
     id: 'electric-blue',
@@ -570,13 +570,13 @@ export default function MarketBackground3D({
       className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-700 ${activePreset.baseBg}`}
     >
       <div
-        className={`animate-aurora-slow absolute -top-36 left-1/4 h-[520px] w-[520px] rounded-full bg-gradient-to-br blur-[120px] ${biasTint}`}
+        className={`animate-aurora-slow absolute -top-28 left-1/4 h-72 w-72 rounded-full bg-gradient-to-br blur-[100px] sm:-top-36 sm:h-[520px] sm:w-[520px] sm:blur-[120px] ${biasTint}`}
       />
       <div
-        className={`animate-aurora-reverse absolute top-1/3 -right-24 h-[460px] w-[460px] rounded-full bg-gradient-to-tl blur-[130px] ${activePreset.auraMid}`}
+        className={`animate-aurora-reverse absolute top-1/3 -right-20 h-64 w-64 rounded-full bg-gradient-to-tl blur-[105px] sm:-right-24 sm:h-[460px] sm:w-[460px] sm:blur-[130px] ${activePreset.auraMid}`}
       />
       <div
-        className={`animate-aurora-slow absolute -bottom-32 left-10 h-[420px] w-[420px] rounded-full bg-gradient-to-tr blur-[120px] ${activePreset.auraBot}`}
+        className={`animate-aurora-slow absolute -bottom-24 left-6 h-60 w-60 rounded-full bg-gradient-to-tr blur-[100px] sm:-bottom-32 sm:left-10 sm:h-[420px] sm:w-[420px] sm:blur-[120px] ${activePreset.auraBot}`}
       />
 
       <canvas ref={canvasRef} className="block h-full w-full" />

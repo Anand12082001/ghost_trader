@@ -206,18 +206,33 @@ export function extractClientTokenFromReq(req) {
   return cookies[CLIENT_COOKIE_NAME] || null;
 }
 
-export function setClientSessionCookie(res, token, maxAgeMs = config.clientAuth.tokenTtlMs) {
+function isCrossSiteSecureReq(req) {
+  if (process.env.NODE_ENV === 'production') return true;
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  return Boolean(req?.secure || proto.includes('https'));
+}
+
+export function setClientSessionCookie(
+  res,
+  token,
+  maxAgeMs = config.clientAuth.tokenTtlMs,
+  req = null
+) {
   const maxAgeSec = Math.max(60, Math.floor(maxAgeMs / 1000));
+  const crossSite = isCrossSiteSecureReq(req);
+  const attrs = crossSite ? 'SameSite=None; Secure' : 'SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${CLIENT_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${maxAgeSec}; SameSite=Lax`
+    `${CLIENT_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${maxAgeSec}; ${attrs}`
   );
 }
 
-export function clearClientSessionCookie(res) {
+export function clearClientSessionCookie(res, req = null) {
+  const crossSite = isCrossSiteSecureReq(req);
+  const attrs = crossSite ? 'SameSite=None; Secure' : 'SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${CLIENT_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`
+    `${CLIENT_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0; ${attrs}`
   );
 }
 

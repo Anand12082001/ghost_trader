@@ -211,29 +211,29 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
                     </div>
                   </div>
 
-                  <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-                    <div className="rounded-lg bg-white/[0.03] px-2.5 py-1.5">
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 text-[11px] tabular-nums min-[420px]:grid-cols-3">
+                    <div className="min-w-0 rounded-lg bg-white/[0.03] px-2.5 py-1.5">
                       <div className="text-slate-400">Total OI (Lots)</div>
-                      <div className="font-bold text-white">{formatNumber(item.totalOi)}</div>
-                      <div className="text-[10px] text-blue-300">
+                      <div className="truncate font-bold text-white">{formatNumber(item.totalOi)}</div>
+                      <div className="truncate text-[10px] text-blue-300">
                         Chg {formatSignedNumber(item.totalOiChange)}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-rose-500/[0.06] px-2.5 py-1.5">
+                    <div className="min-w-0 rounded-lg bg-rose-500/[0.06] px-2.5 py-1.5">
                       <div className="text-rose-300/80">Call OI Chg</div>
-                      <div className="font-bold text-rose-200">
+                      <div className="truncate font-bold text-rose-200">
                         {formatSignedNumber(item.callOiChange)}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="truncate text-[10px] text-slate-400">
                         Res {formatNumber(item.levels?.resistance)}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-emerald-500/[0.06] px-2.5 py-1.5">
+                    <div className="min-w-0 rounded-lg bg-emerald-500/[0.06] px-2.5 py-1.5">
                       <div className="text-emerald-300/80">Put OI Chg</div>
-                      <div className="font-bold text-emerald-200">
+                      <div className="truncate font-bold text-emerald-200">
                         {formatSignedNumber(item.putOiChange)}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="truncate text-[10px] text-slate-400">
                         Sup {formatNumber(item.levels?.support)}
                       </div>
                     </div>
@@ -486,14 +486,14 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 text-xs tabular-nums">
-                      <div className="rounded-xl border border-rose-400/20 bg-rose-500/[0.06] p-2.5">
+                    <div className="grid grid-cols-1 gap-2 text-xs tabular-nums min-[420px]:grid-cols-3">
+                      <div className="min-w-0 rounded-xl border border-rose-400/20 bg-rose-500/[0.06] p-2.5">
                         <div className="text-[10px] font-semibold text-rose-300 uppercase">Call OI</div>
-                        <div className="mt-0.5 font-extrabold text-white">
+                        <div className="mt-0.5 truncate font-extrabold text-white">
                           {formatNumber(callTotal)}
                         </div>
                         <div
-                          className={`mt-0.5 text-[11px] font-bold ${
+                          className={`mt-0.5 truncate text-[11px] font-bold ${
                             callChg >= 0 ? 'text-rose-300' : 'text-emerald-300'
                           }`}
                         >
@@ -501,13 +501,13 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] p-2.5">
+                      <div className="min-w-0 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] p-2.5">
                         <div className="text-[10px] font-semibold text-emerald-300 uppercase">Put OI</div>
-                        <div className="mt-0.5 font-extrabold text-white">
+                        <div className="mt-0.5 truncate font-extrabold text-white">
                           {formatNumber(putTotal)}
                         </div>
                         <div
-                          className={`mt-0.5 text-[11px] font-bold ${
+                          className={`mt-0.5 truncate text-[11px] font-bold ${
                             putChg >= 0 ? 'text-emerald-300' : 'text-rose-300'
                           }`}
                         >
@@ -515,12 +515,12 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-blue-400/20 bg-blue-500/[0.08] p-2.5">
+                      <div className="min-w-0 rounded-xl border border-blue-400/20 bg-blue-500/[0.08] p-2.5">
                         <div className="text-[10px] font-semibold text-blue-300 uppercase">Total OI</div>
-                        <div className="mt-0.5 font-extrabold text-white">
+                        <div className="mt-0.5 truncate font-extrabold text-white">
                           {formatNumber(combinedTotal)}
                         </div>
-                        <div className="mt-0.5 text-[11px] font-bold text-cyan-300">
+                        <div className="mt-0.5 truncate text-[11px] font-bold text-cyan-300">
                           Chg {formatSignedNumber(totalChg)}
                         </div>
                       </div>
@@ -528,29 +528,29 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
                   </div>
 
                   {/* Key Walls */}
-                  <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-                    <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
+                  <div className="mt-3 grid grid-cols-1 gap-2 text-[11px] tabular-nums min-[420px]:grid-cols-3">
+                    <div className="min-w-0 rounded-lg bg-white/[0.03] px-2.5 py-2">
                       <div className="text-slate-400">Support Wall</div>
-                      <div className="font-bold text-emerald-300">
+                      <div className="truncate font-bold text-emerald-300">
                         {formatNumber(item.levels?.support)}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="truncate text-[10px] text-slate-400">
                         Fresh: {formatNumber(item.levels?.freshSupport)}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
+                    <div className="min-w-0 rounded-lg bg-white/[0.03] px-2.5 py-2">
                       <div className="text-slate-400">Max Pain</div>
-                      <div className="font-bold text-amber-300">
+                      <div className="truncate font-bold text-amber-300">
                         {formatNumber(item.levels?.maxPain)}
                       </div>
-                      <div className="text-[10px] text-slate-400">Pin Zone</div>
+                      <div className="truncate text-[10px] text-slate-400">Pin Zone</div>
                     </div>
-                    <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
+                    <div className="min-w-0 rounded-lg bg-white/[0.03] px-2.5 py-2">
                       <div className="text-slate-400">Resistance Wall</div>
-                      <div className="font-bold text-rose-300">
+                      <div className="truncate font-bold text-rose-300">
                         {formatNumber(item.levels?.resistance)}
                       </div>
-                      <div className="text-[10px] text-slate-400">
+                      <div className="truncate text-[10px] text-slate-400">
                         Fresh: {formatNumber(item.levels?.freshResistance)}
                       </div>
                     </div>

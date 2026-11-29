@@ -312,7 +312,7 @@ export default function GannSq9Section({ onSelectSymbol = null }) {
                         </span>
                       </div>
 
-                      <div className="mt-2 grid grid-cols-4 gap-2 text-[11px]">
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
                         <div>
                           <div className="text-[9px] text-slate-400">Prev Close</div>
                           <div className="font-bold text-slate-200">{formatINR(item.prevClose)}</div>
@@ -377,7 +377,7 @@ export default function GannSq9Section({ onSelectSymbol = null }) {
                         </span>
                       </div>
 
-                      <div className="mt-2 grid grid-cols-4 gap-2 text-[11px]">
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
                         <div>
                           <div className="text-[9px] text-slate-400">Prev Close</div>
                           <div className="font-bold text-slate-200">{formatINR(item.prevClose)}</div>
@@ -486,21 +486,23 @@ export default function GannSq9Section({ onSelectSymbol = null }) {
               <div className="grid gap-5 lg:grid-cols-12 tabular-nums">
                 <div className="lg:col-span-6">
                   <div className="rounded-xl border border-blue-400/20 bg-[#040714] p-3">
-                    <div className="mb-2 flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-bold text-slate-400 uppercase">
                       <span>7×7 Gann Square of 9 Spiral Matrix</span>
-                      <span className="text-amber-300">Yellow = Ref Price · Green = Buy · Rose = Sell</span>
+                      <span className="text-amber-300">Yellow = Ref · Green = Buy · Rose = Sell</span>
                     </div>
-                    <div className="grid grid-cols-7 gap-1 text-center text-[10px] sm:text-[11px]">
-                      {calcData.grid.flat().map((cell, idx) => (
-                        <div
-                          key={idx}
-                          className={`flex min-h-[34px] items-center justify-center rounded px-1 py-1 ${cellBgClass(
-                            cell
-                          )}`}
-                        >
-                          {cell.value != null ? cell.value.toFixed(2) : ''}
-                        </div>
-                      ))}
+                    <div className="overflow-x-auto pb-1">
+                      <div className="grid min-w-[340px] grid-cols-7 gap-1 text-center text-[10px] sm:text-[11px]">
+                        {calcData.grid.flat().map((cell, idx) => (
+                          <div
+                            key={idx}
+                            className={`flex min-h-[34px] items-center justify-center rounded px-1 py-1 ${cellBgClass(
+                              cell
+                            )}`}
+                          >
+                            {cell.value != null ? cell.value.toFixed(2) : ''}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -544,7 +546,7 @@ export default function GannSq9Section({ onSelectSymbol = null }) {
                     <div className="mb-2 text-[10px] font-bold tracking-wider text-rose-300 uppercase">
                       Resistance 1 – 5
                     </div>
-                    <div className="grid grid-cols-5 gap-1.5 text-center text-[11px]">
+                    <div className="grid grid-cols-2 gap-1.5 text-center text-[11px] min-[420px]:grid-cols-5">
                       {calcData.resistances.map((r, i) => (
                         <div key={i} className="rounded-lg bg-rose-500/10 px-1.5 py-1.5">
                           <div className="text-[9px] text-rose-300">R{i + 1}</div>
@@ -556,7 +558,7 @@ export default function GannSq9Section({ onSelectSymbol = null }) {
                     <div className="mt-3 mb-2 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
                       Support 1 – 5
                     </div>
-                    <div className="grid grid-cols-5 gap-1.5 text-center text-[11px]">
+                    <div className="grid grid-cols-2 gap-1.5 text-center text-[11px] min-[420px]:grid-cols-5">
                       {calcData.supports.map((s, i) => (
                         <div key={i} className="rounded-lg bg-emerald-500/10 px-1.5 py-1.5">
                           <div className="text-[9px] text-emerald-300">S{i + 1}</div>

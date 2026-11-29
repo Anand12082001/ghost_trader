@@ -214,7 +214,9 @@ export default function MarketChatbot({
   const renderChatColumn = () => (
     <div
       className={`glass-panel flex flex-col overflow-hidden rounded-2xl ${
-        drawerMode ? 'h-[78vh] max-h-[680px]' : 'h-[72vh] min-h-[580px]'
+        drawerMode
+          ? 'h-[min(72vh,640px)]'
+          : 'h-[min(74vh,760px)] min-h-[420px] sm:min-h-[560px]'
       }`}
     >
       {/* Header */}
@@ -950,7 +952,7 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
             </span>
           </div>
 
-          <div className="mt-2 grid grid-cols-4 gap-1.5 text-center text-[10px] sm:grid-cols-7">
+          <div className="mt-2 grid grid-cols-2 gap-1.5 text-center text-[10px] min-[380px]:grid-cols-4 sm:grid-cols-7">
             {[
               ['S3', pivots.classic.s3, 'text-emerald-300'],
               ['S2', pivots.classic.s2, 'text-emerald-300'],

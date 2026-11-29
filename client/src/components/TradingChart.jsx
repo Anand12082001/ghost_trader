@@ -147,7 +147,10 @@ export default function TradingChart({
     const ro = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect?.width;
       if (width && chartRef.current) {
-        chartRef.current.applyOptions({ width: Math.floor(width) });
+        chartRef.current.applyOptions({
+          width: Math.floor(width),
+          height: width < 520 ? 250 : 330,
+        });
       }
     });
     ro.observe(el);
@@ -302,11 +305,11 @@ export default function TradingChart({
       </div>
 
       {(!candles || candles.length === 0) ? (
-        <div className="flex h-[330px] items-center justify-center text-xs text-slate-500">
+        <div className="flex h-[250px] items-center justify-center text-xs text-slate-500 sm:h-[330px]">
           No chart bars available for this symbol and timeframe.
         </div>
       ) : (
-        <div ref={containerRef} className="h-[330px] w-full" />
+        <div ref={containerRef} className="h-[250px] w-full sm:h-[330px]" />
       )}
     </div>
   );

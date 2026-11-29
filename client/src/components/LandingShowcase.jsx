@@ -118,7 +118,7 @@ export default function LandingShowcase({
   return (
     <div className="space-y-10">
       {/* HERO SECTION WITH STRUCTURED CLIENT ACCESS */}
-      <section className="glass-panel-glow relative overflow-hidden rounded-3xl px-6 py-8 sm:px-10 sm:py-10">
+      <section className="glass-panel-glow relative overflow-hidden rounded-3xl px-4 py-6 sm:px-10 sm:py-10">
         <div className="relative grid items-center gap-8 lg:grid-cols-12">
           {/* Left Hero Copy + Structured Login / Sign Up Panel */}
           <div className="space-y-5 lg:col-span-6">
@@ -245,24 +245,24 @@ export default function LandingShowcase({
 
           {/* Right Hero Visual Terminal Card */}
           <div className="relative lg:col-span-6">
-            <div className="pointer-events-none absolute -top-3 left-6 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-emerald-300/40 bg-gradient-to-br from-emerald-500 to-amber-400 text-base font-extrabold text-white shadow-lg">
+            <div className="pointer-events-none absolute -top-2.5 left-4 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-emerald-300/40 bg-gradient-to-br from-emerald-500 to-amber-400 text-sm font-extrabold text-white shadow-lg sm:-top-3 sm:left-6 sm:h-11 sm:w-11 sm:text-base">
               ₹
             </div>
-            <div className="pointer-events-none absolute -right-2 bottom-6 z-20 flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-300/30 bg-black/80 text-amber-300 shadow-lg backdrop-blur-md">
-              <Activity className="h-6 w-6" />
+            <div className="pointer-events-none absolute right-2 bottom-3 z-20 flex h-10 w-10 items-center justify-center rounded-2xl border border-amber-300/30 bg-black/80 text-amber-300 shadow-lg backdrop-blur-md sm:-right-2 sm:bottom-6 sm:h-12 sm:w-12">
+              <Activity className="h-5 w-5 sm:h-6 sm:w-6" />
             </div>
 
-            <div className="glass-panel relative overflow-hidden rounded-2xl p-5 sm:p-6">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
+            <div className="glass-panel relative overflow-hidden rounded-2xl p-4 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3.5">
                 <div>
                   <div className="text-[11px] font-semibold tracking-wider text-emerald-300 uppercase">
                     Live Market Pulse
                   </div>
-                  <div className="mt-0.5 flex items-baseline gap-2.5">
-                    <span className="text-lg font-bold text-white">
+                  <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+                    <span className="text-base font-bold text-white sm:text-lg">
                       {niftyWatch?.symbol || 'NIFTY 50'}
                     </span>
-                    <span className="text-xl font-extrabold text-amber-300 tabular-nums">
+                    <span className="text-lg font-extrabold text-amber-300 tabular-nums sm:text-xl">
                       {niftyWatch ? formatINR(niftyWatch.last_price) : 'Live Feed'}
                     </span>
                     {niftyWatch?.day_change !== null && niftyWatch?.day_change !== undefined && (
@@ -280,7 +280,7 @@ export default function LandingShowcase({
 
               {/* Clean Market Curve Graphic */}
               <div className="my-4 rounded-xl border border-white/10 bg-black/45 p-3">
-                <svg viewBox="0 0 420 120" className="h-28 w-full overflow-visible">
+                <svg viewBox="0 0 420 120" className="h-24 w-full overflow-visible sm:h-28">
                   <defs>
                     <linearGradient id="heroAreaGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#10b981" stopOpacity="0.45" />
@@ -329,7 +329,7 @@ export default function LandingShowcase({
                 </svg>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
                 <BiasGaugeMeter label="SELL BIAS" percentage={sellPct} variant="sell" size="sm" />
                 <BiasGaugeMeter label="BUY BIAS" percentage={buyPct} variant="buy" size="sm" />
               </div>
