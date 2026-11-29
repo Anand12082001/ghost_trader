@@ -1,0 +1,232 @@
+const CLIENT_TOKEN_STORAGE_KEY = 'gt_client_token';
+
+export function getClientToken() {
+  try {
+    return localStorage.getItem(CLIENT_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setClientToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(CLIENT_TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(CLIENT_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function apiFetch(url, options = {}) {
+  const token = getClientToken();
+  const res = await fetch(url, {
+    cache: 'no-store',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
+    ...options,
+  });
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && data?.code === 'CLIENT_AUTH_REQUIRED') {
+      setClientToken('');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('gt:client-auth-required', { detail: data }));
+      }
+    }
+    const err = new Error(data?.message || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.code = data?.code;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+export const api = {
+  getClientAuthStatus: () => apiFetch(`/api/client-auth/me?_=${Date.now()}`),
+  sendSignupOtp: (payload) =>
+    apiFetch('/api/client-auth/signup/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  verifySignupOtp: (payload) =>
+    apiFetch('/api/client-auth/signup/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  loginClient: (payload) =>
+    apiFetch('/api/client-auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sendForgotOtp: (payload) =>
+    apiFetch('/api/client-auth/forgot/send-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetForgotPassword: (payload) =>
+    apiFetch('/api/client-auth/forgot/reset', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  logoutClient: () =>
+    apiFetch('/api/client-auth/logout', {
+      method: 'POST',
+    }),
+  getAdminClients: () => apiFetch(`/api/admin/clients?_=${Date.now()}`),
+  getAdminMailConfig: () => apiFetch(`/api/admin/mail-config?_=${Date.now()}`),
+  saveAdminMailConfig: (payload) =>
+    apiFetch('/api/admin/mail-config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sendAdminTestMail: (toEmail) =>
+    apiFetch('/api/admin/mail-test', {
+      method: 'POST',
+      body: JSON.stringify({ toEmail }),
+    }),
+  clearAdminMailConfig: () =>
+    apiFetch('/api/admin/mail-config', {
+      method: 'DELETE',
+    }),
+  getAuthStatus: () => apiFetch('/api/auth/status'),
+  connectGroww: (payload) =>
+    apiFetch('/api/auth/connect', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  disconnectGroww: () =>
+    apiFetch('/api/auth/disconnect', {
+      method: 'POST',
+    }),
+  inspectJwt: (token, secret = '') =>
+    apiFetch('/api/auth/inspect-jwt', {
+      method: 'POST',
+      body: JSON.stringify({ token, secret }),
+    }),
+  getDashboard: () => apiFetch('/api/groww/dashboard'),
+  getPreviewDashboard: () => apiFetch('/api/groww/preview'),
+  getMarket: ({
+    exchange = 'NSE',
+    segment = 'CASH',
+    tradingSymbol = 'RELIANCE',
+    intervalInMinutes = 15,
+  }) =>
+    apiFetch(
+      `/api/groww/market?exchange=${encodeURIComponent(exchange)}&segment=${encodeURIComponent(segment)}&tradingSymbol=${encodeURIComponent(tradingSymbol)}&intervalInMinutes=${encodeURIComponent(intervalInMinutes)}&_=${Date.now()}`
+    ),
+  getTick: ({ exchange = 'NSE', segment = 'CASH', tradingSymbol = 'RELIANCE' }) =>
+    apiFetch(
+      `/api/groww/tick?exchange=${encodeURIComponent(exchange)}&segment=${encodeURIComponent(segment)}&tradingSymbol=${encodeURIComponent(tradingSymbol)}&_=${Date.now()}`
+    ),
+  getWatchlist: (symbols = 'RELIANCE,TCS,HDFCBANK,INFY,NIFTY') =>
+    apiFetch(`/api/groww/watchlist?symbols=${encodeURIComponent(symbols)}&_=${Date.now()}`),
+  getBias: (refresh = true, indicatorInterval = 15) =>
+    apiFetch(
+      `/api/bias?refresh=${refresh ? 'true' : 'false'}&indicatorInterval=${encodeURIComponent(
+        indicatorInterval
+      )}&_=${Date.now()}`
+    ),
+  syncBias: (indicatorInterval = 15) =>
+    apiFetch('/api/bias/sync', {
+      method: 'POST',
+      body: JSON.stringify({ indicatorInterval }),
+    }),
+  saveManualBias: ({ manualSell, manualBuy }) =>
+    apiFetch('/api/bias/manual', {
+      method: 'POST',
+      body: JSON.stringify({ manualSell, manualBuy }),
+    }),
+  getNiftyHedge: ({ indicatorInterval = 15, manualSell, manualBuy } = {}) => {
+    const params = new URLSearchParams({
+      indicatorInterval: String(indicatorInterval),
+      _: String(Date.now()),
+    });
+    if (manualSell !== undefined && manualSell !== '') {
+      params.set('manualSell', String(manualSell));
+    }
+    if (manualBuy !== undefined && manualBuy !== '') {
+      params.set('manualBuy', String(manualBuy));
+    }
+    return apiFetch(`/api/bias/hedge?${params.toString()}`);
+  },
+  getStrategyBuilderChain: (symbol = 'NIFTY', expiry = '') =>
+    apiFetch(
+      `/api/strategy-builder/chain?symbol=${encodeURIComponent(symbol)}${
+        expiry ? `&expiry=${encodeURIComponent(expiry)}` : ''
+      }&_=${Date.now()}`
+    ),
+  getStrategyBuilderExpiryChain: (symbol = 'NIFTY', expiry = '') =>
+    apiFetch(
+      `/api/strategy-builder/expiry-chain?symbol=${encodeURIComponent(symbol)}&expiry=${encodeURIComponent(
+        expiry
+      )}&_=${Date.now()}`
+    ),
+  getLiveMomentumMonitor: (refresh = false) =>
+    apiFetch(`/api/monitor/live?refresh=${refresh}&_=${Date.now()}`),
+  toggleMomentumMonitor: (paused) =>
+    apiFetch('/api/monitor/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ paused: Boolean(paused) }),
+    }),
+  evaluateStrategyBuilder: (payload) =>
+    apiFetch('/api/strategy-builder/evaluate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getHistory: () => apiFetch(`/api/history?_=${Date.now()}`),
+  captureHistory: (indicatorInterval = 15) =>
+    apiFetch('/api/history/capture', {
+      method: 'POST',
+      body: JSON.stringify({ indicatorInterval }),
+    }),
+  deleteHistory: (date) =>
+    apiFetch(`/api/history/${encodeURIComponent(date)}`, {
+      method: 'DELETE',
+    }),
+  getOiPredictions: (force = false) =>
+    apiFetch(`/api/oi/predictions?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
+  getGannNifty100: (force = false) =>
+    apiFetch(`/api/gann/nifty100?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
+  calcGannSq9: (price) =>
+    apiFetch(`/api/gann/calc?price=${encodeURIComponent(price)}&_=${Date.now()}`),
+  resetGannState: () =>
+    apiFetch('/api/gann/reset-state', {
+      method: 'POST',
+    }),
+  getMyView: (force = false, indicatorInterval = 15) =>
+    apiFetch(
+      `/api/my-view?force=${force ? 'true' : 'false'}&indicatorInterval=${indicatorInterval}&_=${Date.now()}`
+    ),
+  getTipsReport: ({ date = '', refresh = false } = {}) => {
+    const params = new URLSearchParams({
+      refresh: refresh ? 'true' : 'false',
+      _: String(Date.now()),
+    });
+    if (date) params.set('date', date);
+    return apiFetch(`/api/my-view/report?${params.toString()}`);
+  },
+  askAnalyst: ({ message, contextSymbol = '', indicatorInterval = 15, history = [] }) =>
+    apiFetch('/api/chat/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ message, contextSymbol, indicatorInterval, history }),
+    }),
+  getPreviewQuote: ({ exchange, segment, tradingSymbol }) =>
+    apiFetch(
+      `/api/groww/preview/quote?exchange=${encodeURIComponent(exchange)}&segment=${encodeURIComponent(segment)}&tradingSymbol=${encodeURIComponent(tradingSymbol)}`
+    ),
+  getPreviewHistorical: ({ tradingSymbol, intervalInMinutes }) =>
+    apiFetch(
+      `/api/groww/preview/historical?tradingSymbol=${encodeURIComponent(tradingSymbol)}&intervalInMinutes=${encodeURIComponent(intervalInMinutes)}`
+    ),
+  getOrderDetails: (orderId, segment = 'CASH') =>
+    apiFetch(`/api/groww/order/${encodeURIComponent(orderId)}?segment=${encodeURIComponent(segment)}`),
+};

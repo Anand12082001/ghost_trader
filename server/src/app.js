@@ -1,0 +1,67 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import cors from 'cors';
+import express from 'express';
+import { config } from './config/env.js';
+import { createGrowwRouter } from './routes/growwRoutes.js';
+import { GrowwApiError } from './services/growwClient.js';
+import { sessionStore } from './services/sessionStore.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export function createApp({
+  store = sessionStore,
+  fetchImpl = fetch,
+  sheetOptions = {},
+  historyScheduler = null,
+  momentumMonitor = null,
+  clientAuthService = null,
+  enforceClientAuth = false,
+} = {}) {
+  const app = express();
+
+  app.use(
+    cors({
+      origin: config.clientOrigin,
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '1mb' }));
+
+  app.use(
+    '/api',
+    createGrowwRouter({
+      store,
+      fetchImpl,
+      sheetOptions,
+      historyScheduler,
+      momentumMonitor,
+      clientAuthService,
+      enforceClientAuth,
+    })
+  );
+
+  const clientDist = path.resolve(__dirname, '../../client/dist');
+  if (fs.existsSync(clientDist)) {
+    app.use(express.static(clientDist));
+    app.get(/^(?!\/api).*/, (_req, res) => {
+      res.sendFile(path.join(clientDist, 'index.html'));
+    });
+  }
+
+  app.use((err, _req, res, _next) => {
+    const statusCode = err instanceof GrowwApiError ? err.statusCode : err.statusCode || 500;
+    res.status(statusCode).json({
+      status: 'ERROR',
+      code: err.code || 'INTERNAL_ERROR',
+      message: err.message || 'Unexpected server error',
+      raw: err.raw || null,
+      authStatus: store.getPublicStatus(),
+    });
+  });
+
+  return app;
+}
+

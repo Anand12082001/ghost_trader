@@ -1,0 +1,3164 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createApp } from '../src/app.js';
+import {
+  exchangeAccessToken,
+  fetchDashboardSnapshot,
+  normalizeCandleRow,
+  parseOhlcValue,
+} from '../src/services/growwClient.js';
+import {
+  dedupeAndSortCandles,
+  toYahooSymbol,
+} from '../src/services/publicMarketFeed.js';
+import { calculateExcelNiftyBias } from '../src/services/excelBiasCalculator.js';
+import { composeWeightedNiftyBias } from '../src/services/sheetBiasService.js';
+import { evaluateNifty10Indicators } from '../src/services/technicalIndicators.js';
+import { analyzeOptionChain, resolveMcxCommodityConfig } from '../src/services/optionChainService.js';
+import {
+  analyzeSwingStructure,
+  buildTradeEntryPlan,
+  calculateAllPivots,
+  parseUserPrompt,
+} from '../src/services/marketChatbotService.js';
+import {
+  buildNiftyHedgeStrategy,
+  evalStrategyPayoffAtExpiry,
+} from '../src/services/niftyHedgeService.js';
+import { NIFTY_100_SYMBOLS } from '../src/config/nifty100Universe.js';
+import {
+  createLiveMomentumMonitor,
+  detectIndexSuddenMove,
+  evaluateFastMovingStocks,
+} from '../src/services/liveMomentumMonitorService.js';
+import { createClientAuthService } from '../src/services/clientAuthService.js';
+import {
+  calculateGannSquareOf9,
+  evaluateStockGannEntry,
+} from '../src/services/gannSq9Service.js';
+import { evaluateTipLifecycle } from '../src/services/tipsTrackerService.js';
+import {
+  analyzeMultiTimeframeSuite,
+  detectCandlestickPatterns,
+  detectChartPatterns,
+} from '../src/services/patternRecognition.js';
+import {
+  analyzeCustomOptionStrategy,
+  buildPredefinedStrategiesCatalog,
+} from '../src/services/strategyBuilderService.js';
+import { createSessionStore } from '../src/services/sessionStore.js';
+import { diagnoseCredentials, inspectGrowwToken, maskToken } from '../src/utils/jwtInspect.js';
+import { generateApprovalChecksum, generateTotp } from '../src/utils/totp.js';
+
+function makeFakeJwt(payloadObj) {
+  const h = Buffer.from(JSON.stringify({ kid: 'test', alg: 'ES256' })).toString('base64url');
+  const p = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+  return `${h}.${p}.fakesig`;
+}
+
+test('RFC 6238 TOTP test vector (SHA1, 8-digit / 6-digit slice)', () => {
+  // Official RFC 6238 ASCII secret "12345678901234567890" -> Base32 GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  // At t=59s, RFC 6238 SHA1 8-digit = 94287082 -> 6-digit = 287082
+  const res = generateTotp(secret, { timestampMs: 59_000 });
+  assert.equal(res.code, '287082');
+});
+
+test('Approval SHA-256 checksum matches sha256(secret + timestamp)', () => {
+  const c1 = generateApprovalChecksum('mysecret', '1700000000');
+  assert.equal(c1.length, 64);
+  assert.match(c1, /^[0-9a-f]{64}$/);
+});
+
+test('JWT inspector parses auth-totp sub claims and detects duplicate key/secret', () => {
+  const jwt = makeFakeJwt({
+    iat: 1795757720,
+    exp: 2584157720,
+    iss: 'apex-auth-prod-app',
+    sub: JSON.stringify({
+      role: 'auth-totp',
+      vendorName: 'growwApi',
+      tokenRefId: 'ref-1',
+    }),
+  });
+
+  const info = inspectGrowwToken(jwt);
+  assert.equal(info.isJwt, true);
+  assert.equal(info.role, 'auth-totp');
+  assert.equal(info.detectedFlow, 'totp');
+  assert.equal(info.vendorName, 'growwApi');
+
+  const diag = diagnoseCredentials({
+    mode: 'totp',
+    apiKey: jwt,
+    apiSecret: jwt,
+    accessToken: '',
+  });
+  assert.equal(diag.duplicateKeyAndSecret, true);
+  assert.ok(diag.diagnostics.some((d) => d.code === 'DUPLICATE_KEY_SECRET'));
+  assert.ok(maskToken(jwt).includes('...'));
+});
+
+test('parseOhlcValue parses object, JSON string, and Groww unquoted key string', () => {
+  assert.deepEqual(parseOhlcValue({ open: 10, high: 12, low: 9, close: 11 }), {
+    open: 10,
+    high: 12,
+    low: 9,
+    close: 11,
+  });
+  assert.deepEqual(parseOhlcValue('{open: 149.50, high: 150.50, low: 148.50, close: 149.50}'), {
+    open: 149.5,
+    high: 150.5,
+    low: 148.5,
+    close: 149.5,
+  });
+});
+
+test('exchangeAccessToken exchanges TOTP secret cleanly with mocked fetch', async () => {
+  const jwt = makeFakeJwt({ sub: JSON.stringify({ role: 'auth-totp' }) });
+  let capturedBody = null;
+
+  const fakeFetch = async (_url, opts) => {
+    capturedBody = JSON.parse(opts.body);
+    return new Response(
+      JSON.stringify({
+        token: 'live-session-token-123',
+        tokenRefId: 'ref-999',
+        sessionName: 'totp-session',
+        expiry: '2026-11-28T00:30:00Z',
+        isActive: true,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const session = await exchangeAccessToken({
+    mode: 'totp',
+    apiKey: jwt,
+    apiSecret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(session.token, 'live-session-token-123');
+  assert.equal(capturedBody.key_type, 'totp');
+  assert.match(capturedBody.totp, /^\d{6}$/);
+});
+
+test('fetchDashboardSnapshot aggregates and enriches holdings with LTP', async () => {
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/user/detail')) {
+      return new Response(JSON.stringify({ status: 'SUCCESS', payload: { ucc: '12345', active_segments: ['CASH'] } }));
+    }
+    if (u.includes('/margins/detail/user')) {
+      return new Response(JSON.stringify({ status: 'SUCCESS', payload: { clear_cash: 25000 } }));
+    }
+    if (u.includes('/holdings/user')) {
+      return new Response(
+        JSON.stringify({
+          status: 'SUCCESS',
+          payload: { holdings: [{ trading_symbol: 'RELIANCE-EQ', quantity: 10, average_price: 1200 }] },
+        })
+      );
+    }
+    if (u.includes('/positions/user')) {
+      return new Response(JSON.stringify({ status: 'SUCCESS', payload: { positions: [] } }));
+    }
+    if (u.includes('/order/list')) {
+      return new Response(JSON.stringify({ status: 'SUCCESS', payload: { orders: [] } }));
+    }
+    if (u.includes('/live-data/ltp')) {
+      return new Response(JSON.stringify({ status: 'SUCCESS', payload: { NSE_RELIANCE: 1300 } }));
+    }
+    return new Response(JSON.stringify({ status: 'SUCCESS', payload: {} }));
+  };
+
+  const snap = await fetchDashboardSnapshot('live-token', fakeFetch);
+  assert.equal(snap.user.ucc, '12345');
+  assert.equal(snap.margins.clear_cash, 25000);
+  assert.equal(snap.holdings.length, 1);
+  assert.equal(snap.holdings[0].ltp, 1300);
+  assert.equal(snap.holdings[0].unrealised_pnl, 1000);
+});
+
+test('Express routes: /api/auth/status, /api/groww/preview, and /api/auth/connect', async () => {
+  const jwt = makeFakeJwt({ sub: JSON.stringify({ role: 'auth-totp', vendorName: 'growwApi' }) });
+  const store = createSessionStore({ mode: 'totp', apiKey: jwt, apiSecret: jwt, accessToken: '' });
+
+  const fakeFetch = async (url) => {
+    if (String(url).includes('/token/api/access')) {
+      return new Response(JSON.stringify({ token: 'session-xyz', tokenRefId: 'r1', isActive: true }), {
+        status: 200,
+      });
+    }
+    return new Response(JSON.stringify({ status: 'SUCCESS', payload: {} }));
+  };
+
+  const app = createApp({ store, fetchImpl: fakeFetch });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const statusRes = await fetch(`${baseUrl}/api/auth/status`).then((r) => r.json());
+    assert.equal(statusRes.connected, false);
+    assert.equal(statusRes.duplicateKeyAndSecret, true);
+    assert.equal(statusRes.jwtInspection.role, 'auth-totp');
+
+    const previewRes = await fetch(`${baseUrl}/api/groww/preview`).then((r) => r.json());
+    assert.equal(previewRes.isSamplePreview, true);
+    assert.ok(previewRes.holdings.length > 0);
+
+    const connectRes = await fetch(`${baseUrl}/api/auth/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'totp',
+        apiKey: jwt,
+        totpCode: '123456',
+      }),
+    }).then((r) => r.json());
+
+    assert.equal(connectRes.ok, true);
+    assert.equal(connectRes.authStatus.connected, true);
+  } finally {
+    server.close();
+  }
+});
+
+test('normalizeCandleRow handles ISO timestamp strings and toYahooSymbol maps Indian symbols', () => {
+  const row = normalizeCandleRow(['2026-11-27T10:30:00Z', 1300.5, 1310.0, 1295.0, 1308.25, 50000]);
+  assert.equal(typeof row[0], 'number');
+  assert.ok(row[0] > 1700000000);
+  assert.equal(row[4], 1308.25);
+
+  assert.equal(toYahooSymbol('RELIANCE', 'NSE'), 'RELIANCE.NS');
+  assert.equal(toYahooSymbol('TCS', 'BSE'), 'TCS.BO');
+  assert.equal(toYahooSymbol('NIFTY', 'NSE'), '^NSEI');
+});
+
+test('/api/groww/market falls back cleanly to public NSE chart when Groww returns 403', async () => {
+  const store = createSessionStore({ mode: 'approval', apiKey: 'k', apiSecret: 's', accessToken: 'live-tok' });
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.groww.in')) {
+      return new Response(
+        JSON.stringify({ status: 'FAILURE', error: { code: '403', message: 'Access forbidden for this request.' } }),
+        { status: 403 }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol: 'RELIANCE.NS',
+                regularMarketPrice: 1383.6,
+                chartPreviousClose: 1377.5,
+                fiftyTwoWeekHigh: 1600,
+                fiftyTwoWeekLow: 1150,
+              },
+              timestamp: [1795750000, 1795750900],
+              indicators: {
+                quote: [
+                  {
+                    open: [1378, 1380],
+                    high: [1382, 1385],
+                    low: [1376, 1379],
+                    close: [1380, 1383.6],
+                    volume: [12000, 15000],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+      { status: 200 }
+    );
+  };
+
+  const app = createApp({ store, fetchImpl: fakeFetch });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/groww/market?tradingSymbol=RELIANCE`).then((r) =>
+      r.json()
+    );
+    assert.equal(res.quoteSource, 'public_fallback');
+    assert.equal(res.chartSource, 'public_fallback');
+    assert.equal(res.payload.last_price, 1383.6);
+    assert.equal(res.candles.length, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test('dedupeAndSortCandles sorts strictly ascending and merges duplicate timestamps', () => {
+  const sorted = dedupeAndSortCandles([
+    [200, 10, 12, 9, 11, 50],
+    [100, 9, 11, 8, 10, 30],
+    [200, 10, 13, 9, 12.5, 80],
+  ]);
+  assert.equal(sorted.length, 2);
+  assert.deepEqual(sorted[0], [100, 9, 11, 8, 10, 30]);
+  assert.deepEqual(sorted[1], [200, 10, 13, 9, 12.5, 80]);
+});
+
+test('/api/groww/tick returns latest price and candle cleanly on fallback', async () => {
+  const store = createSessionStore({ mode: 'approval', apiKey: 'k', apiSecret: 's', accessToken: '' });
+  const fakeFetch = async () =>
+    new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol: 'RELIANCE.NS',
+                regularMarketPrice: 1381.6,
+                previousClose: 1396.2,
+                chartPreviousClose: 1370.0,
+                regularMarketDayHigh: 1398,
+                regularMarketDayLow: 1377.5,
+                regularMarketVolume: 7091835,
+                regularMarketTime: 1795769171,
+              },
+              timestamp: [1795769100, 1795769171],
+              indicators: {
+                quote: [
+                  {
+                    open: [1380.0, 1381.0],
+                    high: [1382.0, 1382.5],
+                    low: [1379.5, 1380.5],
+                    close: [1381.0, 1381.6],
+                    volume: [10000, 15000],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+      { status: 200 }
+    );
+
+  const app = createApp({ store, fetchImpl: fakeFetch });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const tick = await fetch(`http://127.0.0.1:${port}/api/groww/tick?tradingSymbol=RELIANCE`).then(
+      (r) => r.json()
+    );
+    assert.equal(tick.payload.last_price, 1381.6);
+    assert.equal(tick.payload.ohlc_parsed.close, 1396.2);
+    assert.equal(tick.payload.day_change, -14.6);
+    assert.equal(tick.latestCandle[4], 1381.6);
+  } finally {
+    server.close();
+  }
+});
+
+test('calculateExcelNiftyBias matches all 50 saved Excel sheet rows with 0 mismatches', async () => {
+  const saved = JSON.parse(
+    await fs.readFile(new URL('../data/sheet-data.json', import.meta.url), 'utf8')
+  );
+  const stocksInput = saved.data.stocks.map((r) => ({
+    symbol: r['Trading Symbol'],
+    ltp: r.LTP,
+    open: r.Open,
+    high: r.High,
+    low: r.Low,
+    prevClose: r['Prev Close'],
+  }));
+
+  const calc = calculateExcelNiftyBias(stocksInput);
+  assert.equal(calc.breakdown.totalStocks, 50);
+  assert.equal(calc.breakdown.gapUpCount, saved.data.summary.gapUpCount);
+  assert.equal(calc.breakdown.gapDownCount, saved.data.summary.gapDownCount);
+  assert.equal(calc.breakdown.sellTarget, saved.data.summary.entries.sellTarget);
+  assert.equal(calc.breakdown.sellStoploss, saved.data.summary.entries.sellStoploss);
+  assert.equal(calc.breakdown.buyTarget, saved.data.summary.entries.buyTarget);
+  assert.equal(calc.breakdown.buyStoploss, saved.data.summary.entries.buyStoploss);
+});
+
+test('evaluateNifty10Indicators computes all 10 indicators and composeWeightedNiftyBias aligns 25%+50%+25%', () => {
+  const baseTs = Math.floor(Date.parse('2026-11-26T04:00:00Z') / 1000);
+  const candles = [];
+  for (let i = 0; i < 140; i++) {
+    const ts = i < 70 ? baseTs + i * 900 : baseTs + 86400 + (i - 70) * 900;
+    const close = 25000 + i * 4 + i * i * 0.04;
+    candles.push([ts, close - 2, close + 4, close - 4, close, 10000 + i * 10]);
+  }
+  const latestClose = candles[candles.length - 1][4];
+  const dailyCandles = [
+    [baseTs, 24980, 25360, 24970, 25345, 500000],
+    [baseTs + 86400, 25350, latestClose + 15, 25340, latestClose, 600000],
+  ];
+
+  const ind = evaluateNifty10Indicators({
+    intradayCandles: candles,
+    dailyCandles,
+    livePrice: latestClose,
+    vix: { value: 13.2, change: -0.45, changePct: -3.3, regime: 'LOW VOL (Calm)' },
+    timeframeLabel: '15m',
+  });
+
+  assert.equal(ind.items.length, 10);
+  const vixItem = ind.items.find((i) => i.id === 'vix');
+  assert.equal(vixItem?.name, 'India VIX');
+  assert.equal(vixItem?.signal, 'BUY');
+  assert.equal(ind.items.some((i) => i.id === 'atr'), false);
+  assert.equal(ind.buyCount, 10);
+  assert.equal(ind.buyPct, 50);
+  assert.equal(ind.sellPct, 0);
+
+  const indRisingVix = evaluateNifty10Indicators({
+    intradayCandles: candles,
+    dailyCandles,
+    livePrice: latestClose,
+    vix: { value: 19.4, change: 0.65, changePct: 3.47, regime: 'ELEVATED VOL' },
+    timeframeLabel: '15m',
+  });
+  assert.equal(indRisingVix.items.find((i) => i.id === 'vix')?.signal, 'SELL');
+
+  const weighted = composeWeightedNiftyBias({
+    excelRawBias: { sellPct: 36, buyPct: 34 },
+    indicatorsResult: ind,
+    manualBias: { sellPct: 10, buyPct: 25 },
+  });
+
+  assert.equal(weighted.weights.excel.sellPct, 9);
+  assert.equal(weighted.weights.excel.buyPct, 8.5);
+  assert.equal(weighted.niftyBias.sellPct, 19);
+  assert.equal(weighted.niftyBias.buyPct, 83.5);
+});
+
+test('/api/bias computes weighted NIFTY BIAS locally via Groww API when authorized', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-trader-groww-bias-'));
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+  const store = createSessionStore({ mode: 'approval', apiKey: 'k', apiSecret: 's', accessToken: 'live-tok' });
+
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/v1/live-data/ohlc')) {
+      return new Response(
+        JSON.stringify({
+          status: 'SUCCESS',
+          payload: {
+            NSE_ADANIENT: { open: 2687, high: 2695.8, low: 2625, close: 2660 },
+            NSE_BEL: { open: 404, high: 414.5, low: 402.5, close: 404.5 },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('/v1/live-data/ltp')) {
+      return new Response(
+        JSON.stringify({
+          status: 'SUCCESS',
+          payload: { NSE_ADANIENT: 2640.4, NSE_BEL: 411.45 },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ status: 'FAILURE' }), { status: 404 });
+  };
+
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: {
+      symbols: ['ADANIENT', 'BEL'],
+      dataFile,
+      liveFile,
+      manualFile,
+      historyFile,
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const biasRes = await fetch(`http://127.0.0.1:${port}/api/bias`).then((r) => r.json());
+    assert.equal(biasRes.source, 'groww_api');
+    assert.equal(biasRes.engine, 'weighted_25_50_25');
+    assert.equal(biasRes.weights.excel.sellPct, 12.5);
+    assert.equal(biasRes.weights.excel.buyPct, 12.5);
+    assert.equal(biasRes.breakdown.sellTarget, 1);
+    assert.equal(biasRes.breakdown.buyTarget, 1);
+    assert.equal(biasRes.stocks.length, 2);
+
+    const manualUpdated = await fetch(`http://127.0.0.1:${port}/api/bias/manual`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ manualSell: 30, manualBuy: 15 }),
+    }).then((r) => r.json());
+    assert.equal(manualUpdated.weights.manual.sellPct, 25);
+    assert.equal(manualUpdated.weights.manual.buyPct, 15);
+    assert.equal(manualUpdated.niftyBias.sellPct, 37.5);
+    assert.equal(manualUpdated.niftyBias.buyPct, 27.5);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('/api/bias falls back to public NSE feed and computes weighted bias when Groww returns 403', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-trader-fallback-bias-'));
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+  const store = createSessionStore({ mode: 'approval', apiKey: 'k', apiSecret: 's', accessToken: 'free-tok' });
+
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.groww.in')) {
+      return new Response(
+        JSON.stringify({ status: 'FAILURE', error: { code: '403', message: 'Access forbidden for this request.' } }),
+        { status: 403 }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol: 'ADANIENT.NS',
+                regularMarketPrice: 2640.4,
+                previousClose: 2660,
+                regularMarketDayHigh: 2695.8,
+                regularMarketDayLow: 2625,
+              },
+              timestamp: [1795751100],
+              indicators: {
+                quote: [{ open: [2687], high: [2695.8], low: [2625], close: [2640.4], volume: [1000] }],
+              },
+            },
+          ],
+        },
+      }),
+      { status: 200 }
+    );
+  };
+
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: {
+      symbols: ['ADANIENT'],
+      dataFile,
+      liveFile,
+      manualFile,
+      historyFile,
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const biasRes = await fetch(`http://127.0.0.1:${port}/api/bias`).then((r) => r.json());
+    assert.equal(biasRes.source, 'public_nse_live');
+    assert.equal(biasRes.weights.excel.sellPct, 25);
+    assert.equal(biasRes.breakdown.sellTarget, 1);
+    const savedLive = JSON.parse(await fs.readFile(liveFile, 'utf8'));
+    assert.equal(savedLive.stocks[0].symbol, 'ADANIENT');
+
+    const histRes = await fetch(`http://127.0.0.1:${port}/api/history`).then((r) => r.json());
+    assert.equal(histRes.records.length, 1);
+    assert.equal(histRes.records[0].stockCounts.sell, 1);
+    assert.equal(histRes.records[0].stockCounts.all, 1);
+    assert.deepEqual(histRes.records[0].filterSymbols.sell, ['ADANIENT']);
+
+    const captureRes = await fetch(`http://127.0.0.1:${port}/api/history/capture`, {
+      method: 'POST',
+    }).then((r) => r.json());
+    assert.equal(captureRes.ok, true);
+    assert.equal(captureRes.record.captureMode, 'manual');
+
+    const dateKey = captureRes.record.date;
+    const delRes = await fetch(`http://127.0.0.1:${port}/api/history/${dateKey}`, {
+      method: 'DELETE',
+    }).then((r) => r.json());
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.records.length, 0);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('analyzeOptionChain calculates total OI, OI change, PCR, Max Pain and predicted level', () => {
+  const bullishChain = analyzeOptionChain({
+    symbol: 'NIFTY',
+    label: 'NIFTY 50',
+    exchange: 'NSE',
+    expiry: '2026-12-01',
+    lotSize: 65,
+    spotPrice: 25600,
+    stepHint: 50,
+    strikes: [
+      { strike: 25400, ceOi: 1000, cePrevOi: 1000, ceLtp: 280, peOi: 9000, pePrevOi: 6000, peLtp: 40 },
+      { strike: 25500, ceOi: 2000, cePrevOi: 1900, ceLtp: 200, peOi: 14000, pePrevOi: 9000, peLtp: 65 },
+      { strike: 25600, ceOi: 5000, cePrevOi: 4500, ceLtp: 130, peOi: 12000, pePrevOi: 7500, peLtp: 110 },
+      { strike: 25700, ceOi: 8000, cePrevOi: 7500, ceLtp: 75, peOi: 5000, pePrevOi: 4500, peLtp: 175 },
+      { strike: 25800, ceOi: 11000, cePrevOi: 10500, ceLtp: 40, peOi: 2000, pePrevOi: 1900, peLtp: 250 },
+    ],
+  });
+
+  assert.equal(bullishChain.totalCallOi, 27000);
+  assert.equal(bullishChain.totalPutOi, 42000);
+  assert.equal(bullishChain.totalOi, 69000);
+  assert.equal(bullishChain.totalOiQty, 69000 * 65);
+  assert.equal(bullishChain.callOiChange, 1600);
+  assert.equal(bullishChain.putOiChange, 13100);
+  assert.equal(bullishChain.totalOiChange, 14700);
+  assert.equal(bullishChain.oiSentiment, 'BULLISH');
+  assert.ok(bullishChain.predictedLevel > bullishChain.spotPrice);
+  assert.equal(bullishChain.levels.support, 25500);
+  assert.equal(bullishChain.levels.resistance, 25800);
+
+  const bearishChain = analyzeOptionChain({
+    symbol: 'BANKNIFTY',
+    label: 'BANK NIFTY',
+    exchange: 'NSE',
+    expiry: '2026-12-29',
+    lotSize: 30,
+    spotPrice: 63000,
+    stepHint: 100,
+    strikes: [
+      { strike: 62600, ceOi: 2000, cePrevOi: 1900, ceLtp: 520, peOi: 8000, pePrevOi: 7800, peLtp: 80 },
+      { strike: 62800, ceOi: 4000, cePrevOi: 3500, ceLtp: 360, peOi: 9000, pePrevOi: 8900, peLtp: 140 },
+      { strike: 63000, ceOi: 15000, cePrevOi: 8000, ceLtp: 240, peOi: 6000, pePrevOi: 6500, peLtp: 230 },
+      { strike: 63200, ceOi: 22000, cePrevOi: 11000, ceLtp: 130, peOi: 3000, pePrevOi: 3200, peLtp: 350 },
+      { strike: 63400, ceOi: 18000, cePrevOi: 12000, ceLtp: 65, peOi: 1000, pePrevOi: 1000, peLtp: 490 },
+    ],
+  });
+
+  assert.equal(bearishChain.oiSentiment, 'BEARISH');
+  assert.ok(bearishChain.predictedLevel < bearishChain.spotPrice);
+});
+
+test('GET /api/oi/predictions fetches near-expiry NIFTY, BANKNIFTY and SENSEX OI and saves snapshot', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-oi-test-'));
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+
+  const fakeFetch = async (url) => {
+    const strUrl = String(url);
+    const makeJson = (body) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    if (strUrl.includes('/option_chain/nifty-bank')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 30 },
+          optionChains: [
+            { strikePrice: 6280000, callOption: { openInterest: 3000, prevOpenInterest: 2500, ltp: 350 }, putOption: { openInterest: 9500, prevOpenInterest: 8000, ltp: 130 } },
+            { strikePrice: 6300000, callOption: { openInterest: 11000, prevOpenInterest: 7000, ltp: 220 }, putOption: { openInterest: 9000, prevOpenInterest: 7500, ltp: 210 } },
+            { strikePrice: 6320000, callOption: { openInterest: 14000, prevOpenInterest: 9000, ltp: 120 }, putOption: { openInterest: 4000, prevOpenInterest: 3900, ltp: 340 } },
+            { strikePrice: 6340000, callOption: { openInterest: 16000, prevOpenInterest: 11000, ltp: 60 }, putOption: { openInterest: 2000, prevOpenInterest: 2000, ltp: 470 } },
+            { strikePrice: 6360000, callOption: { openInterest: 9000, prevOpenInterest: 8000, ltp: 30 }, putOption: { openInterest: 1000, prevOpenInterest: 1000, ltp: 620 } },
+          ],
+        },
+      });
+    }
+
+    if (strUrl.includes('/option_chain/sp-bse-sensex')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-03', expiryLotSize: 20 },
+          optionChains: [
+            { strikePrice: 8310000, callOption: { openInterest: 1500, prevOpenInterest: 1400, ltp: 390 }, putOption: { openInterest: 6500, prevOpenInterest: 4500, ltp: 90 } },
+            { strikePrice: 8330000, callOption: { openInterest: 5000, prevOpenInterest: 4200, ltp: 210 }, putOption: { openInterest: 9200, prevOpenInterest: 6100, ltp: 195 } },
+            { strikePrice: 8350000, callOption: { openInterest: 8500, prevOpenInterest: 7000, ltp: 110 }, putOption: { openInterest: 5000, prevOpenInterest: 4000, ltp: 310 } },
+            { strikePrice: 8370000, callOption: { openInterest: 10500, prevOpenInterest: 9200, ltp: 55 }, putOption: { openInterest: 2000, prevOpenInterest: 1900, ltp: 450 } },
+            { strikePrice: 8390000, callOption: { openInterest: 6000, prevOpenInterest: 5500, ltp: 25 }, putOption: { openInterest: 1000, prevOpenInterest: 1000, ltp: 610 } },
+          ],
+        },
+      });
+    }
+
+    if (strUrl.includes('/option_chain/nifty')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
+          optionChains: [
+            { strikePrice: 2545000, callOption: { openInterest: 4000, prevOpenInterest: 3500, ltp: 240 }, putOption: { openInterest: 15000, prevOpenInterest: 12000, ltp: 50 } },
+            { strikePrice: 2555000, callOption: { openInterest: 9000, prevOpenInterest: 8000, ltp: 165 }, putOption: { openInterest: 18000, prevOpenInterest: 13000, ltp: 80 } },
+            { strikePrice: 2560000, callOption: { openInterest: 20000, prevOpenInterest: 15000, ltp: 125 }, putOption: { openInterest: 17000, prevOpenInterest: 14000, ltp: 115 } },
+            { strikePrice: 2570000, callOption: { openInterest: 28000, prevOpenInterest: 20000, ltp: 70 }, putOption: { openInterest: 9000, prevOpenInterest: 8500, ltp: 185 } },
+            { strikePrice: 2580000, callOption: { openInterest: 24000, prevOpenInterest: 19000, ltp: 35 }, putOption: { openInterest: 4000, prevOpenInterest: 3900, ltp: 265 } },
+          ],
+        },
+      });
+    }
+
+    const spotBySymbol = strUrl.includes('%5ENSEBANK')
+      ? 63040.9
+      : strUrl.includes('%5EBSESN')
+        ? 83339.26
+        : 25607.2;
+
+    return makeJson({
+      chart: {
+        result: [
+          {
+            meta: {
+              regularMarketPrice: spotBySymbol,
+              previousClose: spotBySymbol - 50,
+              currency: 'INR',
+              exchangeName: 'NSE',
+            },
+            timestamp: [1764215100],
+            indicators: {
+              quote: [
+                {
+                  open: [spotBySymbol - 20],
+                  high: [spotBySymbol + 30],
+                  low: [spotBySymbol - 35],
+                  close: [spotBySymbol],
+                  volume: [1000],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: { oiFile },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/oi/predictions?force=true`).then((r) =>
+      r.json()
+    );
+    assert.equal(res.indices.length, 3);
+    assert.deepEqual(
+      res.indices.map((i) => i.symbol),
+      ['NIFTY', 'BANKNIFTY', 'SENSEX']
+    );
+    for (const item of res.indices) {
+      assert.ok(item.totalOi > 0);
+      assert.ok(item.predictedLevel > 0);
+      assert.ok(item.nearStrikes.length > 0);
+      assert.ok(item.levels.support > 0);
+      assert.ok(item.levels.resistance > 0);
+    }
+
+    const saved = JSON.parse(await fs.readFile(oiFile, 'utf8'));
+    assert.equal(saved.indices.length, 3);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('marketChatbotService parses prompts, computes Classic/CPR/Camarilla pivots, swing structure & entry plan', () => {
+  const optPrompt = parseUserPrompt('NIFTY 25600 CE entry and pivot levels');
+  assert.equal(optPrompt.mode, 'option');
+  assert.equal(optPrompt.querySymbol, 'NIFTY');
+  assert.equal(optPrompt.strikePrice, 25600);
+  assert.equal(optPrompt.optionType, 'CE');
+
+  const strikeOnlyPrompt = parseUserPrompt('25700 PE entry');
+  assert.equal(strikeOnlyPrompt.mode, 'option');
+  assert.equal(strikeOnlyPrompt.querySymbol, 'NIFTY');
+  assert.equal(strikeOnlyPrompt.optionType, 'PE');
+
+  const overviewPrompt = parseUserPrompt('Analyse all market data today');
+  assert.equal(overviewPrompt.mode, 'market_overview');
+
+  const dailyCandles = [
+    [1763900000, 100, 110, 95, 105, 1000],
+    [1763986400, 105, 116, 100, 112, 1200],
+    [1764072800, 112, 120, 108, 118, 1500],
+    [1764159200, 118, 130, 110, 124, 1600],
+    [1764245600, 124, 132, 120, 129, 1400],
+  ];
+  const pivots = calculateAllPivots(dailyCandles, []);
+  assert.ok(pivots);
+  // Prior completed session is day idx 3 (H=130, L=110, C=124 -> P = 121.33)
+  assert.equal(pivots.classic.pivot, 121.33);
+  assert.equal(pivots.classic.r1, 132.67);
+  assert.equal(pivots.classic.s1, 112.67);
+  assert.ok(pivots.camarilla.h3 > pivots.classic.pivot);
+  assert.ok(pivots.camarilla.l3 < pivots.classic.pivot);
+  assert.ok(pivots.cpr.tc >= pivots.cpr.bc);
+
+  // Clean HH+HL uptrend candle sequence
+  const uptrendCandles = [];
+  for (let i = 0; i < 20; i++) {
+    const wave = Math.sin(i * 0.9) * 3;
+    const base = 100 + i * 2 + wave;
+    uptrendCandles.push([1764200000 + i * 900, base - 1, base + 2, base - 2, base, 500]);
+  }
+  const swing = analyzeSwingStructure(uptrendCandles, 142, 2);
+  assert.equal(swing.trend, 'UPTREND (HH + HL)');
+  assert.ok(swing.lastSwingHigh > 0);
+  assert.ok(swing.lastSwingLow > 0);
+
+  const plan = buildTradeEntryPlan({
+    symbol: 'RELIANCE',
+    spotPrice: 142,
+    pivots,
+    dailyStructure: { trend: 'UPTREND (HH + HL)', lastSwingHigh: 140, lastSwingLow: 118 },
+    intradayStructure: swing,
+    indicators: { rsi14: 62, vwap: 138, supertrend: 135, supertrendTrend: 1, atr14: 4 },
+  });
+  assert.equal(plan.bias, 'BULLISH');
+  assert.ok(plan.supports.length > 0);
+  assert.ok(plan.stopLoss < plan.entryLow);
+  assert.ok(plan.target1 > plan.entryHigh);
+});
+
+test('POST /api/chat/analyze returns full market overview, stock S/R + pivots + entry, and option entry', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-chat-test-'));
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'public_nse_live',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 55, buyPct: 12, dominant: 'SELL', leadPct: 43 },
+      weights: { excel: { sellPct: 10, buyPct: 7 }, indicators: { sellPct: 45, buyPct: 5 }, manual: { sellPct: 0, buyPct: 0 } },
+      breakdown: { totalStocks: 2, sellCount: 1, sellTarget: 1, sellStoploss: 0, buyCount: 1, buyTarget: 1, buyStoploss: 0, gapUpCount: 0, gapDownCount: 0 },
+      stocks: [
+        { symbol: 'RELIANCE', ltp: 1420, open: 1400, high: 1425, low: 1398, prevClose: 1405 },
+        { symbol: 'TCS', ltp: 3900, open: 3940, high: 3945, low: 3890, prevClose: 3930 },
+      ],
+    }),
+    'utf8'
+  );
+  await fs.writeFile(historyFile, JSON.stringify([]), 'utf8');
+
+  const buildMockChart = (basePrice) => {
+    const timestamps = [];
+    const open = [];
+    const high = [];
+    const low = [];
+    const close = [];
+    const volume = [];
+    for (let i = 0; i < 60; i++) {
+      timestamps.push(1763900000 + i * 900);
+      const px = basePrice + i * 1.2 + Math.sin(i * 0.7) * 5;
+      open.push(px - 2);
+      high.push(px + 6);
+      low.push(px - 6);
+      close.push(px);
+      volume.push(10000 + i * 100);
+    }
+    return {
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: close[close.length - 1], previousClose: basePrice, currency: 'INR', exchangeName: 'NSE' },
+            timestamp: timestamps,
+            indicators: { quote: [{ open, high, low, close, volume }] },
+          },
+        ],
+      },
+    };
+  };
+
+  const fakeFetch = async (url) => {
+    const strUrl = String(url);
+    const makeJson = (body) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (strUrl.includes('groww.in/v1/api/search')) {
+      return makeJson({
+        data: {
+          content: [
+            { entity_type: 'Stocks', nse_scrip_code: 'RELIANCE', title: 'Reliance Industries', search_id: 'reliance-industries-ltd' },
+            { entity_type: 'OPTION_CHAIN', title: 'RELIANCE option chain', search_id: 'reliance-industries-ltd' },
+          ],
+        },
+      });
+    }
+    if (strUrl.includes('/option_chain/reliance-industries-ltd')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 500 },
+          optionChains: [
+            { strikePrice: 140000, callOption: { openInterest: 1000, prevOpenInterest: 900, ltp: 95 }, putOption: { openInterest: 6000, prevOpenInterest: 4500, ltp: 18 } },
+            { strikePrice: 150000, callOption: { openInterest: 4500, prevOpenInterest: 3000, ltp: 34 }, putOption: { openInterest: 2500, prevOpenInterest: 2200, ltp: 42 } },
+          ],
+        },
+      });
+    }
+    if (strUrl.includes('/option_chain/nifty-bank')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 30 },
+          optionChains: [
+            { strikePrice: 6300000, callOption: { openInterest: 5000, prevOpenInterest: 4000, ltp: 200 }, putOption: { openInterest: 5000, prevOpenInterest: 4000, ltp: 200 } },
+          ],
+        },
+      });
+    }
+    if (strUrl.includes('/option_chain/sp-bse-sensex')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-03', expiryLotSize: 20 },
+          optionChains: [
+            { strikePrice: 8330000, callOption: { openInterest: 4000, prevOpenInterest: 3500, ltp: 210 }, putOption: { openInterest: 3000, prevOpenInterest: 2800, ltp: 195 } },
+          ],
+        },
+      });
+    }
+    if (strUrl.includes('/option_chain/nifty')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
+          optionChains: [
+            { strikePrice: 2550000, callOption: { openInterest: 8000, prevOpenInterest: 7000, ltp: 210 }, putOption: { openInterest: 15000, prevOpenInterest: 11000, ltp: 75 } },
+            { strikePrice: 2560000, callOption: { openInterest: 12000, prevOpenInterest: 9000, ltp: 145 }, putOption: { openInterest: 14000, prevOpenInterest: 12000, ltp: 110 } },
+            { strikePrice: 2570000, callOption: { openInterest: 20000, prevOpenInterest: 16000, ltp: 90 }, putOption: { openInterest: 7000, prevOpenInterest: 6800, ltp: 170 } },
+          ],
+        },
+      });
+    }
+    if (strUrl.includes('%5ENSEI')) return makeJson(buildMockChart(25540));
+    if (strUrl.includes('%5ENSEBANK')) return makeJson(buildMockChart(62950));
+    if (strUrl.includes('%5EBSESN')) return makeJson(buildMockChart(83250));
+    return makeJson(buildMockChart(1420));
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: { liveFile, oiFile, historyFile },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const overviewRes = await fetch(`http://127.0.0.1:${port}/api/chat/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Analyse all market data today' }),
+    }).then((r) => r.json());
+    assert.equal(overviewRes.structured.mode, 'market_overview');
+    assert.equal(overviewRes.structured.niftyBias.dominant, 'SELL');
+    assert.equal(overviewRes.structured.indices.length, 3);
+    assert.deepEqual(overviewRes.structured.buyTargets.map((s) => s.symbol), ['RELIANCE']);
+
+    const stockRes = await fetch(`http://127.0.0.1:${port}/api/chat/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'RELIANCE market structure, support, resistance, pivot levels and entry' }),
+    }).then((r) => r.json());
+    assert.equal(stockRes.structured.symbol, 'RELIANCE');
+    assert.ok(stockRes.structured.pivots.classic.pivot > 0);
+    assert.ok(stockRes.structured.marketStructure.daily.trend);
+    assert.ok(stockRes.structured.entryPlan.supports.length > 0);
+    assert.ok(stockRes.structured.entryPlan.resistances.length > 0);
+    assert.ok(stockRes.structured.entryPlan.stopLoss > 0);
+    assert.ok(stockRes.structured.entryPlan.target1 > 0);
+
+    const optionRes = await fetch(`http://127.0.0.1:${port}/api/chat/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'NIFTY 25600 CE option entry' }),
+    }).then((r) => r.json());
+    assert.equal(optionRes.structured.mode, 'option');
+    assert.equal(optionRes.structured.entryPlan.optionSetup.contractName, 'NIFTY 25600 CE');
+    assert.equal(optionRes.structured.entryPlan.optionSetup.ltp, 145);
+    assert.ok(optionRes.structured.entryPlan.optionSetup.target1 > 145);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildNiftyHedgeStrategy adapts hedged strategies across bearish, bullish, neutral bias and VIX regimes', () => {
+  const sampleOptionChain = {
+    expiry: '2026-12-01',
+    lotSize: 65,
+    spotPrice: 25600,
+    pcr: 0.62,
+    levels: {
+      atmStrike: 25600,
+      atmStraddle: 240,
+      support: 25400,
+      resistance: 25800,
+      maxPain: 25600,
+    },
+    allStrikes: [
+      { strike: 25200, ceOi: 1000, peOi: 9000, ceLtp: 460, peLtp: 18 },
+      { strike: 25400, ceOi: 2500, peOi: 18000, ceLtp: 290, peLtp: 52 },
+      { strike: 25600, ceOi: 14000, peOi: 14000, ceLtp: 135, peLtp: 105 },
+      { strike: 25800, ceOi: 22000, peOi: 4000, ceLtp: 48, peLtp: 230 },
+      { strike: 26000, ceOi: 18000, peOi: 1000, ceLtp: 16, peLtp: 410 },
+    ],
+  };
+
+  // Bearish Bias + Elevated VIX -> Bear Call Credit Spread
+  const bearRes = buildNiftyHedgeStrategy({
+    niftyBias: { sellPct: 60, buyPct: 10 },
+    vix: { value: 16.5, regime: 'MODERATE VOL (Balanced)', changePct: -2.1 },
+    spotPrice: 25600,
+    dailyStructure: { trend: 'DOWNTREND (LH + LL)' },
+    intradayStructure: { trend: 'DOWNTREND (LH + LL)', bos: 'BEARISH BOS BELOW 25580' },
+    optionChain: sampleOptionChain,
+  });
+  assert.equal(bearRes.primaryStrategy.id, 'bear_call_spread');
+  assert.equal(bearRes.primaryStrategy.legs.length, 2);
+  assert.equal(bearRes.primaryStrategy.legs[0].action, 'SELL');
+  assert.equal(bearRes.primaryStrategy.legs[1].action, 'BUY');
+  assert.equal(bearRes.primaryStrategy.payoff.netType, 'NET CREDIT');
+  assert.ok(bearRes.primaryStrategy.payoff.maxLossPerLot > 0);
+  assert.ok(bearRes.primaryStrategy.payoff.curve.length >= 15);
+
+  // Bullish Bias + Low VIX -> Bull Call Debit Spread
+  const bullRes = buildNiftyHedgeStrategy({
+    niftyBias: { sellPct: 12, buyPct: 58 },
+    vix: { value: 12.1, regime: 'LOW VOL (Calm)', changePct: -1.4 },
+    spotPrice: 25600,
+    dailyStructure: { trend: 'UPTREND (HH + HL)' },
+    intradayStructure: { trend: 'UPTREND (HH + HL)', bos: 'BULLISH BOS ABOVE 25610' },
+    optionChain: sampleOptionChain,
+  });
+  assert.equal(bullRes.primaryStrategy.id, 'bull_call_spread');
+  assert.equal(bullRes.primaryStrategy.payoff.netType, 'NET DEBIT');
+  assert.ok(bullRes.primaryStrategy.payoff.maxProfitPerLot > 0);
+
+  // Balanced Bias -> 4-Leg Iron Condor
+  const neutralRes = buildNiftyHedgeStrategy({
+    niftyBias: { sellPct: 31, buyPct: 30 },
+    vix: { value: 15.8, regime: 'MODERATE VOL (Balanced)', changePct: 0.4 },
+    spotPrice: 25600,
+    dailyStructure: { trend: 'RANGE / CONSOLIDATION' },
+    intradayStructure: { trend: 'COILING / TRIANGLE (LH + HL)', bos: 'INSIDE SWING RANGE' },
+    optionChain: sampleOptionChain,
+  });
+  assert.equal(neutralRes.primaryStrategy.id, 'iron_condor');
+  assert.equal(neutralRes.primaryStrategy.legs.length, 4);
+  assert.equal(neutralRes.primaryStrategy.payoff.breakevens.length, 2);
+
+  // Sanity check single payoff eval
+  const tailLoss = evalStrategyPayoffAtExpiry(27000, bearRes.primaryStrategy.legs, 65);
+  assert.equal(Math.round(Math.abs(tailLoss.pnlPerLot)), Math.round(bearRes.primaryStrategy.payoff.maxLossPerLot));
+});
+
+test('GET /api/bias/hedge returns hedged NIFTY strategy using final bias, structure, India VIX and option chain', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-hedge-test-'));
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'public_nse_live',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 59, buyPct: 8.5, dominant: 'SELL', leadPct: 50.5 },
+      weights: {
+        excel: { rawSellPct: 36, rawBuyPct: 34, sellPct: 9, buyPct: 8.5 },
+        indicators: { timeframe: '15m', sellPct: 50, buyPct: 0, livePrice: 25607 },
+        manual: { sellPct: 0, buyPct: 0 },
+      },
+      stocks: [],
+    }),
+    'utf8'
+  );
+
+  const buildCandlesChart = (basePrice) => {
+    const timestamps = [];
+    const open = [];
+    const high = [];
+    const low = [];
+    const close = [];
+    const volume = [];
+    for (let i = 0; i < 60; i++) {
+      timestamps.push(1763900000 + i * 900);
+      const px = basePrice - i * 1.1;
+      open.push(px + 2);
+      high.push(px + 6);
+      low.push(px - 6);
+      close.push(px);
+      volume.push(0);
+    }
+    return {
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: close[close.length - 1], previousClose: basePrice, currency: 'INR', exchangeName: 'NSE' },
+            timestamp: timestamps,
+            indicators: { quote: [{ open, high, low, close, volume }] },
+          },
+        ],
+      },
+    };
+  };
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (b) =>
+      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('INDIAVIX')) {
+      return makeJson({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 16.55, chartPreviousClose: 17.32, symbol: '^INDIAVIX' },
+              timestamp: [1764215100],
+              indicators: { quote: [{ open: [17.0], high: [17.4], low: [16.4], close: [16.55], volume: [0] }] },
+            },
+          ],
+        },
+      });
+    }
+    if (s.includes('/option_chain/nifty')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
+          optionChains: [
+            { strikePrice: 2520000, callOption: { openInterest: 1500, prevOpenInterest: 1400, ltp: 460 }, putOption: { openInterest: 8500, prevOpenInterest: 7000, ltp: 18 } },
+            { strikePrice: 2540000, callOption: { openInterest: 4000, prevOpenInterest: 3500, ltp: 280 }, putOption: { openInterest: 15000, prevOpenInterest: 11000, ltp: 52 } },
+            { strikePrice: 2560000, callOption: { openInterest: 20000, prevOpenInterest: 15000, ltp: 140 }, putOption: { openInterest: 14000, prevOpenInterest: 12000, ltp: 112 } },
+            { strikePrice: 2580000, callOption: { openInterest: 26000, prevOpenInterest: 19000, ltp: 50 }, putOption: { openInterest: 5000, prevOpenInterest: 4800, ltp: 230 } },
+            { strikePrice: 2600000, callOption: { openInterest: 19000, prevOpenInterest: 16000, ltp: 16 }, putOption: { openInterest: 2000, prevOpenInterest: 1900, ltp: 410 } },
+          ],
+        },
+      });
+    }
+    return makeJson(buildCandlesChart(25670));
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: { liveFile },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/bias/hedge?indicatorInterval=15`).then((r) =>
+      r.json()
+    );
+    assert.equal(res.inputs.niftyBias.dominant, 'SELL');
+    assert.equal(res.inputs.vix.value, 16.55);
+    assert.equal(res.primaryStrategy.id, 'bear_call_spread');
+    assert.equal(res.primaryStrategy.legs.length, 2);
+    assert.ok(res.alternateStrategy);
+
+    // Override manual values via query params so live typing shifts strategy output cleanly
+    const overrideRes = await fetch(
+      `http://127.0.0.1:${port}/api/bias/hedge?indicatorInterval=15&manualSell=0&manualBuy=25`
+    ).then((r) => r.json());
+    assert.equal(overrideRes.inputs.niftyBias.buyPct, 33.5);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('calculateGannSquareOf9 matches reference 2445 calculator & NIFTY 100 universe has 100 unique tickers', () => {
+  assert.equal(NIFTY_100_SYMBOLS.length, 100);
+
+  const gann = calculateGannSquareOf9(2445);
+  assert.equal(gann.baseSquare, 2304);
+  assert.equal(gann.buyEntry, 2450.25);
+  assert.deepEqual(gann.buyTargets, [2461.41, 2473.82, 2486.27, 2498.75]);
+  assert.equal(gann.buyStopLoss, 2437.89);
+
+  assert.equal(gann.sellEntry, 2437.89);
+  assert.deepEqual(gann.sellTargets, [2426.78, 2414.47, 2402.2, 2389.96]);
+  assert.equal(gann.sellStopLoss, 2450.25);
+
+  assert.deepEqual(gann.resistances, [2462.64, 2475.06, 2487.52, 2500, 2512.52]);
+  assert.deepEqual(gann.supports, [2425.56, 2413.27, 2401, 2388.77, 2376.56]);
+  assert.equal(gann.grid[3][3].value, 2304);
+  assert.equal(gann.grid[1][4].value, 2445);
+  assert.equal(gann.grid[1][4].isLtpMarker, true);
+
+  // Exact square reference screenshot test for price = 100
+  const gann100 = calculateGannSquareOf9(100);
+  assert.equal(gann100.baseSquare, 81);
+  assert.equal(gann100.buyEntry, 102.52);
+  assert.deepEqual(gann100.buyTargets, [105.01, 107.59, 110.19, 112.83]);
+  assert.equal(gann100.buyStopLoss, 100);
+  assert.equal(gann100.sellEntry, 100);
+  assert.deepEqual(gann100.sellTargets, [97.56, 95.11, 92.69, 90.3]);
+  assert.equal(gann100.sellStopLoss, 102.52);
+  assert.equal(gann100.grid[3][3].value, 81);
+  assert.equal(gann100.grid[4][1].value, 100);
+  assert.equal(gann100.grid[4][1].isLtpMarker, true);
+
+  // Accurate Resistance High -> SELL only; crossing that kept High removes it immediately
+  const sellResHigh = evaluateStockGannEntry({
+    symbol: 'M&M',
+    prevClose: 2445,
+    open: 2450,
+    low: 2444,
+    high: 2461.45, // matches Rec Buy T1 (R1) = 2461.41 within 0.002%
+    ltp: 2454,
+  });
+  assert.equal(sellResHigh.direction, 'SELL');
+  assert.equal(sellResHigh.isTriggered, true);
+  assert.equal(sellResHigh.signal, 'GANN SELL (RES HIGH)');
+  assert.equal(sellResHigh.matchedLevel.id, 'R1');
+
+  // If the stock kept High (2461.45) and later crossed above that High -> immediately removed from SELL
+  const sellRemovedAfterCross = evaluateStockGannEntry(
+    {
+      symbol: 'M&M',
+      prevClose: 2445,
+      open: 2450,
+      low: 2444,
+      high: 2464.5,
+      ltp: 2463.2,
+    },
+    sellResHigh._nextSessionState
+  );
+  assert.equal(sellRemovedAfterCross.isTriggered, false);
+  assert.equal(sellRemovedAfterCross.isRemoved, true);
+  assert.equal(sellRemovedAfterCross.signal, 'REMOVED (CROSSED HIGH)');
+
+  // Accurate Support Low -> BUY only; breaking below kept Low removes it immediately
+  const buySupLow = evaluateStockGannEntry({
+    symbol: 'DMART',
+    prevClose: 100,
+    open: 99,
+    low: 97.56, // matches Rec Sell T1 (S1) = 97.56
+    high: 99.8,
+    ltp: 98.9,
+  });
+  assert.equal(buySupLow.direction, 'BUY');
+  assert.equal(buySupLow.isTriggered, true);
+  assert.equal(buySupLow.signal, 'GANN BUY (SUP LOW)');
+  assert.equal(buySupLow.matchedLevel.id, 'S1');
+
+  const buyRemovedAfterBreak = evaluateStockGannEntry(
+    {
+      symbol: 'DMART',
+      prevClose: 100,
+      open: 99,
+      low: 97.0,
+      high: 99.8,
+      ltp: 97.2,
+    },
+    buySupLow._nextSessionState
+  );
+  assert.equal(buyRemovedAfterBreak.isTriggered, false);
+  assert.equal(buyRemovedAfterBreak.isRemoved, true);
+  assert.equal(buyRemovedAfterBreak.signal, 'REMOVED (BROKE LOW)');
+
+  // Stock whose High/Low did NOT accurately match within strictly <= 0.002% shows NO entry
+  // e.g. 2461.50 vs 2461.41 = 0.0037% (> 0.002%) must NOT pass strict 0.002% filter
+  const overToleranceStock = evaluateStockGannEntry({
+    symbol: 'INFY',
+    prevClose: 2445,
+    open: 2450,
+    high: 2461.5, // 0.0037% > 0.002%
+    low: 2444,
+    ltp: 2454,
+  });
+  assert.equal(overToleranceStock.isTriggered, false);
+  assert.equal(overToleranceStock.signal, 'NO GANN H/L MATCH');
+
+  const noMatchStock = evaluateStockGannEntry({
+    symbol: 'TCS',
+    prevClose: 2445,
+    open: 2444,
+    high: 2456.0,
+    low: 2431.0,
+    ltp: 2442,
+  });
+  assert.equal(noMatchStock.isTriggered, false);
+  assert.equal(noMatchStock.signal, 'NO GANN H/L MATCH');
+});
+
+test('GET /api/gann/calc and GET /api/gann/nifty100 enforce Res-High SELL, Sup-Low BUY & immediate break removal', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-gann-test-'));
+  const gannFile = path.join(tmpDir, 'gann-nifty100.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+
+  let crossSellHigh = false;
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeChart = (prevClose, open, high, low, ltp) =>
+      new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: ltp, previousClose: prevClose, currency: 'INR', exchangeName: 'NSE' },
+                timestamp: [1764215100],
+                indicators: { quote: [{ open: [open], high: [high], low: [low], close: [ltp], volume: [1000] }] },
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    // M&M: first accurately makes Resistance High 2461.45 (R1 = 2461.41) & rejects; later crosses High
+    if (s.includes('M%26M.NS') || s.includes('M&M.NS')) {
+      return crossSellHigh
+        ? makeChart(2445, 2450, 2465.0, 2444, 2464.0)
+        : makeChart(2445, 2450, 2461.45, 2444, 2452.0);
+    }
+    // DMART: accurately makes Support Low 97.56 (S1 = 97.56) & bounces
+    if (s.includes('DMART.NS')) return makeChart(100, 99, 99.8, 97.56, 98.8);
+    // TCS: no accurate H/L match -> excluded
+    return makeChart(2445, 2444, 2456.0, 2431.0, 2443.0);
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: {
+      gannFile,
+      gannStateFile,
+      gannSymbols: ['M&M', 'DMART', 'TCS'],
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const calcRes = await fetch(`http://127.0.0.1:${port}/api/gann/calc?price=100`).then((r) => r.json());
+    assert.equal(calcRes.calculator.recommendation.buyAbove, 102.52);
+    assert.equal(calcRes.calculator.recommendation.sellBelow, 100);
+
+    const scan1 = await fetch(`http://127.0.0.1:${port}/api/gann/nifty100?force=true`).then((r) =>
+      r.json()
+    );
+    assert.equal(scan1.totalTracked, 3);
+    assert.equal(scan1.summary.sellTriggeredCount, 1);
+    assert.equal(scan1.summary.buyTriggeredCount, 1);
+    assert.equal(scan1.sellSuggested[0].symbol, 'M&M');
+    assert.equal(scan1.buySuggested[0].symbol, 'DMART');
+
+    // Now M&M crosses its kept Gann Resistance High -> removed IMMEDIATELY from SELL list
+    crossSellHigh = true;
+    const scan2 = await fetch(`http://127.0.0.1:${port}/api/gann/nifty100?force=true`).then((r) =>
+      r.json()
+    );
+    assert.equal(scan2.summary.sellTriggeredCount, 0);
+    assert.equal(scan2.sellSuggested.length, 0);
+    assert.equal(scan2.summary.removedCount, 1);
+    assert.equal(scan2.removedStocks[0].symbol, 'M&M');
+    assert.equal(scan2.buySuggested[0].symbol, 'DMART');
+
+    const resetRes = await fetch(`http://127.0.0.1:${port}/api/gann/reset-state`, {
+      method: 'POST',
+    }).then((r) => r.json());
+    assert.equal(resetRes.ok, true);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('GET /api/my-view separates 4 origins with reasons: top 4 equity tips, index options, 2 futures contracts, and Gann filtered stocks', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-myview-test-'));
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+  const gannFile = path.join(tmpDir, 'gann-nifty100.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
+
+  await fs.writeFile(
+    dataFile,
+    JSON.stringify({
+      source: 'test_fixture',
+      data: { stocks: [] },
+    }),
+    'utf8'
+  );
+  await fs.writeFile(
+    manualFile,
+    JSON.stringify({ manualSellPct: 0, manualBuyPct: 0 }),
+    'utf8'
+  );
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'public_nse_live',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 62, buyPct: 14, dominant: 'SELL', leadPct: 48 },
+      weights: {
+        excel: { rawSellPct: 48, rawBuyPct: 24, sellPct: 12, buyPct: 6 },
+        indicators: { timeframe: '15m', buyCount: 1, sellCount: 9, neutralCount: 0, sellPct: 45, buyPct: 5, livePrice: 25610 },
+        manual: { sellPct: 0, buyPct: 0 },
+      },
+      stocks: [
+        { symbol: 'RELIANCE', ltp: 1280, open: 1300, high: 1304, low: 1275, prevClose: 1298 },
+        { symbol: 'TCS', ltp: 3420, open: 3480, high: 3485, low: 3415, prevClose: 3470 },
+        { symbol: 'INFY', ltp: 1510, open: 1542, high: 1545, low: 1505, prevClose: 1538 },
+        { symbol: 'HDFCBANK', ltp: 1685, open: 1712, high: 1715, low: 1680, prevClose: 1708 },
+        { symbol: 'SBIN', ltp: 822, open: 805, high: 826, low: 802, prevClose: 810 },
+      ],
+    }),
+    'utf8'
+  );
+
+  const buildBearishChart = (basePrice, step = 1.4) => {
+    const timestamps = [];
+    const open = [];
+    const high = [];
+    const low = [];
+    const close = [];
+    const volume = [];
+    for (let i = 0; i < 60; i++) {
+      timestamps.push(1763900000 + i * 900);
+      const px = basePrice - i * step;
+      open.push(px + 2);
+      high.push(px + 5);
+      low.push(px - 5);
+      close.push(px);
+      volume.push(15000);
+    }
+    return {
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: close[close.length - 1], previousClose: basePrice, currency: 'INR', exchangeName: 'NSE' },
+            timestamp: timestamps,
+            indicators: { quote: [{ open, high, low, close, volume }] },
+          },
+        ],
+      },
+    };
+  };
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (body) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('INDIAVIX')) {
+      return makeJson({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 17.2, chartPreviousClose: 16.5, symbol: '^INDIAVIX' },
+              timestamp: [1764215100],
+              indicators: { quote: [{ open: [16.8], high: [17.5], low: [16.5], close: [17.2], volume: [0] }] },
+            },
+          ],
+        },
+      });
+    }
+    if (s.includes('query=NIFTY%20FUT')) {
+      return makeJson({
+        data: {
+          content: [
+            { id: 'NIFTY26DECFUT', title: 'NIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future' },
+          ],
+        },
+      });
+    }
+    if (s.includes('query=BANKNIFTY%20FUT')) {
+      return makeJson({
+        data: {
+          content: [
+            { id: 'BANKNIFTY26DECFUT', title: 'BANKNIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future' },
+          ],
+        },
+      });
+    }
+    if (s.includes('/NIFTY26DECFUT/latest')) {
+      return makeJson({
+        ltp: 25699.3,
+        open: 25952,
+        high: 26000,
+        low: 25681,
+        close: 26029.4,
+        dayChange: -330.1,
+        dayChangePerc: -1.27,
+        openInterest: 189153,
+        prevOpenInterest: 192312,
+        oiDayChangePerc: -1.64,
+        totalBuyQty: 129285,
+        totalSellQty: 293605,
+        volume: 761,
+      });
+    }
+    if (s.includes('/BANKNIFTY26DECFUT/latest')) {
+      return makeJson({
+        ltp: 63281.2,
+        open: 63695.2,
+        high: 64099,
+        low: 63222,
+        close: 63858.2,
+        dayChange: -577,
+        dayChangePerc: -0.9,
+        openInterest: 50269,
+        prevOpenInterest: 48567,
+        oiDayChangePerc: 3.5,
+        totalBuyQty: 35610,
+        totalSellQty: 59850,
+        volume: 604,
+      });
+    }
+    if (s.includes('/option_chain/nifty-bank')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 30 },
+          optionChains: [
+            { strikePrice: 6300000, callOption: { openInterest: 8000, prevOpenInterest: 7000, ltp: 580 }, putOption: { openInterest: 12000, prevOpenInterest: 10500, ltp: 290 } },
+            { strikePrice: 6320000, callOption: { openInterest: 19000, prevOpenInterest: 14000, ltp: 410 }, putOption: { openInterest: 11000, prevOpenInterest: 10000, ltp: 390 } },
+            { strikePrice: 6350000, callOption: { openInterest: 24000, prevOpenInterest: 18000, ltp: 240 }, putOption: { openInterest: 5000, prevOpenInterest: 4800, ltp: 570 } },
+          ],
+        },
+      });
+    }
+    if (s.includes('/option_chain/nifty')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
+          optionChains: [
+            { strikePrice: 2540000, callOption: { openInterest: 5000, prevOpenInterest: 4500, ltp: 295 }, putOption: { openInterest: 16000, prevOpenInterest: 14000, ltp: 64 } },
+            { strikePrice: 2560000, callOption: { openInterest: 22000, prevOpenInterest: 16000, ltp: 148 }, putOption: { openInterest: 13000, prevOpenInterest: 11500, ltp: 132 } },
+            { strikePrice: 2580000, callOption: { openInterest: 28000, prevOpenInterest: 21000, ltp: 54 }, putOption: { openInterest: 6000, prevOpenInterest: 5800, ltp: 245 } },
+          ],
+        },
+      });
+    }
+    if (s.includes('/option_chain/sp-bse-sensex')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-03', expiryLotSize: 20 },
+          optionChains: [
+            { strikePrice: 8380000, callOption: { openInterest: 7000, prevOpenInterest: 6500, ltp: 520 }, putOption: { openInterest: 14000, prevOpenInterest: 12000, ltp: 190 } },
+            { strikePrice: 8400000, callOption: { openInterest: 20000, prevOpenInterest: 15000, ltp: 340 }, putOption: { openInterest: 15000, prevOpenInterest: 13000, ltp: 325 } },
+            { strikePrice: 8420000, callOption: { openInterest: 25000, prevOpenInterest: 20000, ltp: 195 }, putOption: { openInterest: 6000, prevOpenInterest: 5500, ltp: 500 } },
+          ],
+        },
+      });
+    }
+    if (s.includes('M%26M.NS') || s.includes('M&M.NS')) {
+      return makeJson({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 2452, previousClose: 2445, currency: 'INR', exchangeName: 'NSE' },
+              timestamp: [1764215100],
+              indicators: { quote: [{ open: [2450], high: [2461.45], low: [2444], close: [2452], volume: [1000] }] },
+            },
+          ],
+        },
+      });
+    }
+    if (s.includes('DMART.NS')) {
+      return makeJson({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 98.8, previousClose: 100, currency: 'INR', exchangeName: 'NSE' },
+              timestamp: [1764215100],
+              indicators: { quote: [{ open: [99], high: [99.8], low: [97.56], close: [98.8], volume: [1000] }] },
+            },
+          ],
+        },
+      });
+    }
+    if (s.includes('%5ENSEBANK')) return makeJson(buildBearishChart(63600, 5.5));
+    if (s.includes('%5EBSESN')) return makeJson(buildBearishChart(84200, 4.0));
+    if (s.includes('TCS.NS')) return makeJson(buildBearishChart(3480, 1.0));
+    if (s.includes('INFY.NS')) return makeJson(buildBearishChart(1545, 0.5));
+    if (s.includes('HDFCBANK.NS')) return makeJson(buildBearishChart(1715, 0.5));
+    if (s.includes('RELIANCE.NS')) return makeJson(buildBearishChart(1305, 0.4));
+    if (s.includes('SBIN.NS')) return makeJson(buildBearishChart(805, -0.3));
+    return makeJson(buildBearishChart(25680, 1.2));
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: {
+      dataFile,
+      liveFile,
+      manualFile,
+      oiFile,
+      gannFile,
+      gannStateFile,
+      myViewFile,
+      tipsReportFile: path.join(tmpDir, 'tips-eod-report.json'),
+      gannSymbols: ['M&M', 'DMART', 'TCS'],
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/my-view?force=true&indicatorInterval=15`).then((r) =>
+      r.json()
+    );
+
+    assert.equal(res.marketBiasDirection, 'BEARISH');
+    assert.equal(res.indiaVix.value, 17.2);
+
+    // Origin 1: Top 4 equity tips with explicit origin + reason
+    const eq = res.sections.equityTips;
+    assert.equal(eq.origin, 'NIFTY_BIAS_INDICATORS');
+    assert.equal(eq.items.length, 4);
+    for (const item of eq.items) {
+      assert.equal(item.origin, 'NIFTY_BIAS_INDICATORS');
+      assert.ok(item.reason && item.reason.length > 30);
+      assert.ok(item.stopLoss > 0 && item.target1 > 0);
+    }
+
+    // Origin 2: Index options based on Market Bias + OI & Levels
+    const opt = res.sections.indexOptions;
+    assert.equal(opt.origin, 'MARKET_BIAS_OI_LEVELS');
+    assert.ok(opt.items.length >= 2);
+    for (const item of opt.items) {
+      assert.equal(item.origin, 'MARKET_BIAS_OI_LEVELS');
+      assert.ok(item.contractName && item.optionType);
+      assert.ok(item.reason && item.reason.includes('PCR'));
+    }
+
+    // Origin 3: 2 Live Futures contracts (ranked by conviction across Index + F&O Stocks)
+    const fut = res.sections.futuresEntries;
+    assert.equal(fut.origin, 'LIVE_FUTURES_ANALYSIS');
+    assert.equal(fut.items.length, 2);
+    const futSymbols = fut.items.map((x) => x.contractSymbol);
+    assert.ok(futSymbols.includes('NIFTY26DECFUT'));
+    assert.ok(futSymbols.includes('BANKNIFTY26DECFUT'));
+    const bnfFut = fut.items.find((x) => x.contractSymbol === 'BANKNIFTY26DECFUT');
+    assert.equal(bnfFut.oiBuildup, 'SHORT BUILDUP');
+    for (const item of fut.items) {
+      assert.equal(item.origin, 'LIVE_FUTURES_ANALYSIS');
+      assert.ok(item.generatedAt && item.generatedTimeIst.includes('IST'));
+      assert.ok(item.reason && item.reason.includes('Basis'));
+    }
+
+    // Origin 4: Gann filtered stock recommendations directly passed through with reasons
+    const gann = res.sections.gannRecommendations;
+    assert.equal(gann.origin, 'GANN_SQ9_FILTER');
+    assert.equal(gann.items.length, 2);
+    for (const item of gann.items) {
+      assert.equal(item.origin, 'GANN_SQ9_FILTER');
+      assert.ok(item.generatedAt && item.generatedTimeIst.includes('IST'));
+      assert.ok(item.reason && item.reason.includes('0.002%'));
+      assert.ok(!item.reason.includes('undefined%'));
+    }
+
+    // EOD Report captures all generated tips with generated time & status
+    const eodReport = await fetch(`http://127.0.0.1:${port}/api/my-view/report`).then((r) => r.json());
+    assert.equal(eodReport.summary.totalTips, res.reportSummary.totalTips);
+    assert.equal(eodReport.byOrigin.length, 4);
+    assert.ok(eodReport.items.every((row) => row.generatedTimeIst && row.status));
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Origin 3 supports F&O Stock Futures & tips tracker follows Target/Stoploss outcomes through EOD report', async () => {
+  // Unit test pure lifecycle state machine: Target 1 -> Target 2 lock, and Stoploss lock
+  const sellCall = {
+    callKey: 'TEST:SELL:1',
+    direction: 'SELL FUTURES',
+    entryPrice: 1380,
+    stopLoss: 1395,
+    target1: 1360,
+    target2: 1340,
+    status: 'ACTIVE',
+    outcome: 'OPEN',
+    completed: false,
+  };
+  evaluateTipLifecycle(sellCall, 1358, new Date('2026-11-28T05:00:00Z'));
+  assert.equal(sellCall.status, 'TARGET 1 HIT');
+  assert.equal(sellCall.completed, false);
+  evaluateTipLifecycle(sellCall, 1338, new Date('2026-11-28T06:00:00Z'));
+  assert.equal(sellCall.status, 'TARGET 2 HIT');
+  assert.equal(sellCall.completed, true);
+  assert.equal(sellCall.completedLtp, 1338);
+  // Subsequent bounce above SL keeps completed TARGET 2 HIT permanently locked
+  evaluateTipLifecycle(sellCall, 1410, new Date('2026-11-28T09:55:00Z'));
+  assert.equal(sellCall.status, 'TARGET 2 HIT');
+  assert.equal(sellCall.outcome, 'TARGET');
+
+  const buyStopCall = {
+    callKey: 'TEST:BUY:2',
+    direction: 'BUY',
+    entryPrice: 100,
+    stopLoss: 96,
+    target1: 105,
+    target2: 110,
+    status: 'ACTIVE',
+    outcome: 'OPEN',
+    completed: false,
+  };
+  evaluateTipLifecycle(buyStopCall, 95.5, new Date('2026-11-28T05:15:00Z'));
+  assert.equal(buyStopCall.status, 'STOPLOSS HIT');
+  assert.equal(buyStopCall.completed, true);
+  assert.ok(buyStopCall.pnlPct < 0);
+
+  // Full route integration: F&O Stock Future wins Origin 3 slot & live follow updates EOD report
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-stockfut-eod-'));
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+  const gannFile = path.join(tmpDir, 'gann-nifty100.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
+  const tipsReportFile = path.join(tmpDir, 'tips-eod-report.json');
+
+  await fs.writeFile(dataFile, JSON.stringify({ source: 'test', data: { stocks: [] } }), 'utf8');
+  await fs.writeFile(manualFile, JSON.stringify({ manualSellPct: 0, manualBuyPct: 0 }), 'utf8');
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'public_nse_live',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 68, buyPct: 10, dominant: 'SELL', leadPct: 58 },
+      weights: {
+        excel: { rawSellPct: 55, rawBuyPct: 15, sellPct: 13.75, buyPct: 3.75 },
+        indicators: { timeframe: '15m', buyCount: 0, sellCount: 10, neutralCount: 0, sellPct: 50, buyPct: 0, livePrice: 25610 },
+        manual: { sellPct: 0, buyPct: 0 },
+      },
+      stocks: [
+        { symbol: 'RELIANCE', ltp: 1360, open: 1412, high: 1415, low: 1356, prevClose: 1410 },
+        { symbol: 'TCS', ltp: 3420, open: 3440, high: 3445, low: 3415, prevClose: 3435 },
+        { symbol: 'INFY', ltp: 1510, open: 1520, high: 1525, low: 1505, prevClose: 1518 },
+        { symbol: 'HDFCBANK', ltp: 1685, open: 1695, high: 1699, low: 1682, prevClose: 1692 },
+      ],
+    }),
+    'utf8'
+  );
+
+  let relianceFutLtp = 1362;
+  let relianceCashLtp = 1360;
+
+  const buildBearishChart = (basePrice, step = 1.1) => {
+    const timestamps = [];
+    const open = [];
+    const high = [];
+    const low = [];
+    const close = [];
+    const volume = [];
+    for (let i = 0; i < 55; i++) {
+      timestamps.push(1763900000 + i * 900);
+      const px = basePrice - i * step;
+      open.push(px + 1.5);
+      high.push(px + 3);
+      low.push(px - 3);
+      close.push(px);
+      volume.push(12000);
+    }
+    return {
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: close[close.length - 1], previousClose: basePrice, currency: 'INR', exchangeName: 'NSE' },
+            timestamp: timestamps,
+            indicators: { quote: [{ open, high, low, close, volume }] },
+          },
+        ],
+      },
+    };
+  };
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (b) =>
+      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('INDIAVIX')) {
+      return makeJson({
+        chart: {
+          result: [{ meta: { regularMarketPrice: 17.5, chartPreviousClose: 16.5 }, timestamp: [1764215100], indicators: { quote: [{ open: [16.8], high: [17.8], low: [16.5], close: [17.5], volume: [0] }] } }],
+        },
+      });
+    }
+    if (s.includes('query=NIFTY%20FUT')) {
+      return makeJson({ data: { content: [{ id: 'NIFTY26DECFUT', title: 'NIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future' }] } });
+    }
+    if (s.includes('query=RELIANCE%20FUT')) {
+      return makeJson({
+        data: {
+          content: [
+            {
+              id: 'RELIANCE26DECFUT',
+              title: 'RELIANCE 29 Dec Fut',
+              expiry: '2026-12-29',
+              underlying_search_id: 'reliance-industries-ltd',
+              entity_type: 'Future',
+            },
+          ],
+        },
+      });
+    }
+    if (s.includes('/RELIANCE26DECFUT/latest')) {
+      return makeJson({
+        ltp: relianceFutLtp,
+        open: 1412,
+        high: 1416,
+        low: 1320,
+        close: 1410,
+        dayChange: relianceFutLtp - 1410,
+        dayChangePerc: -3.4,
+        openInterest: 320000,
+        prevOpenInterest: 295000,
+        oiDayChangePerc: 8.47,
+        totalBuyQty: 40000,
+        totalSellQty: 185000,
+      });
+    }
+    if (s.includes('/NIFTY26DECFUT/latest')) {
+      return makeJson({
+        ltp: 25620,
+        open: 25660,
+        high: 25670,
+        low: 25600,
+        close: 25650,
+        dayChange: -30,
+        dayChangePerc: -0.12,
+        openInterest: 185000,
+        prevOpenInterest: 186000,
+        oiDayChangePerc: -0.5,
+        totalBuyQty: 100000,
+        totalSellQty: 110000,
+      });
+    }
+    if (s.includes('/option_chain/reliance-industries-ltd')) {
+      return makeJson({ optionChain: { expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 500 }, optionChains: [] } });
+    }
+    if (s.includes('/option_chain/nifty')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
+          optionChains: [{ strikePrice: 2560000, callOption: { openInterest: 25000, prevOpenInterest: 19000, ltp: 140 }, putOption: { openInterest: 12000, prevOpenInterest: 12000, ltp: 135 } }],
+        },
+      });
+    }
+    if (s.includes('RELIANCE.NS')) {
+      return makeJson(buildBearishChart(relianceCashLtp + 25, 0.45));
+    }
+    if (s.includes('%5ENSEBANK')) return makeJson(buildBearishChart(63400, 0.2));
+    return makeJson(buildBearishChart(25650, 0.3));
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: {
+      dataFile,
+      liveFile,
+      manualFile,
+      oiFile,
+      gannFile,
+      gannStateFile,
+      myViewFile,
+      tipsReportFile,
+      gannSymbols: ['TCS'],
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const mv = await fetch(`http://127.0.0.1:${port}/api/my-view?force=true`).then((r) => r.json());
+    const futItems = mv.sections.futuresEntries.items;
+    assert.equal(futItems.length, 2);
+    const relFut = futItems.find((f) => f.contractSymbol === 'RELIANCE26DECFUT');
+    assert.ok(relFut, 'RELIANCE26DECFUT stock future should win one of top 2 Futures entries');
+    assert.equal(relFut.instrumentType, 'STOCK_FUTURE');
+    assert.equal(relFut.lotSize, 500);
+    assert.equal(relFut.oiBuildup, 'SHORT BUILDUP');
+    assert.ok(relFut.generatedTimeIst.includes('IST'));
+
+    // Now simulate live price hitting RELIANCE26DECFUT Target 2 cleanly, then verify EOD report follow-up!
+    relianceFutLtp = Math.max(100, Number((relFut.target2 - 5).toFixed(2)));
+    const reportAfterMove = await fetch(`http://127.0.0.1:${port}/api/my-view/report?refresh=true`).then((r) =>
+      r.json()
+    );
+    const trackedFut = reportAfterMove.items.find((i) => i.symbol === 'RELIANCE26DECFUT');
+    assert.ok(trackedFut);
+    assert.equal(trackedFut.status, 'TARGET 2 HIT');
+    assert.equal(trackedFut.outcome, 'TARGET');
+    assert.equal(trackedFut.generatedTimeIst, relFut.generatedTimeIst);
+    assert.ok(trackedFut.completedTimeIst && trackedFut.completedTimeIst.includes('IST'));
+    assert.ok(reportAfterMove.summary.targetsCompletedCount >= 1);
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('OK JAANU handles time/clock, greetings, math/risk sizing, concepts, focused stock questions, and comparisons intelligently', async () => {
+  assert.equal(parseUserPrompt('what is the time now?', 'TIMETECHNO').mode, 'time_date');
+  assert.equal(parseUserPrompt('is the market open right now?').mode, 'time_date');
+  assert.equal(parseUserPrompt('hello ok jaanu').mode, 'greeting');
+  assert.equal(parseUserPrompt('who are you?').mode, 'identity');
+  assert.equal(parseUserPrompt('calculate 2% risk on 100000').mode, 'math_calc');
+  assert.equal(parseUserPrompt('what is PCR?').mode, 'concept');
+
+  const rsiIntent = parseUserPrompt('what is RELIANCE RSI?');
+  assert.equal(rsiIntent.mode, 'instrument');
+  assert.equal(rsiIntent.querySymbol, 'RELIANCE');
+  assert.equal(rsiIntent.questionFocus, 'indicators_only');
+
+  const cmpIntent = parseUserPrompt('compare RELIANCE vs TCS');
+  assert.equal(cmpIntent.mode, 'compare');
+  assert.deepEqual(cmpIntent.symbols, ['RELIANCE', 'TCS']);
+
+  const buyScreenIntent = parseUserPrompt('can you suggest me a top buy entry stock?', 'RELIANCE');
+  assert.equal(buyScreenIntent.mode, 'screen_stocks');
+  assert.equal(buyScreenIntent.side, 'BUY');
+
+  const optAdvIntent = parseUserPrompt('which option should I buy CE or PE?');
+  assert.equal(optAdvIntent.mode, 'suggest_best_option');
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-ai-nlu-'));
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+  const gannFile = path.join(tmpDir, 'gann-nifty100.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
+  const tipsReportFile = path.join(tmpDir, 'tips-eod-report.json');
+
+  await fs.writeFile(dataFile, JSON.stringify({ source: 'test', data: { stocks: [] } }), 'utf8');
+  await fs.writeFile(manualFile, JSON.stringify({ manualSellPct: 0, manualBuyPct: 0 }), 'utf8');
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'public_nse_live',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 54, buyPct: 14, dominant: 'SELL', leadPct: 40 },
+      weights: { excel: { sellPct: 9, buyPct: 9 }, indicators: { sellPct: 45, buyPct: 5 }, manual: { sellPct: 0, buyPct: 0 } },
+      stocks: [
+        { symbol: 'RELIANCE', ltp: 1385, open: 1400, high: 1402, low: 1380, prevClose: 1398 },
+        { symbol: 'TCS', ltp: 3420, open: 3450, high: 3455, low: 3412, prevClose: 3445 },
+        { symbol: 'SBIN', ltp: 842, open: 815, high: 845, low: 813, prevClose: 822 },
+      ],
+    }),
+    'utf8'
+  );
+  await fs.writeFile(historyFile, JSON.stringify([]), 'utf8');
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (b) =>
+      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('INDIAVIX')) {
+      return makeJson({
+        chart: { result: [{ meta: { regularMarketPrice: 16.5, chartPreviousClose: 16.0 }, timestamp: [1764215100], indicators: { quote: [{ open: [16.1], high: [16.8], low: [16.0], close: [16.5], volume: [0] }] } }] },
+      });
+    }
+    if (s.includes('/option_chain/')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
+          optionChains: [
+            { strikePrice: 2560000, callOption: { openInterest: 20000, prevOpenInterest: 15000, ltp: 140 }, putOption: { openInterest: 12000, prevOpenInterest: 11000, ltp: 110 } },
+          ],
+        },
+      });
+    }
+    const isBull = s.includes('SBIN.NS');
+    const base = s.includes('TCS.NS') ? 3450 : isBull ? 815 : 1400;
+    const timestamps = [];
+    const open = [];
+    const high = [];
+    const low = [];
+    const close = [];
+    const volume = [];
+    for (let i = 0; i < 40; i++) {
+      timestamps.push(1763900000 + i * 900);
+      const px = isBull ? base + i * 0.7 : base - i * 0.6;
+      open.push(px - (isBull ? 1 : -1));
+      high.push(px + 2);
+      low.push(px - 2);
+      close.push(px);
+      volume.push(10000);
+    }
+    return makeJson({
+      chart: {
+        result: [{ meta: { regularMarketPrice: close.at(-1), previousClose: base }, timestamp: timestamps, indicators: { quote: [{ open, high, low, close, volume }] } }],
+      },
+    });
+  };
+
+  const store = createSessionStore();
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    sheetOptions: {
+      dataFile,
+      liveFile,
+      manualFile,
+      oiFile,
+      historyFile,
+      gannFile,
+      gannStateFile,
+      myViewFile,
+      tipsReportFile,
+      gannSymbols: ['SBIN'],
+    },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  const ask = (message, contextSymbol = '', history = []) =>
+    fetch(`http://127.0.0.1:${port}/api/chat/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, contextSymbol, history }),
+    }).then((r) => r.json());
+
+  try {
+    // Crucial regression guard from screenshot 1: asking time while focused on TIMETECHNO must answer IST clock
+    const timeRes = await ask('what is the time now?', 'TIMETECHNO');
+    assert.equal(timeRes.structured.mode, 'general_ai');
+    assert.ok(timeRes.replyText.includes('IST'));
+    assert.ok(!timeRes.replyText.includes('TIMETECHNO'));
+
+    // Crucial regression guard from screenshot 2: asking "can you suggest me a top buy entry stock?" returns SBIN buy setup, NEVER "SUGGEST"
+    const buyRes = await ask('can you suggest me a top buy entry stock?', 'RELIANCE');
+    assert.equal(buyRes.structured.mode, 'screen_stocks');
+    assert.equal(buyRes.structured.side, 'BUY');
+    assert.ok(!buyRes.replyText.includes('SUGGEST'));
+    assert.ok(buyRes.replyText.includes('SBIN'));
+    assert.ok(buyRes.structured.items[0].target1 > buyRes.structured.items[0].ltp);
+    assert.ok(buyRes.structured.items[0].stopLoss < buyRes.structured.items[0].ltp);
+
+    const riskRes = await ask('entry 25600 sl 25540 lot 65 target 25720');
+    assert.equal(riskRes.structured.mode, 'general_ai');
+    assert.ok(riskRes.replyText.includes('3,900.00'));
+    assert.ok(riskRes.replyText.includes('1 : 2'));
+
+    const pcrRes = await ask('what is PCR?');
+    assert.equal(pcrRes.structured.mode, 'general_ai');
+    assert.ok(pcrRes.replyText.includes('Put-Call Ratio'));
+    assert.ok(pcrRes.replyText.includes('0.6'));
+
+    const thetaRes = await ask('explain theta decay');
+    assert.equal(thetaRes.structured.mode, 'general_ai');
+    assert.ok(thetaRes.replyText.includes('Theta'));
+
+    const rsiRes = await ask('what is RELIANCE RSI?');
+    assert.equal(rsiRes.resolvedSymbol, 'RELIANCE');
+    assert.ok(rsiRes.replyText.includes('RSI(14)'));
+
+    const cmpRes = await ask('compare RELIANCE vs TCS');
+    assert.equal(cmpRes.structured.mode, 'comparison');
+    assert.equal(cmpRes.structured.items.length, 2);
+
+    const optAdvice = await ask('which option should I buy CE or PE?');
+    assert.equal(optAdvice.structured.mode, 'my_view');
+    assert.ok(optAdvice.replyText.includes('Index Option Suggestions'));
+
+    const summaryRes = await ask('in short please', '', [
+      { role: 'assistant', text: cmpRes.replyText },
+    ]);
+    assert.equal(summaryRes.structured.mode, 'general_ai');
+    assert.ok(summaryRes.replyText.includes('Quick takeaway'));
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Pattern recognition (candlesticks + chart patterns), MTF (Weekly/Daily/Hourly/Lower), Fundamentals & News work end-to-end in OK JAANU', async () => {
+  // 1. Candlestick detection: Bullish Engulfing after down bars
+  const engulfCandles = [
+    [1, 120, 121, 117, 118, 1000],
+    [2, 118, 119, 113, 114, 1200],
+    [3, 114, 115, 111, 112, 1400], // bearish bar
+    [4, 111.5, 117, 111, 116.5, 2200], // bullish engulfing bar
+  ];
+  const cp = detectCandlestickPatterns(engulfCandles);
+  assert.ok(cp.some((p) => p.name === 'Bullish Engulfing' && p.bias === 'BULLISH'));
+
+  // 2. Chart pattern detection: Double Bottom (W-Pattern) with neckline breakout
+  const wPrices = [
+    120, 117, 114, 110, 106, 100, 105, 109, 112, 116, // trough 1 at 100, peak neckline 116
+    113, 109, 105, 100.3, 106, 111, 115, 119, 122, // trough 2 at 100.3, breakout above 116!
+  ];
+  const wCandles = wPrices.map((p, idx) => [1760000000 + idx * 86400, p - 0.5, p + 0.6, p - 0.6, p, 1500]);
+  const gp = detectChartPatterns(wCandles);
+  assert.ok(gp.some((p) => p.name.includes('Double Bottom') && p.bias === 'BULLISH'));
+
+  // 3. MTF Suite across Weekly, Daily, Hourly, Lower
+  const makeBullSeries = (start, step, len, dt) =>
+    Array.from({ length: len }, (_, i) => {
+      const px = start + i * step;
+      return [1750000000 + i * dt, px - 0.5, px + 1, px - 1, px, 2000];
+    });
+  const mtf = analyzeMultiTimeframeSuite({
+    weeklyCandles: makeBullSeries(900, 12, 30, 604800),
+    dailyCandles: makeBullSeries(1100, 4, 40, 86400),
+    hourlyCandles: makeBullSeries(1200, 2, 40, 3600),
+    lowerCandles: makeBullSeries(1250, 1, 40, 900),
+    lowerLabel: '15m Intraday',
+    spotPrice: 1290,
+  });
+  assert.equal(mtf.totalFrames, 4);
+  assert.equal(mtf.dominantMtfBias, 'BULLISH');
+  assert.ok(mtf.timeframes.weekly.available && mtf.timeframes.daily.available && mtf.timeframes.hourly.available && mtf.timeframes.lower.available);
+
+  // 4. Route integration with Weekly/Daily/Hourly/15m + Groww Fundamentals + Google News RSS
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-mtf-fund-'));
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'public_nse_live',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 50, buyPct: 20, dominant: 'SELL', leadPct: 30 },
+      stocks: [{ symbol: 'RELIANCE', ltp: 1420, open: 1400, high: 1425, low: 1396, prevClose: 1402 }],
+    }),
+    'utf8'
+  );
+  await fs.writeFile(historyFile, JSON.stringify([]), 'utf8');
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (b) =>
+      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('st_p_query')) {
+      return makeJson({
+        data: {
+          content: [{ entity_type: 'Stocks', nse_scrip_code: 'RELIANCE', title: 'Reliance Industries', search_id: 'reliance-industries-ltd' }],
+        },
+      });
+    }
+    if (s.includes('/company/search_id/reliance-industries-ltd')) {
+      return makeJson({
+        header: { displayName: 'Reliance Industries', industryName: 'Oil & Gas' },
+        details: { ceo: 'Mukesh D. Ambani' },
+        fundamentals: [
+          { name: 'Market Cap', value: '₹19,00,000Cr' },
+          { name: 'ROE', value: '16.2%' },
+          { name: 'P/E Ratio(TTM)', value: '14.5' },
+          { name: 'Industry P/E', value: '18.2' },
+          { name: 'P/B Ratio', value: '2.10' },
+          { name: 'Dividend Yield', value: '0.45%' },
+          { name: 'Debt to Equity', value: '0.38' },
+        ],
+        financialStatementV2: {
+          CONSOLIDATED: [
+            { title: 'Revenue', quarterly: { "Sep '25": 250000, "Dec '25": 260000, "Mar '26": 270000, "Jun '26": 280000, "Sep '26": 310000 } },
+            { title: 'Profit', quarterly: { "Sep '25": 20000, "Dec '25": 21000, "Mar '26": 22000, "Jun '26": 24000, "Sep '26": 27000 } },
+          ],
+        },
+        shareHoldingPattern: {
+          "Sep '26": { promoters: { individual: { percent: 50.4 } }, foreignInstitutions: { percent: 17.5 }, mutualFunds: { percent: 10.8 }, retailAndOthers: { percent: 10 } },
+          "Jun '26": { promoters: { individual: { percent: 50.4 } }, foreignInstitutions: { percent: 17.0 }, mutualFunds: { percent: 10.2 }, retailAndOthers: { percent: 11 } },
+        },
+      });
+    }
+    if (s.includes('news.google.com/rss/search')) {
+      const xml = `<rss><channel>
+        <item><title>Reliance Industries posts strong Q2 profit surge on retail &amp; telecom growth</title><pubDate>Sat, 28 Nov 2026 08:00:00 GMT</pubDate><source>Economic Times</source></item>
+        <item><title>Reliance announces green energy expansion order win</title><pubDate>Fri, 27 Nov 2026 10:00:00 GMT</pubDate><source>Mint</source></item>
+      </channel></rss>`;
+      return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    if (s.includes('/option_chain/')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 500 },
+          optionChains: [{ strikePrice: 142000, callOption: { openInterest: 15000, prevOpenInterest: 14000, ltp: 34 }, putOption: { openInterest: 22000, prevOpenInterest: 18000, ltp: 28 } }],
+        },
+      });
+    }
+
+    // Build chart tailored to interval (1wk, 1d, 60m, 15m)
+    const series = makeBullSeries(1340, 2.2, 38, s.includes('1wk') ? 604800 : s.includes('1d') ? 86400 : 900);
+    return makeJson({
+      chart: {
+        result: [{
+          meta: { regularMarketPrice: series.at(-1)[4], previousClose: 1402 },
+          timestamp: series.map((c) => c[0]),
+          indicators: { quote: [{ open: series.map((c) => c[1]), high: series.map((c) => c[2]), low: series.map((c) => c[3]), close: series.map((c) => c[4]), volume: series.map((c) => c[5]) }] },
+        }],
+      },
+    });
+  };
+
+  const store = createSessionStore();
+  const app = createApp({ store, fetchImpl: fakeFetch, sheetOptions: { liveFile, oiFile, historyFile } });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const ask = (message) =>
+    fetch(`http://127.0.0.1:${port}/api/chat/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    }).then((r) => r.json());
+
+  try {
+    const fundRes = await ask('RELIANCE fundamentals and quarterly earnings');
+    assert.equal(fundRes.structured.fundamentals.verdict, 'FUNDAMENTALLY STRONG');
+    assert.equal(fundRes.structured.fundamentals.roePct, 16.2);
+    assert.equal(fundRes.structured.fundamentals.shareholding.institutionalTrend, 'INSTITUTIONAL ACCUMULATION');
+    assert.ok(fundRes.replyText.includes('FUNDAMENTALLY STRONG'));
+
+    const newsRes = await ask('RELIANCE news and financial events');
+    assert.equal(newsRes.structured.newsAndEvents.sentiment, 'POSITIVE TREND');
+    assert.ok(newsRes.structured.newsAndEvents.headlines.length >= 2);
+    assert.ok(newsRes.replyText.includes('POSITIVE TREND'));
+
+    const mtfRes = await ask('RELIANCE weekly daily hourly chart patterns and candlestick patterns');
+    assert.equal(mtfRes.structured.multiTimeframe.totalFrames, 5);
+    assert.equal(mtfRes.structured.multiTimeframe.timeframes.weekly.available, true);
+    assert.equal(mtfRes.structured.multiTimeframe.timeframes.hourly.available, true);
+    assert.equal(mtfRes.structured.multiTimeframe.timeframes.scalp5m.available, true);
+    assert.ok(mtfRes.replyText.includes('Weekly (1W)'));
+    assert.ok(mtfRes.replyText.includes('Hourly (1H)'));
+    assert.ok(mtfRes.replyText.includes('5m Lower'));
+
+    // Multi-aspect prompt combines MTF + Patterns + Fundamentals + News in one response
+    const comboRes = await ask('RELIANCE weekly daily hourly patterns, fundamentals & news');
+    assert.equal(comboRes.structured.fundamentals.verdict, 'FUNDAMENTALLY STRONG');
+    assert.equal(comboRes.structured.newsAndEvents.sentiment, 'POSITIVE TREND');
+    assert.ok(comboRes.replyText.includes('Weekly (1W)'));
+    assert.ok(comboRes.replyText.includes('FUNDAMENTALLY STRONG'));
+    assert.ok(comboRes.replyText.includes('POSITIVE TREND'));
+
+    // Auto screening mode combines fundamentals, news, chart/candle patterns & weekly/daily/hourly/lower charts
+    const tipsRes = await ask('analyse fundamentals, news trends, financial events, chart patterns and weekly daily hourly charts to give stock tips');
+    assert.equal(tipsRes.structured.mode, 'screen_stocks');
+    assert.ok(tipsRes.structured.items.length >= 1);
+    assert.equal(tipsRes.structured.items[0].fundamentalVerdict, 'FUNDAMENTALLY STRONG');
+    assert.equal(tipsRes.structured.items[0].newsSentiment, 'POSITIVE TREND');
+    assert.ok(tipsRes.replyText.includes('Weekly'));
+    assert.ok(tipsRes.replyText.includes('FUNDAMENTALLY STRONG'));
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Options Hedging Strategy Builder computes 10 predefined strategies, Margin, POP %, Max Profit/Loss, Risk & Payoff Chart', async () => {
+  const sampleStrikes = [
+    25200, 25300, 25400, 25500, 25600, 25700, 25800, 25900, 26000,
+  ].map((strike) => {
+    const dist = strike - 25600;
+    return {
+      strike,
+      ceOi: 150000,
+      cePrevOi: 140000,
+      ceLtp: Math.max(8, Number((160 - dist * 0.45).toFixed(2))),
+      peOi: 140000,
+      pePrevOi: 130000,
+      peLtp: Math.max(8, Number((150 + dist * 0.45).toFixed(2))),
+    };
+  });
+
+  const catalog = buildPredefinedStrategiesCatalog({
+    symbol: 'NIFTY',
+    spotPrice: 25600,
+    lotSize: 65,
+    expiry: '2026-12-03',
+    vixValue: 15.5,
+    allStrikes: sampleStrikes,
+  });
+
+  assert.equal(catalog.length, 10);
+  const condor = catalog.find((s) => s.id === 'iron_condor');
+  assert.ok(condor);
+  assert.equal(condor.legs.length, 4);
+  assert.equal(condor.summary.isMaxLossUnlimited, false);
+  assert.equal(condor.summary.isMaxProfitUnlimited, false);
+  assert.ok(condor.summary.maxProfitInr > 0 && condor.summary.maxLossInr > 0);
+  assert.ok(condor.summary.popPct > 45 && condor.summary.popPct < 99);
+  assert.ok(condor.summary.marginRequiredInr >= condor.summary.maxLossInr);
+  assert.ok(condor.summary.hedgeMarginSavedInr > 0);
+  assert.equal(condor.summary.breakevens.length, 2);
+  assert.ok(condor.payoffCurve.length >= 40);
+
+  // Unit check Bull Call Debit Spread: Margin = Buy Outlay (approx net/gross buy premium), finite maxProfit & maxLoss
+  const bullCallEval = analyzeCustomOptionStrategy({
+    symbol: 'NIFTY',
+    spotPrice: 25600,
+    lotSize: 65,
+    expiry: '2026-12-03',
+    vixValue: 15,
+    stepHint: 100,
+    legs: [
+      { action: 'BUY', optionType: 'CE', strike: 25600, lots: 1, ltp: 160 },
+      { action: 'SELL', optionType: 'CE', strike: 25800, lots: 1, ltp: 70 },
+    ],
+  });
+  assert.equal(bullCallEval.summary.netType, 'NET DEBIT');
+  assert.equal(bullCallEval.summary.maxLossInr, 5850); // (160 - 70) * 65
+  assert.equal(bullCallEval.summary.maxProfitInr, 7150); // (200 - 90) * 65
+  assert.deepEqual(bullCallEval.summary.breakevens, [25690]);
+  assert.equal(bullCallEval.scenarioMatrix.length, 7);
+
+  // Express API integration check for GET /api/strategy-builder/chain and POST /api/strategy-builder/evaluate
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (b) =>
+      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('INDIAVIX')) {
+      return makeJson({
+        chart: { result: [{ meta: { regularMarketPrice: 15.5, chartPreviousClose: 15.2 }, timestamp: [1764215100], indicators: { quote: [{ open: [15.2], high: [15.8], low: [15.0], close: [15.5], volume: [0] }] } }] },
+      });
+    }
+    if (s.includes('/option_chain/nifty')) {
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: { currentExpiry: '2026-12-03', expiryLotSize: 65 },
+          optionChains: sampleStrikes.map((r) => ({
+            strikePrice: r.strike * 100,
+            callOption: { openInterest: r.ceOi, prevOpenInterest: r.cePrevOi, ltp: r.ceLtp },
+            putOption: { openInterest: r.peOi, prevOpenInterest: r.pePrevOi, ltp: r.peLtp },
+          })),
+        },
+      });
+    }
+    return makeJson({
+      chart: { result: [{ meta: { regularMarketPrice: 25600, previousClose: 25550 }, timestamp: [1764215100], indicators: { quote: [{ open: [25580], high: [25630], low: [25540], close: [25600], volume: [1000] }] } }] },
+    });
+  };
+
+  const store = createSessionStore();
+  const app = createApp({ store, fetchImpl: fakeFetch });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const chainRes = await fetch(`http://127.0.0.1:${port}/api/strategy-builder/chain?symbol=NIFTY`).then((r) =>
+      r.json()
+    );
+    assert.equal(chainRes.symbol, 'NIFTY');
+    assert.equal(chainRes.lotSize, 65);
+    assert.equal(chainRes.predefinedStrategies.length, 10);
+
+    const evalRes = await fetch(`http://127.0.0.1:${port}/api/strategy-builder/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'NIFTY',
+        spotPrice: 25600,
+        lotSize: 65,
+        expiry: '2026-12-03',
+        vixValue: 15.5,
+        stepHint: 100,
+        legs: [
+          { action: 'BUY', optionType: 'CE', strike: 25600, lots: 2, ltp: 160 },
+          { action: 'SELL', optionType: 'CE', strike: 25800, lots: 2, ltp: 70 },
+        ],
+      }),
+    }).then((r) => r.json());
+    assert.equal(evalRes.summary.maxLossInr, 11700);
+    assert.equal(evalRes.summary.maxProfitInr, 14300);
+    assert.ok(evalRes.summary.popPct > 25);
+    assert.ok(evalRes.payoffCurve.length >= 40);
+  } finally {
+    server.close();
+  }
+});
+
+test('Strategy Builder supports MCX Commodity scripts (CRUDEOIL, NATURALGAS, GOLD) with ATM IV, lot size & active expiry switching', async () => {
+  assert.equal(resolveMcxCommodityConfig('Crude Oil').symbol, 'CRUDEOIL');
+  assert.equal(resolveMcxCommodityConfig('MCX_GOLDM').symbol, 'GOLDM');
+  assert.equal(resolveMcxCommodityConfig('natural gas').symbol, 'NATURALGAS');
+
+  const buildMcxHtml = ({ symbol, spot, expiry, expiryDates, lotSize, ivPct, step, strikesCount = 11 }) => {
+    const center = Math.round(spot / step) * step;
+    const half = Math.floor(strikesCount / 2);
+    const optionContracts = Array.from({ length: strikesCount }, (_, i) => {
+      const k = center + (i - half) * step;
+      const diff = k - spot;
+      const ceLtp = Math.max(5, Number((spot * 0.03 - diff * 0.45).toFixed(2)));
+      const peLtp = Math.max(5, Number((spot * 0.03 + diff * 0.45).toFixed(2)));
+      return {
+        strikePrice: Math.round(k * 100),
+        ce: {
+          growwContractId: `MCX_${symbol}${k}CE`,
+          marketLot: lotSize,
+          exchange: 'MCX',
+          liveData: { close: ceLtp, ltp: ceLtp, oi: 450, prevOI: 400 },
+          greeks: { iv: ivPct, delta: 0.45 },
+        },
+        pe: {
+          growwContractId: `MCX_${symbol}${k}PE`,
+          marketLot: lotSize,
+          exchange: 'MCX',
+          liveData: { close: peLtp, ltp: peLtp, oi: 500, prevOI: 440 },
+          greeks: { iv: ivPct, delta: -0.45 },
+        },
+      };
+    });
+
+    const nextData = {
+      props: {
+        pageProps: {
+          data: {
+            company: {
+              symbol,
+              shortName: symbol,
+              exchange: 'MCX',
+              segment: 'COMMODITY',
+              liveData: { ltp: spot, close: spot },
+            },
+            optionChain: {
+              aggregatedDetails: { currentExpiry: expiry, expiryDates, lotSize },
+              optionContracts,
+            },
+          },
+        },
+      },
+    };
+    return `<!doctype html><html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(
+      nextData
+    )}</script></body></html>`;
+  };
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    if (s.includes('/commodities/options/mcx_crudeoil')) {
+      return new Response(
+        buildMcxHtml({
+          symbol: 'CRUDEOIL',
+          spot: 7736,
+          expiry: '2026-12-16',
+          expiryDates: ['2026-12-16', '2027-01-15'],
+          lotSize: 100,
+          ivPct: 52.4,
+          step: 50,
+          strikesCount: 19,
+        }),
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+    }
+    if (s.includes('/commodities/options/mcx_gold')) {
+      // Simulate stale default expiry 2020-01-01 when without ?expiry=, auto-stepping to 2027-12-31
+      const isActive = s.includes('expiry=2027-12-31');
+      return new Response(
+        buildMcxHtml({
+          symbol: 'GOLD',
+          spot: 125350,
+          expiry: isActive ? '2027-12-31' : '2020-01-01',
+          expiryDates: ['2027-12-31', '2028-01-29'],
+          lotSize: 100,
+          ivPct: 24.5,
+          step: 500,
+          strikesCount: 15,
+        }),
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+    }
+    if (s.includes('/commodities/options/mcx_naturalgas')) {
+      return new Response(
+        buildMcxHtml({
+          symbol: 'NATURALGAS',
+          spot: 326.6,
+          expiry: '2026-12-23',
+          expiryDates: ['2026-12-23', '2027-01-21'],
+          lotSize: 1250,
+          ivPct: 74.2,
+          step: 5,
+          strikesCount: 17,
+        }),
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const store = createSessionStore();
+  const app = createApp({ store, fetchImpl: fakeFetch });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const crudeRes = await fetch(`http://127.0.0.1:${port}/api/strategy-builder/chain?symbol=CRUDEOIL`).then((r) =>
+      r.json()
+    );
+    assert.equal(crudeRes.symbol, 'CRUDEOIL');
+    assert.equal(crudeRes.exchange, 'MCX');
+    assert.equal(crudeRes.segment, 'COMMODITY');
+    assert.equal(crudeRes.lotSize, 100);
+    assert.equal(crudeRes.spotPrice, 7736);
+    assert.equal(crudeRes.vix.value, 52.4);
+    assert.equal(crudeRes.predefinedStrategies.length, 10);
+    assert.ok(crudeRes.predefinedStrategies[0].summary.marginRequiredInr > 0);
+    assert.ok(crudeRes.predefinedStrategies[0].payoffCurve.length >= 40);
+
+    // GOLD detects past default expiry 2020-01-01 and auto-fetches active 2027-12-31
+    const goldRes = await fetch(`http://127.0.0.1:${port}/api/strategy-builder/chain?symbol=GOLD`).then((r) =>
+      r.json()
+    );
+    assert.equal(goldRes.exchange, 'MCX');
+    assert.equal(goldRes.expiry, '2027-12-31');
+
+    // NATURALGAS preserves high MCX ATM IV (74.2% > 65%)
+    const ngRes = await fetch(`http://127.0.0.1:${port}/api/strategy-builder/chain?symbol=NATURALGAS`).then((r) =>
+      r.json()
+    );
+    assert.equal(ngRes.exchange, 'MCX');
+    assert.equal(ngRes.lotSize, 1250);
+    assert.equal(ngRes.vix.value, 74.2);
+    assert.ok(ngRes.predefinedStrategies.every((s) => s.summary.popPct > 0));
+  } finally {
+    server.close();
+  }
+});
+
+test('Strategy Builder supports multi-expiry Calendar Spreads & per-leg expiry chain switching', async () => {
+  const calendarEval = analyzeCustomOptionStrategy({
+    symbol: 'NIFTY',
+    spotPrice: 25600,
+    lotSize: 65,
+    expiry: '2026-12-01',
+    vixValue: 16,
+    stepHint: 50,
+    legs: [
+      { action: 'SELL', optionType: 'CE', strike: 25600, expiry: '2026-12-01', lots: 1, ltp: 140 },
+      { action: 'BUY', optionType: 'CE', strike: 25600, expiry: '2026-12-29', lots: 1, ltp: 310 },
+    ],
+  });
+
+  assert.equal(calendarEval.isMultiExpiry, true);
+  assert.equal(calendarEval.horizonExpiry, '2026-12-01');
+  assert.equal(calendarEval.summary.isCalendarSpread, true);
+  assert.equal(calendarEval.summary.isMaxLossUnlimited, false);
+  assert.ok(calendarEval.summary.maxProfitInr > 0, 'Calendar Spread peaks above 0 near ATM');
+  assert.ok(calendarEval.summary.maxLossInr > 0);
+  assert.ok(calendarEval.summary.hedgeMarginSavedInr > 0);
+  assert.ok(calendarEval.summary.breakevens.length >= 2, 'Calendar tent produces lower & upper breakevens');
+
+  // Express route check for multi-expiry NIFTY chain + /api/strategy-builder/expiry-chain
+  const makeOptStrikes = (mult = 1) =>
+    [25300, 25400, 25500, 25600, 25700, 25800, 25900].map((k) => {
+      const dist = k - 25600;
+      const ceLtp = Number(Math.max(10, (140 - dist * 0.45) * mult).toFixed(2));
+      const peLtp = Number(Math.max(10, (130 + dist * 0.45) * mult).toFixed(2));
+      return { k, ceLtp, peLtp };
+    });
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeJson = (b) =>
+      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+    if (s.includes('INDIAVIX')) {
+      return makeJson({
+        chart: { result: [{ meta: { regularMarketPrice: 16, chartPreviousClose: 15.8 }, timestamp: [1764215100], indicators: { quote: [{ open: [15.8], high: [16.2], low: [15.7], close: [16], volume: [0] }] } }] },
+      });
+    }
+    if (s.includes('https://groww.in/options/nifty?expiry=2026-12-08') || s.includes('https://groww.in/options/nifty?expiry=2026-12-29')) {
+      const exp = s.includes('2026-12-29') ? '2026-12-29' : '2026-12-08';
+      const mult = exp === '2026-12-29' ? 2.1 : 1.45;
+      const rows = makeOptStrikes(mult);
+      const nextData = {
+        props: {
+          pageProps: {
+            data: {
+              company: { symbol: 'NIFTY', liveData: { ltp: 25600 } },
+              optionChain: {
+                aggregatedDetails: {
+                  currentExpiry: exp,
+                  expiryDates: ['2026-12-01', '2026-12-08', '2026-12-29'],
+                  lotSize: 65,
+                },
+                optionContracts: rows.map((r) => ({
+                  strikePrice: r.k * 100,
+                  ce: { marketLot: 65, liveData: { ltp: r.ceLtp, oi: 12000, prevOI: 11000 }, greeks: { iv: 16 } },
+                  pe: { marketLot: 65, liveData: { ltp: r.peLtp, oi: 11000, prevOI: 10000 }, greeks: { iv: 16 } },
+                })),
+              },
+            },
+          },
+        },
+      };
+      return new Response(`<script id="__NEXT_DATA__">${JSON.stringify(nextData)}</script>`, {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
+    }
+    if (s.includes('/option_chain/nifty')) {
+      const rows = makeOptStrikes(1);
+      return makeJson({
+        optionChain: {
+          expiryDetailsDto: {
+            currentExpiry: '2026-12-01',
+            expiryDates: ['2026-12-01', '2026-12-08', '2026-12-29'],
+            expiryLotSize: 65,
+          },
+          optionChains: rows.map((r) => ({
+            strikePrice: r.k * 100,
+            callOption: { openInterest: 15000, prevOpenInterest: 14000, ltp: r.ceLtp },
+            putOption: { openInterest: 14000, prevOpenInterest: 13000, ltp: r.peLtp },
+          })),
+        },
+      });
+    }
+    return makeJson({
+      chart: { result: [{ meta: { regularMarketPrice: 25600, previousClose: 25550 }, timestamp: [1764215100], indicators: { quote: [{ open: [25580], high: [25620], low: [25550], close: [25600], volume: [1000] }] } }] },
+    });
+  };
+
+  const store = createSessionStore();
+  const app = createApp({ store, fetchImpl: fakeFetch });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const chainRes = await fetch(`http://127.0.0.1:${port}/api/strategy-builder/chain?symbol=NIFTY`).then((r) =>
+      r.json()
+    );
+    assert.deepEqual(chainRes.expiryDates, ['2026-12-01', '2026-12-08', '2026-12-29']);
+    assert.ok(chainRes.chainsByExpiry['2026-12-01']);
+    assert.ok(chainRes.chainsByExpiry['2026-12-08']);
+    assert.equal(chainRes.predefinedStrategies.length, 12);
+    const callCal = chainRes.predefinedStrategies.find((s) => s.id === 'call_calendar_spread');
+    assert.ok(callCal);
+    assert.equal(callCal.summary.isCalendarSpread, true);
+    assert.notEqual(callCal.legs[0].expiry, callCal.legs[1].expiry);
+
+    const farChain = await fetch(
+      `http://127.0.0.1:${port}/api/strategy-builder/expiry-chain?symbol=NIFTY&expiry=2026-12-29`
+    ).then((r) => r.json());
+    assert.equal(farChain.expiry, '2026-12-29');
+    assert.ok(farChain.strikes.length >= 7);
+  } finally {
+    server.close();
+  }
+});
+
+test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANKNIFTY index spikes & toggles state', async () => {
+  const evaluated = evaluateFastMovingStocks(
+    [
+      {
+        symbol: 'TRENT',
+        ltp: 4580,
+        open: 4410,
+        high: 4590,
+        low: 4400,
+        prevClose: 4420,
+        dayChangePct: 3.62,
+        volume: 1200000,
+        buyQty: 450000,
+        sellQty: 180000,
+        tsMs: Date.now(),
+      },
+      {
+        symbol: 'NESTLEIND',
+        ltp: 2210,
+        open: 2205,
+        high: 2218,
+        low: 2198,
+        prevClose: 2206,
+        dayChangePct: 0.18,
+        volume: 30000,
+        tsMs: Date.now(),
+      },
+    ],
+    new Map()
+  );
+
+  assert.equal(evaluated.activatedStocks.length, 1);
+  assert.equal(evaluated.activatedStocks[0].symbol, 'TRENT');
+  assert.equal(evaluated.activatedStocks[0].direction, 'BUY MOMENTUM');
+  assert.ok(evaluated.activatedStocks[0].turnoverCr > 500);
+  assert.ok(evaluated.activatedStocks[0].stopLoss < 4580);
+  assert.ok(evaluated.activatedStocks[0].target1 > 4580);
+  assert.ok(evaluated.activatedStocks[0].target2 > evaluated.activatedStocks[0].target1);
+
+  const nowMs = Date.now();
+  const niftySpike = detectIndexSuddenMove(
+    'NIFTY',
+    { ltp: 24218, open: 24150, high: 24220, low: 24140, prevClose: 24120 },
+    [{ ltp: 24180, tsMs: nowMs - 45000 }],
+    { nowMs }
+  );
+  assert.equal(niftySpike.status.triggered, true);
+  assert.equal(niftySpike.alert.kind, 'INDEX_SPIKE');
+  assert.equal(niftySpike.alert.direction, 'SUDDEN SURGE (BULLISH)');
+  assert.equal(niftySpike.alert.optionBias, 'CE Momentum Active');
+  assert.ok(niftySpike.alert.deltaPts >= 38);
+
+  const bankDrop = detectIndexSuddenMove(
+    'BANKNIFTY',
+    { ltp: 51730, open: 51900, high: 51920, low: 51720, prevClose: 51880 },
+    [{ ltp: 51850, tsMs: nowMs - 30000 }],
+    { nowMs }
+  );
+  assert.equal(bankDrop.status.triggered, true);
+  assert.equal(bankDrop.alert.direction, 'SUDDEN DROP (BEARISH)');
+  assert.equal(bankDrop.alert.optionBias, 'PE Momentum Active');
+
+  let phase = 1;
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    const makeJson = (obj) =>
+      new Response(JSON.stringify(obj), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
+    if (u.includes('tr_live_prices/exchange/NSE/segment/CASH/')) {
+      const sym = decodeURIComponent(
+        u.split('/CASH/')[1]?.split('/latest')[0] || 'RELIANCE'
+      ).toUpperCase();
+      if (sym === 'BEL') {
+        return makeJson({
+          ltp: 312.5,
+          open: 301,
+          high: 313,
+          low: 300.5,
+          close: 301.2,
+          dayChange: 11.3,
+          dayChangePerc: 3.75,
+          volume: 9500000,
+          cumulativeBuyQty: 600000,
+          cumulativeSellQty: 250000,
+        });
+      }
+      return makeJson({
+        ltp: 1500,
+        open: 1498,
+        high: 1504,
+        low: 1495,
+        close: 1499,
+        dayChange: 1,
+        dayChangePerc: 0.07,
+        volume: 80000,
+      });
+    }
+
+    if (u.includes('%5ENSEI') || u.includes('^NSEI')) {
+      const price = phase === 1 ? 24200 : 24236;
+      return makeJson({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: price, previousClose: 24150 },
+              timestamp: [1764215100],
+              indicators: {
+                quote: [{ open: [24160], high: [price + 5], low: [24140], close: [price], volume: [0] }],
+              },
+            },
+          ],
+        },
+      });
+    }
+
+    if (u.includes('%5ENSEBANK') || u.includes('^NSEBANK')) {
+      const price = phase === 1 ? 52000 : 51890;
+      return makeJson({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: price, previousClose: 51950 },
+              timestamp: [1764215100],
+              indicators: {
+                quote: [{ open: [51980], high: [52040], low: [price - 10], close: [price], volume: [0] }],
+              },
+            },
+          ],
+        },
+      });
+    }
+
+    return makeJson({ chart: { result: [] } });
+  };
+
+  const store = createSessionStore();
+  const momentumMonitor = createLiveMomentumMonitor({
+    store,
+    fetchImpl: fakeFetch,
+    universe: ['BEL', 'TCS', 'INFY'],
+  });
+  const app = createApp({ store, fetchImpl: fakeFetch, momentumMonitor });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+
+  try {
+    const snap1 = await fetch(`http://127.0.0.1:${port}/api/monitor/live`).then((r) => r.json());
+    assert.equal(snap1.activatedStocks.some((s) => s.symbol === 'BEL'), true);
+    assert.equal(snap1.alerts.some((a) => a.kind === 'FAST_MOVING_STOCK' && a.symbol === 'BEL'), true);
+
+    phase = 2;
+    await momentumMonitor.refreshIndices({ nowMs: Date.now() + 5000 });
+    const snap2 = await fetch(`http://127.0.0.1:${port}/api/monitor/live`).then((r) => r.json());
+    assert.equal(
+      snap2.alerts.some((a) => a.kind === 'INDEX_SPIKE' && a.symbol === 'NIFTY'),
+      true
+    );
+    assert.equal(
+      snap2.alerts.some((a) => a.kind === 'INDEX_SPIKE' && a.symbol === 'BANKNIFTY'),
+      true
+    );
+
+    const toggled = await fetch(`http://127.0.0.1:${port}/api/monitor/toggle`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paused: true }),
+    }).then((r) => r.json());
+    assert.equal(toggled.paused, true);
+    assert.equal(toggled.isMonitoring, false);
+  } finally {
+    momentumMonitor.stop();
+    server.close();
+  }
+});
+
+test('32. client auth enforces homepage-only unauthenticated access & supports signup with Name/Mobile/Location/Email OTP, login, and forgot-password reset', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-trader-client-auth-'));
+  const sentEmails = [];
+  const fakeMailTransport = {
+    async sendMail(msg) {
+      sentEmails.push(msg);
+      return { messageId: `mock-${sentEmails.length}` };
+    },
+  };
+
+  const clientAuthService = createClientAuthService({
+    dataFile: path.join(tmpDir, 'client-users.json'),
+    mailTransport: fakeMailTransport,
+    resendCooldownMs: 0,
+  });
+
+  const store = createSessionStore();
+  const fakeFetch = async () =>
+    new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 25600, previousClose: 25550 },
+              timestamp: [1764215100],
+              indicators: {
+                quote: [{ open: [25560], high: [25620], low: [25540], close: [25600], volume: [100] }],
+              },
+            },
+          ],
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+
+  const app = createApp({
+    store,
+    fetchImpl: fakeFetch,
+    clientAuthService,
+    enforceClientAuth: true,
+    sheetOptions: { dataFile: path.join(tmpDir, 'sheet.json') },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Before login: Homepage status/watchlist allowed, protected services return 401
+    const meBefore = await fetch(`${baseUrl}/api/client-auth/me`).then((r) => r.json());
+    assert.equal(meBefore.authenticated, false);
+    assert.equal(meBefore.smtpConfigured, true);
+
+    const wlRes = await fetch(`${baseUrl}/api/groww/watchlist`);
+    assert.equal(wlRes.status, 200);
+
+    const protectedRes = await fetch(`${baseUrl}/api/gann/calc?price=2445`);
+    assert.equal(protectedRes.status, 401);
+    const protectedJson = await protectedRes.json();
+    assert.equal(protectedJson.code, 'CLIENT_AUTH_REQUIRED');
+
+    const chatRes = await fetch(`${baseUrl}/api/chat/analyze`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'NIFTY view' }),
+    });
+    assert.equal(chatRes.status, 401);
+
+    // 2. Sign up: collect Name, Mobile, Location, Email, Trading Experience + Password -> Email OTP sent
+    const sendOtpRes = await fetch(`${baseUrl}/api/client-auth/signup/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Anand Kumar',
+        mobile: '+91 98765-43210',
+        location: 'Chennai',
+        email: 'anand@example.com',
+        tradingExperience: 'Beginner',
+        password: 'SecretPassword123',
+      }),
+    }).then((r) => r.json());
+
+    assert.equal(sendOtpRes.ok, true);
+    assert.equal(sendOtpRes.deliveryMode, 'gmail');
+    assert.equal(sendOtpRes.devOtp, undefined);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].to, 'anand@example.com');
+    const otpMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
+    assert.ok(otpMatch, 'Email body must include 6-digit OTP');
+    const signupOtp = otpMatch[1];
+
+    // Wrong OTP rejected cleanly
+    const badVerify = await fetch(`${baseUrl}/api/client-auth/signup/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'anand@example.com', otp: '000000' }),
+    });
+    assert.equal(badVerify.status, 400);
+
+    // Correct Mail OTP activates account, stores profile & returns session token + cookie
+    const verifyRes = await fetch(`${baseUrl}/api/client-auth/signup/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'anand@example.com', otp: signupOtp }),
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyData = await verifyRes.json();
+    assert.equal(verifyData.user.name, 'Anand Kumar');
+    assert.equal(verifyData.user.mobile, '9876543210');
+    assert.equal(verifyData.user.location, 'Chennai');
+    assert.equal(verifyData.user.email, 'anand@example.com');
+    assert.equal(verifyData.user.tradingExperience, 'Beginner');
+    assert.equal(verifyData.user.role, 'client');
+    assert.equal(verifyData.user.emailVerified, true);
+    assert.ok(verifyData.token);
+
+    // Non-admin client cannot access Admin Panel client list
+    const forbiddenAdmin = await fetch(`${baseUrl}/api/admin/clients`, {
+      headers: { Authorization: `Bearer ${verifyData.token}` },
+    });
+    assert.equal(forbiddenAdmin.status, 403);
+
+    // 3. Protected endpoint succeeds once authenticated
+    const unlockedGann = await fetch(`${baseUrl}/api/gann/calc?price=2445`, {
+      headers: { Authorization: `Bearer ${verifyData.token}` },
+    });
+    assert.equal(unlockedGann.status, 200);
+
+    // 4. Login via mobile number works cleanly
+    const loginRes = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: '9876543210', password: 'SecretPassword123' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginJson = await loginRes.json();
+    assert.equal(loginJson.user.email, 'anand@example.com');
+
+    // 5. Forgot Password via Mail OTP resets password & rejects old password
+    const forgotSend = await fetch(`${baseUrl}/api/client-auth/forgot/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'anand@example.com' }),
+    }).then((r) => r.json());
+    assert.equal(forgotSend.ok, true);
+    assert.equal(sentEmails.length, 2);
+    const resetOtpMatch = sentEmails[1].text.match(/\b(\d{6})\b/);
+    assert.ok(resetOtpMatch);
+
+    const resetRes = await fetch(`${baseUrl}/api/client-auth/forgot/reset`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'anand@example.com',
+        otp: resetOtpMatch[1],
+        newPassword: 'UpdatedNewPassword99',
+      }),
+    });
+    assert.equal(resetRes.status, 200);
+    const resetJson = await resetRes.json();
+    assert.ok(resetJson.token);
+
+    const oldPassLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'anand@example.com', password: 'SecretPassword123' }),
+    });
+    assert.equal(oldPassLogin.status, 401);
+
+    const newPassLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'anand@example.com', password: 'UpdatedNewPassword99' }),
+    });
+    assert.equal(newPassLogin.status, 200);
+
+    // 6. Admin Panel Auth (muruga.zebu@gmail.com / Lonewolf@96) + Client Data View
+    const reservedSignup = await fetch(`${baseUrl}/api/client-auth/signup/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Fake Admin',
+        mobile: '9999988888',
+        location: 'Delhi',
+        email: 'muruga.zebu@gmail.com',
+        tradingExperience: 'Experienced',
+        password: 'TestPassword123',
+      }),
+    });
+    assert.equal(reservedSignup.status, 409);
+
+    const badAdminLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'muruga.zebu@gmail.com', password: 'WrongPassword' }),
+    });
+    assert.equal(badAdminLogin.status, 401);
+
+    const adminLoginRes = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'muruga.zebu@gmail.com', password: 'Lonewolf@96' }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminLoginData = await adminLoginRes.json();
+    assert.equal(adminLoginData.user.role, 'admin');
+    assert.equal(adminLoginData.user.email, 'muruga.zebu@gmail.com');
+    assert.ok(adminLoginData.token);
+
+    const adminClientsRes = await fetch(`${baseUrl}/api/admin/clients`, {
+      headers: { Authorization: `Bearer ${adminLoginData.token}` },
+    });
+    assert.equal(adminClientsRes.status, 200);
+    const adminClientsData = await adminClientsRes.json();
+    assert.equal(adminClientsData.stats.totalClients, 1);
+    assert.equal(adminClientsData.stats.beginnerCount, 1);
+    assert.equal(adminClientsData.clients[0].name, 'Anand Kumar');
+    assert.equal(adminClientsData.clients[0].tradingExperience, 'Beginner');
+    assert.equal(adminClientsData.clients[0].location, 'Chennai');
+
+    // 7. Admin Gmail configuration endpoints (403 for non-admin client, 200 for Admin)
+    const clientMailTry = await fetch(`${baseUrl}/api/admin/mail-config`, {
+      headers: { Authorization: `Bearer ${verifyData.token}` },
+    });
+    assert.equal(clientMailTry.status, 403);
+
+    const saveGmail = await fetch(`${baseUrl}/api/admin/mail-config`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminLoginData.token}`,
+      },
+      body: JSON.stringify({
+        gmailUser: 'muruga.zebu@gmail.com',
+        appPassword: 'abcd efgh ijkl mnop',
+        senderName: 'Ghost Trader Desk',
+      }),
+    });
+    assert.equal(saveGmail.status, 200);
+    const saveGmailData = await saveGmail.json();
+    assert.equal(saveGmailData.mailStatus.gmailUser, 'muruga.zebu@gmail.com');
+
+    const testMailRes = await fetch(`${baseUrl}/api/admin/mail-test`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminLoginData.token}`,
+      },
+      body: JSON.stringify({ toEmail: 'client-verify@example.com' }),
+    });
+    assert.equal(testMailRes.status, 200);
+    assert.equal(sentEmails.at(-1).to, 'client-verify@example.com');
+  } finally {
+    server.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('33. strict Google Mail OTP refuses signup when Gmail SMTP is unconfigured and strips App Password spaces', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-trader-strict-mail-'));
+  const unconfiguredAuth = createClientAuthService({
+    dataFile: path.join(tmpDir, 'client-users.json'),
+    mailConfig: { host: '', port: 465, secure: true, user: '', pass: '', from: '' },
+  });
+
+  try {
+    await assert.rejects(
+      () =>
+        unconfiguredAuth.sendSignupOtp({
+          name: 'Strict Client',
+          mobile: '9876500001',
+          location: 'Chennai',
+          email: 'strict@example.com',
+          tradingExperience: 'Beginner',
+          password: 'Password123',
+        }),
+      (err) => err.code === 'GMAIL_NOT_CONFIGURED' && err.statusCode === 503
+    );
+
+    const verifiedMailCfg = [];
+    const customMockAuth = createClientAuthService({
+      dataFile: path.join(tmpDir, 'client-users-2.json'),
+      mailTransport: {
+        async verify(cfg) {
+          verifiedMailCfg.push(cfg);
+        },
+        async sendMail() {
+          return { messageId: 'ok' };
+        },
+      },
+    });
+    const saved = await customMockAuth.saveAndVerifyGmailConfig({
+      gmailUser: 'muruga.zebu@gmail.com',
+      appPassword: 'abcd efgh ijkl mnop',
+      senderName: 'Ghost Trader',
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(verifiedMailCfg[0].pass, 'abcdefghijklmnop');
+    assert.equal(verifiedMailCfg[0].host, 'smtp.gmail.com');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+

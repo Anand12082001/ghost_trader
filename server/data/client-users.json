@@ -1,0 +1,65 @@
+{
+  "authSecret": "3bcd3aef172f18c52041bdcdd3451663c8a620f2bf1c9612f16fcb07005d65c1",
+  "users": [
+    {
+      "id": "usr_f7e0c4fbd0bd0f84",
+      "name": "vignesh",
+      "mobile": "9514869880",
+      "location": "Mannarpalayam",
+      "email": "muruga.zebu@gmail.com",
+      "passwordSalt": "89268f5e3b8798b9127c5fe453241032",
+      "passwordHash": "8759bf98343b71cc7e93db8ee3b67ea248583634973d0900660313ba86758b213e259cf189e92363d29d7b26d7ac82d4f98dfa6003b8005bab81b81d60105659",
+      "emailVerified": true,
+      "createdAt": "2026-11-29T03:52:17.954Z",
+      "lastLoginAt": "2026-11-29T06:05:34.257Z"
+    },
+    {
+      "id": "usr_65bdebffcc9a9e2e",
+      "name": "Anand",
+      "mobile": "6374201734",
+      "location": "salem",
+      "email": "anadjayakumar0101@gmail.com",
+      "tradingExperience": "Beginner",
+      "role": "client",
+      "passwordSalt": "eb9bcde662d319e8bf43f4f11a6f287f",
+      "passwordHash": "934bd2be7c362375156c85943a6957f45fd1098a3647813d55b4bc0c4ec211dab4d935ee1bd1c44bbc0ef9c68b2863529fd8c65077384b7372c2e0641b58b5fe",
+      "emailVerified": true,
+      "createdAt": "2026-11-29T06:31:48.552Z",
+      "lastLoginAt": "2026-11-29T06:31:48.552Z"
+    },
+    {
+      "id": "usr_b1e9fdb3daa6ef42",
+      "name": "Anand Personal",
+      "mobile": "9514630610",
+      "location": "salem",
+      "email": "anandjayakumardae@gmail.com",
+      "tradingExperience": "Experienced",
+      "role": "client",
+      "passwordSalt": "42af217528853e67acab354de29381a7",
+      "passwordHash": "b087e987246eabb17716b83f38be2be64cd0060539d043677b018d941186b75b36bf9e5bfbc5879beee8b8b83bc9bdebf07350f264e2fbf148a38492f49c1680",
+      "emailVerified": true,
+      "createdAt": "2026-11-29T07:50:26.411Z",
+      "lastLoginAt": "2026-11-29T07:50:26.411Z"
+    }
+  ],
+  "pendingOtps": [
+    {
+      "email": "contactus.realog+otpcheck@gmail.com",
+      "purpose": "signup",
+      "otpHash": "0fe77009235340de03c2b0503c2ea397246ffe25d9b4cc5622c05d419b9cc12a",
+      "attempts": 0,
+      "createdAtMs": 1795938171513,
+      "expiresAtMs": 1795938771513,
+      "userDraft": {
+        "name": "Signup Verify",
+        "mobile": "9876543210",
+        "location": "Chennai",
+        "email": "contactus.realog+otpcheck@gmail.com",
+        "tradingExperience": "Beginner",
+        "role": "client",
+        "passwordSalt": "ab7eaf83d867f305c7a9a9e07fb5aa57",
+        "passwordHash": "ae0aab99ebdeb585375f8162c34d84e0c60f1d966c7acc229e6fb1e3f9be2111436cb6cc8090ba9fa69e058e6239016fad58a3ed4acde7027a87368d5ace5671"
+      }
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+import { NIFTY_50_UNIVERSE } from './niftyUniverse.js';
+
+export const NIFTY_NEXT_50_SYMBOLS = [
+  'ABB',
+  'ADANIENSOL',
+  'ADANIGREEN',
+  'ADANIPOWER',
+  'AMBUJACEM',
+  'BAJAJHFL',
+  'BAJAJHLDNG',
+  'BANKBARODA',
+  'BOSCHLTD',
+  'BPCL',
+  'BRITANNIA',
+  'CANBK',
+  'CGPOWER',
+  'CHOLAFIN',
+  'DABUR',
+  'DIVISLAB',
+  'DLF',
+  'DMART',
+  'ENRIN',
+  'GAIL',
+  'GODREJCP',
+  'HAL',
+  'HAVELLS',
+  'HDFCAMC',
+  'HEROMOTOCO',
+  'HINDZINC',
+  'HYUNDAI',
+  'ICICIGI',
+  'ICICIPRULI',
+  'INDHOTEL',
+  'IOC',
+  'IRFC',
+  'JINDALSTEL',
+  'JSWENERGY',
+  'LICI',
+  'LODHA',
+  'MAZDOCK',
+  'MOTHERSON',
+  'NAUKRI',
+  'NHPC',
+  'PFC',
+  'PIDILITIND',
+  'PNB',
+  'RECLTD',
+  'SHREECEM',
+  'SIEMENS',
+  'TATAPOWER',
+  'TORNTPHARM',
+  'TVSMOTOR',
+  'VBL',
+];
+
+export const NIFTY_50_SYMBOL_SET = new Set(NIFTY_50_UNIVERSE.map((s) => s.symbol));
+
+export const NIFTY_100_SYMBOLS = Array.from(
+  new Set([...NIFTY_50_UNIVERSE.map((s) => s.symbol), ...NIFTY_NEXT_50_SYMBOLS])
+).slice(0, 100);
+

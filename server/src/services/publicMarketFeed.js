@@ -1,0 +1,449 @@
+const YAHOO_SYMBOL_ALIASES = {
+  NIFTY: '^NSEI',
+  NIFTY50: '^NSEI',
+  'NIFTY 50': '^NSEI',
+  BANKNIFTY: '^NSEBANK',
+  'NIFTY BANK': '^NSEBANK',
+  SENSEX: '^BSESN',
+  FINNIFTY: 'NIFTY_FIN_SERVICE.NS',
+};
+
+const INTERVAL_MAP = {
+  1: { interval: '1m', range: '1d' },
+  5: { interval: '5m', range: '5d' },
+  15: { interval: '15m', range: '1mo' },
+  60: { interval: '60m', range: '3mo' },
+  1440: { interval: '1d', range: '1y' },
+  10080: { interval: '1wk', range: '2y' },
+};
+
+const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+
+// In-memory resilience cache used ONLY when upstream public endpoints transiently fail
+const lastGoodCache = new Map();
+
+export function toYahooSymbol(tradingSymbol, exchange = 'NSE') {
+  const clean = String(tradingSymbol || '')
+    .trim()
+    .toUpperCase()
+    .replace(/-EQ$/, '');
+  if (!clean) return 'RELIANCE.NS';
+  if (YAHOO_SYMBOL_ALIASES[clean]) return YAHOO_SYMBOL_ALIASES[clean];
+  if (clean.startsWith('^') || clean.endsWith('.NS') || clean.endsWith('.BO')) {
+    return clean;
+  }
+  const suffix = String(exchange).toUpperCase() === 'BSE' ? '.BO' : '.NS';
+  return `${clean}${suffix}`;
+}
+
+export function dedupeAndSortCandles(rawCandles) {
+  const byTime = new Map();
+  for (const row of rawCandles || []) {
+    if (!Array.isArray(row) || row.length < 5) continue;
+    const t = Number(row[0]);
+    const o = Number(row[1]);
+    const h = Number(row[2]);
+    const l = Number(row[3]);
+    const c = Number(row[4]);
+    const v = Number(row[5] ?? 0);
+    if (!Number.isFinite(t) || !Number.isFinite(o) || !Number.isFinite(c)) continue;
+
+    const existing = byTime.get(t);
+    if (!existing) {
+      byTime.set(t, [t, o, h, l, c, v]);
+    } else {
+      byTime.set(t, [
+        t,
+        existing[1],
+        Math.max(existing[2], h),
+        Math.min(existing[3], l),
+        c,
+        Math.max(existing[5], v),
+      ]);
+    }
+  }
+  return Array.from(byTime.values()).sort((a, b) => a[0] - b[0]);
+}
+
+function extractCandlesFromYahooResult(result) {
+  const timestamps = result?.timestamp || [];
+  const quoteIndicator = result?.indicators?.quote?.[0] || {};
+  const opens = quoteIndicator.open || [];
+  const highs = quoteIndicator.high || [];
+  const lows = quoteIndicator.low || [];
+  const closes = quoteIndicator.close || [];
+  const volumes = quoteIndicator.volume || [];
+
+  const raw = [];
+  for (let i = 0; i < timestamps.length; i++) {
+    const o = opens[i];
+    const h = highs[i];
+    const l = lows[i];
+    const c = closes[i];
+    if (o == null || h == null || l == null || c == null) continue;
+    raw.push([
+      Number(timestamps[i]),
+      Number(Number(o).toFixed(2)),
+      Number(Number(h).toFixed(2)),
+      Number(Number(l).toFixed(2)),
+      Number(Number(c).toFixed(2)),
+      Number(volumes[i] ?? 0),
+    ]);
+  }
+  return dedupeAndSortCandles(raw);
+}
+
+async function fetchYahooChartRaw(yahooSymbol, interval, range, fetchImpl = fetch) {
+  let lastError = null;
+
+  for (const host of YAHOO_HOSTS) {
+    const url = `${host}/v8/finance/chart/${encodeURIComponent(
+      yahooSymbol
+    )}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}&includePrePost=false&_=${Date.now()}`;
+
+    try {
+      const res = await fetchImpl(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache',
+        },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!res.ok) {
+        lastError = new Error(`Market feed HTTP ${res.status} from ${host}`);
+        continue;
+      }
+
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      if (!result) {
+        const errDesc = json?.chart?.error?.description || `Symbol ${yahooSymbol} not found`;
+        throw new Error(errDesc);
+      }
+      return result;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error(`Failed to reach market feed for ${yahooSymbol}`);
+}
+
+function buildQuoteFromResults({ primaryResult, intradayResult, candles, exchange }) {
+  const meta = intradayResult?.meta || primaryResult?.meta || {};
+  const fallbackMeta = primaryResult?.meta || {};
+  const intradayCandles = intradayResult ? extractCandlesFromYahooResult(intradayResult) : [];
+
+  const lastPrice = Number(
+    meta.regularMarketPrice ??
+      fallbackMeta.regularMarketPrice ??
+      (candles.length ? candles[candles.length - 1][4] : 0)
+  );
+
+  // Prefer previousClose (yesterday's close) over chartPreviousClose (which can be 5d/6mo ago)
+  const prevClose = Number(
+    meta.previousClose ??
+      fallbackMeta.previousClose ??
+      meta.chartPreviousClose ??
+      fallbackMeta.chartPreviousClose ??
+      lastPrice
+  );
+
+  const dayChange = Number((lastPrice - prevClose).toFixed(2));
+  const dayChangePerc = prevClose > 0 ? Number(((dayChange / prevClose) * 100).toFixed(2)) : 0;
+
+  const todaySourceCandles = intradayCandles.length > 0 ? intradayCandles : candles;
+  const dayOpen = Number(
+    (
+      meta.regularMarketOpen ??
+      todaySourceCandles[0]?.[1] ??
+      lastPrice
+    ).toFixed(2)
+  );
+  const dayHigh = Number(
+    (
+      meta.regularMarketDayHigh ??
+      fallbackMeta.regularMarketDayHigh ??
+      (todaySourceCandles.length ? Math.max(...todaySourceCandles.map((c) => c[2])) : lastPrice)
+    ).toFixed(2)
+  );
+  const dayLow = Number(
+    (
+      meta.regularMarketDayLow ??
+      fallbackMeta.regularMarketDayLow ??
+      (todaySourceCandles.length ? Math.min(...todaySourceCandles.map((c) => c[3])) : lastPrice)
+    ).toFixed(2)
+  );
+  const volume = Number(
+    meta.regularMarketVolume ??
+      fallbackMeta.regularMarketVolume ??
+      (candles.length ? candles[candles.length - 1][5] : 0)
+  );
+
+  const regularPeriod = meta.currentTradingPeriod?.regular || fallbackMeta.currentTradingPeriod?.regular;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const marketOpen = regularPeriod
+    ? nowSec >= Number(regularPeriod.start) && nowSec <= Number(regularPeriod.end)
+    : false;
+
+  const marketTimeSec = Number(meta.regularMarketTime ?? fallbackMeta.regularMarketTime ?? nowSec);
+
+  return {
+    last_price: lastPrice,
+    average_price: Number(((dayHigh + dayLow + lastPrice) / 3).toFixed(2)),
+    day_change: dayChange,
+    day_change_perc: dayChangePerc,
+    volume,
+    week_52_high:
+      meta.fiftyTwoWeekHigh || fallbackMeta.fiftyTwoWeekHigh
+        ? Number((meta.fiftyTwoWeekHigh || fallbackMeta.fiftyTwoWeekHigh).toFixed(2))
+        : null,
+    week_52_low:
+      meta.fiftyTwoWeekLow || fallbackMeta.fiftyTwoWeekLow
+        ? Number((meta.fiftyTwoWeekLow || fallbackMeta.fiftyTwoWeekLow).toFixed(2))
+        : null,
+    ohlc_parsed: {
+      open: dayOpen,
+      high: dayHigh,
+      low: dayLow,
+      close: Number(prevClose.toFixed(2)),
+    },
+    depth: { buy: [], sell: [] },
+    currency: meta.currency || 'INR',
+    exchange_name: meta.fullExchangeName || meta.exchangeName || exchange,
+    market_open: marketOpen,
+    market_time: marketTimeSec,
+  };
+}
+
+export async function fetchPublicMarketChart(
+  { tradingSymbol = 'RELIANCE', exchange = 'NSE', intervalInMinutes = 15 },
+  fetchImpl = fetch
+) {
+  const yahooSymbol = toYahooSymbol(tradingSymbol, exchange);
+  const cfg = INTERVAL_MAP[Number(intervalInMinutes)] || INTERVAL_MAP[15];
+  const cacheKey = `${yahooSymbol}:${cfg.interval}`;
+
+  try {
+    const needSeparateIntraday = cfg.range !== '1d';
+    const [primaryRes, intradayRes] = await Promise.all([
+      fetchYahooChartRaw(yahooSymbol, cfg.interval, cfg.range, fetchImpl),
+      needSeparateIntraday
+        ? fetchYahooChartRaw(yahooSymbol, '1m', '1d', fetchImpl).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const candles = extractCandlesFromYahooResult(primaryRes);
+    const quote = buildQuoteFromResults({
+      primaryResult: primaryRes,
+      intradayResult: intradayRes || (cfg.range === '1d' ? primaryRes : null),
+      candles,
+      exchange,
+    });
+
+    const data = {
+      yahooSymbol,
+      quote,
+      candles,
+      staleFallback: false,
+      fetchedAt: new Date().toISOString(),
+    };
+    lastGoodCache.set(cacheKey, data);
+    return data;
+  } catch (err) {
+    const cached = lastGoodCache.get(cacheKey);
+    if (cached) {
+      return {
+        ...cached,
+        staleFallback: true,
+        fallbackReason: err.message,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function fetchPublicTick(
+  { tradingSymbol = 'RELIANCE', exchange = 'NSE' },
+  fetchImpl = fetch
+) {
+  const yahooSymbol = toYahooSymbol(tradingSymbol, exchange);
+  const intradayRes = await fetchYahooChartRaw(yahooSymbol, '1m', '1d', fetchImpl);
+  const candles = extractCandlesFromYahooResult(intradayRes);
+  const quote = buildQuoteFromResults({
+    primaryResult: intradayRes,
+    intradayResult: intradayRes,
+    candles,
+    exchange,
+  });
+
+  return {
+    yahooSymbol,
+    quote,
+    latestCandle: candles.length ? candles[candles.length - 1] : null,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function fetchPublicWatchlist(
+  symbols = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'NIFTY'],
+  fetchImpl = fetch
+) {
+  const results = await Promise.allSettled(
+    symbols.map(async (sym) => {
+      const data = await fetchPublicTick({ tradingSymbol: sym, exchange: 'NSE' }, fetchImpl);
+      return {
+        symbol: sym,
+        last_price: data.quote.last_price,
+        day_change: data.quote.day_change,
+        day_change_perc: data.quote.day_change_perc,
+        high: data.quote.ohlc_parsed.high,
+        low: data.quote.ohlc_parsed.low,
+        market_open: data.quote.market_open,
+        market_time: data.quote.market_time,
+      };
+    })
+  );
+
+  return results
+    .filter((r) => r.status === 'fulfilled')
+    .map((r) => r.value);
+}
+
+export async function fetchPublicBatchOhlc(symbols = [], fetchImpl = fetch, chunkSize = 10) {
+  const allStocks = [];
+  for (let i = 0; i < symbols.length; i += chunkSize) {
+    const chunk = symbols.slice(i, i + chunkSize);
+    const settled = await Promise.allSettled(
+      chunk.map(async (sym) => {
+        const tick = await fetchPublicTick({ tradingSymbol: sym, exchange: 'NSE' }, fetchImpl);
+        const ohlc = tick.quote.ohlc_parsed || {};
+        return {
+          symbol: sym,
+          ltp: tick.quote.last_price,
+          open: ohlc.open,
+          high: ohlc.high,
+          low: ohlc.low,
+          prevClose: ohlc.close,
+          marketTime: tick.quote.market_time,
+        };
+      })
+    );
+    for (const item of settled) {
+      if (item.status === 'fulfilled' && item.value?.prevClose > 0) {
+        allStocks.push(item.value);
+      }
+    }
+  }
+  return allStocks;
+}
+
+export async function fetchNiftyIndicatorCandles(intervalMinutes = 15, fetchImpl = fetch) {
+  const intvStr = Number(intervalMinutes) === 5 ? '5m' : '15m';
+  const [intradayRes, dailyRes] = await Promise.all([
+    fetchYahooChartRaw('^NSEI', intvStr, '1mo', fetchImpl),
+    fetchYahooChartRaw('^NSEI', '1d', '1mo', fetchImpl).catch(() => null),
+  ]);
+
+  const intradayCandles = extractCandlesFromYahooResult(intradayRes);
+  const dailyCandles = dailyRes ? extractCandlesFromYahooResult(dailyRes) : [];
+  const livePrice = Number(
+    intradayRes?.meta?.regularMarketPrice ??
+      (intradayCandles.length ? intradayCandles[intradayCandles.length - 1][4] : 0)
+  );
+
+  return {
+    intradayCandles,
+    dailyCandles,
+    livePrice,
+    timeframeLabel: intvStr,
+  };
+}
+
+export async function fetchIndiaVix(fetchImpl = fetch) {
+  const res = await fetchYahooChartRaw('^INDIAVIX', '1d', '5d', fetchImpl);
+  const candles = extractCandlesFromYahooResult(res);
+  const meta = res?.meta || {};
+  const value = Number(
+    meta.regularMarketPrice ?? (candles.length ? candles[candles.length - 1][4] : 0)
+  );
+  const prevClose = Number(
+    meta.previousClose ??
+      (candles.length >= 2 ? candles[candles.length - 2][4] : meta.chartPreviousClose ?? value)
+  );
+  const change = Number((value - prevClose).toFixed(2));
+  const changePct = prevClose > 0 ? Number(((change / prevClose) * 100).toFixed(2)) : 0;
+
+  let regime = 'MODERATE VOL (Balanced)';
+  if (value < 13) regime = 'LOW VOL (Calm)';
+  else if (value >= 22) regime = 'HIGH VOL / FEAR';
+  else if (value >= 17) regime = 'ELEVATED VOL';
+
+  return {
+    value: Number(value.toFixed(2)),
+    prevClose: Number(prevClose.toFixed(2)),
+    change,
+    changePct,
+    regime,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Searches Groww F&O directory for the active nearest-expiry Future contract of a stock or index.
+ */
+export async function searchGrowwNearFuture(underlying, fetchImpl = fetch) {
+  const prefix = String(underlying || '').trim().toUpperCase();
+  if (!prefix) return null;
+
+  const searchUrl = `https://groww.in/v1/api/search/v3/query/global/st_p_query?page=0&query=${encodeURIComponent(
+    `${prefix} FUT`
+  )}&size=8&web=true`;
+
+  const res = await fetchImpl(searchUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) return null;
+
+  const json = await res.json();
+  const contents = Array.isArray(json?.data?.content) ? json.data.content : [];
+  const matches = contents
+    .filter(
+      (c) =>
+        c?.entity_type === 'Future' &&
+        String(c?.id || '').toUpperCase().startsWith(prefix) &&
+        String(c?.id || '').toUpperCase().endsWith('FUT')
+    )
+    .sort((a, b) => String(a.expiry || '').localeCompare(String(b.expiry || '')));
+
+  if (!matches[0]) return null;
+  return {
+    contractSymbol: String(matches[0].id).toUpperCase(),
+    title: matches[0].title || `${prefix} Near Future`,
+    expiry: matches[0].expiry || 'Near Month',
+    underlyingSearchId: matches[0].underlying_search_id || null,
+  };
+}
+
+/**
+ * Fetches live OHLC, LTP, OI, OI change, and order-book depth for an NSE FNO Futures contract.
+ */
+export async function fetchGrowwFnoLiveQuote(contractSymbol, fetchImpl = fetch) {
+  const clean = String(contractSymbol || '').trim().toUpperCase();
+  if (!clean) return null;
+
+  const url = `https://groww.in/v1/api/stocks_fo_data/v1/tr_live_prices/exchange/NSE/segment/FNO/${encodeURIComponent(
+    clean
+  )}/latest`;
+  const res = await fetchImpl(url, {
+    cache: 'no-store',
+    headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) return null;
+  return res.json();
+}

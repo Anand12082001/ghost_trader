@@ -1,0 +1,1006 @@
+{
+  "date": "2026-11-29",
+  "updatedAt": "2026-11-29T12:40:13.308Z",
+  "stocks": {
+    "ADANIENT": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ADANIPORTS": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "APOLLOHOSP": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ASIANPAINT": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "AXISBANK": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BAJAJ-AUTO": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BAJAJFINSV": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BAJFINANCE": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BEL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BHARTIARTL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BSE": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "CIPLA": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "COALINDIA": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "DRREDDY": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "EICHERMOT": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ETERNAL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "GRASIM": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HCLTECH": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HDFCBANK": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HDFCLIFE": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HINDALCO": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HINDUNILVR": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ICICIBANK": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "INDIGO": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "INFY": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ITC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "JIOFIN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "JSWSTEEL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "KOTAKBANK": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "LT": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "M&M": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "MARUTI": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "MAXHEALTH": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "NESTLEIND": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "NTPC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ONGC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "POWERGRID": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "RELIANCE": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "SBILIFE": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "SBIN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "SHRIRAMFIN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "SUNPHARMA": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TATACONSUM": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TATASTEEL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TCS": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TECHM": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TITAN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TMPV": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TRENT": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ULTRACEMCO": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ABB": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ADANIENSOL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ADANIGREEN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ADANIPOWER": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "AMBUJACEM": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BAJAJHFL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BAJAJHLDNG": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BANKBARODA": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BOSCHLTD": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BPCL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "BRITANNIA": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "CANBK": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "CGPOWER": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "CHOLAFIN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "DABUR": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "DIVISLAB": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "DLF": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "DMART": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": 3497.5,
+      "buyMatchedName": "Rec Sell T2 (S2)",
+      "buyBrokenForDay": true,
+      "brokenBuyLow": 3497.5
+    },
+    "ENRIN": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "GAIL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "GODREJCP": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HAL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HAVELLS": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HDFCAMC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HEROMOTOCO": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HINDZINC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "HYUNDAI": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ICICIGI": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "ICICIPRULI": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "INDHOTEL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "IOC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "IRFC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "JINDALSTEL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "JSWENERGY": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "LICI": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "LODHA": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "MAZDOCK": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "MOTHERSON": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "NAUKRI": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "NHPC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "PFC": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "PIDILITIND": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "PNB": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "RECLTD": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "SHREECEM": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "SIEMENS": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TATAPOWER": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TORNTPHARM": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "TVSMOTOR": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    },
+    "VBL": {
+      "sellKeptHigh": null,
+      "sellMatchedName": null,
+      "sellBrokenForDay": false,
+      "brokenSellHigh": null,
+      "buyKeptLow": null,
+      "buyMatchedName": null,
+      "buyBrokenForDay": false,
+      "brokenBuyLow": null
+    }
+  }
+}

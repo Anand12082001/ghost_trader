@@ -1,0 +1,389 @@
+[
+  {
+    "date": "2026-11-29",
+    "savedAt": "2026-11-29T11:43:47.691Z",
+    "captureMode": "auto_live",
+    "source": "public_nse_live",
+    "niftyCmp": 25607.2,
+    "niftyBias": {
+      "sellPct": 54,
+      "buyPct": 13.5,
+      "dominant": "SELL",
+      "leadPct": 40.5
+    },
+    "weights": {
+      "excel": {
+        "rawSellPct": 36,
+        "rawBuyPct": 34,
+        "sellPct": 9,
+        "buyPct": 8.5
+      },
+      "indicators": {
+        "timeframe": "15m",
+        "sellPct": 45,
+        "buyPct": 5,
+        "sellCount": 9,
+        "buyCount": 1,
+        "neutralCount": 0,
+        "items": [
+          {
+            "id": "rsi14",
+            "name": "RSI (14)",
+            "valueLabel": "34.8",
+            "ruleSummary": "RSI < 48 (Bearish)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "ema100",
+            "name": "EMA (100)",
+            "valueLabel": "25701.3",
+            "ruleSummary": "Price < EMA 100",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "ema30",
+            "name": "EMA (30)",
+            "valueLabel": "25706.9",
+            "ruleSummary": "Price < EMA 30",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "vwap",
+            "name": "VWAP",
+            "valueLabel": "25713.5",
+            "ruleSummary": "Price < VWAP (Session Avg)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "supertrend",
+            "name": "Supertrend (10,3)",
+            "valueLabel": "25732.9",
+            "ruleSummary": "Price < Supertrend",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "macd",
+            "name": "MACD (12,26,9)",
+            "valueLabel": "-49.0 / -44.7",
+            "ruleSummary": "MACD < Signal",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "vix",
+            "name": "India VIX",
+            "valueLabel": "16.55 (-1.72%)",
+            "ruleSummary": "VIX Cooling (Bullish)",
+            "signal": "BUY",
+            "weightPct": 5,
+            "buyPct": 5,
+            "sellPct": 0
+          },
+          {
+            "id": "bollinger",
+            "name": "Bollinger Band (20,2)",
+            "valueLabel": "25589 · 25674 · 25758",
+            "ruleSummary": "Price < BB Mid",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "keltner",
+            "name": "Keltner Channel (20,2)",
+            "valueLabel": "25595 · 25679 · 25763",
+            "ruleSummary": "Price < KC Mid",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "cpr",
+            "name": "CPR (Pivot Range)",
+            "valueLabel": "25854 – 25874",
+            "ruleSummary": "Price < Bottom CPR",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          }
+        ]
+      },
+      "manual": {
+        "sellPct": 0,
+        "buyPct": 0
+      }
+    },
+    "stockCounts": {
+      "all": 50,
+      "sell": 18,
+      "sellTarget": 15,
+      "sellStoploss": 3,
+      "buy": 17,
+      "buyTarget": 9,
+      "buyStoploss": 8,
+      "gapUp": 3,
+      "gapDown": 8,
+      "neutral": 4
+    },
+    "filterSymbols": {
+      "sell": [
+        "ADANIENT",
+        "ADANIPORTS",
+        "APOLLOHOSP",
+        "CIPLA",
+        "COALINDIA",
+        "DRREDDY",
+        "HINDALCO",
+        "HINDUNILVR",
+        "INDIGO",
+        "ITC",
+        "JIOFIN",
+        "LT",
+        "MAXHEALTH",
+        "NESTLEIND",
+        "NTPC",
+        "ONGC",
+        "TECHM",
+        "ULTRACEMCO"
+      ],
+      "buy": [
+        "ASIANPAINT",
+        "BAJAJ-AUTO",
+        "BAJAJFINSV",
+        "BAJFINANCE",
+        "BEL",
+        "BSE",
+        "ETERNAL",
+        "GRASIM",
+        "HDFCBANK",
+        "HDFCLIFE",
+        "ICICIBANK",
+        "M&M",
+        "POWERGRID",
+        "RELIANCE",
+        "SBIN",
+        "SHRIRAMFIN",
+        "SUNPHARMA"
+      ],
+      "gapUp": [
+        "JSWSTEEL",
+        "TATASTEEL",
+        "TITAN"
+      ],
+      "gapDown": [
+        "AXISBANK",
+        "BHARTIARTL",
+        "HCLTECH",
+        "INFY",
+        "KOTAKBANK",
+        "TATACONSUM",
+        "TCS",
+        "TMPV"
+      ]
+    }
+  },
+  {
+    "date": "2026-11-28",
+    "savedAt": "2026-11-28T17:33:49.413Z",
+    "captureMode": "auto_live",
+    "source": "public_nse_live",
+    "niftyCmp": 25607.2,
+    "niftyBias": {
+      "sellPct": 55,
+      "buyPct": 10.83,
+      "dominant": "SELL",
+      "leadPct": 44.17
+    },
+    "weights": {
+      "excel": {
+        "rawSellPct": 40,
+        "rawBuyPct": 23.33,
+        "sellPct": 10,
+        "buyPct": 5.83
+      },
+      "indicators": {
+        "timeframe": "15m",
+        "sellPct": 45,
+        "buyPct": 5,
+        "sellCount": 9,
+        "buyCount": 1,
+        "neutralCount": 0,
+        "items": [
+          {
+            "id": "rsi14",
+            "name": "RSI (14)",
+            "valueLabel": "34.8",
+            "ruleSummary": "RSI < 48 (Bearish)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "ema100",
+            "name": "EMA (100)",
+            "valueLabel": "25701.3",
+            "ruleSummary": "Price < EMA 100",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "ema30",
+            "name": "EMA (30)",
+            "valueLabel": "25706.9",
+            "ruleSummary": "Price < EMA 30",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "vwap",
+            "name": "VWAP",
+            "valueLabel": "25713.5",
+            "ruleSummary": "Price < VWAP (Session Avg)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "supertrend",
+            "name": "Supertrend (10,3)",
+            "valueLabel": "25732.9",
+            "ruleSummary": "Price < Supertrend",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "macd",
+            "name": "MACD (12,26,9)",
+            "valueLabel": "-49.0 / -44.7",
+            "ruleSummary": "MACD < Signal",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "vix",
+            "name": "India VIX",
+            "valueLabel": "16.55 (-1.72%)",
+            "ruleSummary": "VIX Cooling (Bullish)",
+            "signal": "BUY",
+            "weightPct": 5,
+            "buyPct": 5,
+            "sellPct": 0
+          },
+          {
+            "id": "bollinger",
+            "name": "Bollinger Band (20,2)",
+            "valueLabel": "25589 · 25674 · 25758",
+            "ruleSummary": "Price < BB Mid",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "keltner",
+            "name": "Keltner Channel (20,2)",
+            "valueLabel": "25595 · 25679 · 25763",
+            "ruleSummary": "Price < KC Mid",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "cpr",
+            "name": "CPR (Pivot Range)",
+            "valueLabel": "25854 – 25874",
+            "ruleSummary": "Price < Bottom CPR",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          }
+        ]
+      },
+      "manual": {
+        "sellPct": 0,
+        "buyPct": 0
+      }
+    },
+    "stockCounts": {
+      "all": 30,
+      "sell": 12,
+      "sellTarget": 9,
+      "sellStoploss": 3,
+      "buy": 7,
+      "buyTarget": 3,
+      "buyStoploss": 4,
+      "gapUp": 3,
+      "gapDown": 5,
+      "neutral": 3
+    },
+    "filterSymbols": {
+      "sell": [
+        "HINDALCO",
+        "HINDUNILVR",
+        "INDIGO",
+        "ITC",
+        "JIOFIN",
+        "LT",
+        "MAXHEALTH",
+        "NESTLEIND",
+        "NTPC",
+        "ONGC",
+        "TECHM",
+        "ULTRACEMCO"
+      ],
+      "buy": [
+        "ICICIBANK",
+        "M&M",
+        "POWERGRID",
+        "RELIANCE",
+        "SBIN",
+        "SHRIRAMFIN",
+        "SUNPHARMA"
+      ],
+      "gapUp": [
+        "JSWSTEEL",
+        "TATASTEEL",
+        "TITAN"
+      ],
+      "gapDown": [
+        "INFY",
+        "KOTAKBANK",
+        "TATACONSUM",
+        "TCS",
+        "TMPV"
+      ]
+    }
+  }
+]

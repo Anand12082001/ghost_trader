@@ -1,0 +1,222 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { config } from '../config/env.js';
+
+export const DEFAULT_HISTORY_FILE = path.join(
+  path.dirname(config.sheet.dataFile),
+  'bias-history.json'
+);
+
+export function getIstClock(date = new Date()) {
+  const dateKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+  }).format(date);
+
+  const timeParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+    .format(date)
+    .split(':');
+
+  return {
+    dateKey,
+    weekday,
+    hour: Number(timeParts[0] || 0),
+    minute: Number(timeParts[1] || 0),
+    isWeekday: !['Sat', 'Sun'].includes(weekday),
+  };
+}
+
+export function buildDailyHistoryRecord(
+  biasResult,
+  { dateKey = getIstClock().dateKey, captureMode = 'auto_live' } = {}
+) {
+  const stocks = Array.isArray(biasResult?.stocks) ? biasResult.stocks : [];
+  const b = biasResult?.breakdown || {};
+  const w = biasResult?.weights || {};
+
+  const sellList = stocks.filter((s) => s.isSellEntry).map((s) => s.symbol);
+  const buyList = stocks.filter((s) => s.isBuyEntry).map((s) => s.symbol);
+  const gapUpList = stocks.filter((s) => s.isGapUp).map((s) => s.symbol);
+  const gapDownList = stocks.filter((s) => s.isGapDown).map((s) => s.symbol);
+
+  const total = Number(b.totalStocks ?? stocks.length);
+  const sell = Number(b.sellCount ?? sellList.length);
+  const buy = Number(b.buyCount ?? buyList.length);
+  const gapUp = Number(b.gapUpCount ?? gapUpList.length);
+  const gapDown = Number(b.gapDownCount ?? gapDownList.length);
+  const neutral = Math.max(0, total - (sell + buy + gapUp + gapDown));
+
+  return {
+    date: dateKey,
+    savedAt: new Date().toISOString(),
+    captureMode,
+    source: biasResult?.source || 'public_nse_live',
+    niftyCmp: Number(w.indicators?.livePrice ?? 0),
+    niftyBias: biasResult?.niftyBias || { sellPct: 0, buyPct: 0, dominant: 'BALANCED', leadPct: 0 },
+    weights: {
+      excel: {
+        rawSellPct: Number(w.excel?.rawSellPct ?? 0),
+        rawBuyPct: Number(w.excel?.rawBuyPct ?? 0),
+        sellPct: Number(w.excel?.sellPct ?? 0),
+        buyPct: Number(w.excel?.buyPct ?? 0),
+      },
+      indicators: {
+        timeframe: w.indicators?.timeframe || '15m',
+        sellPct: Number(w.indicators?.sellPct ?? 0),
+        buyPct: Number(w.indicators?.buyPct ?? 0),
+        sellCount: Number(w.indicators?.sellCount ?? 0),
+        buyCount: Number(w.indicators?.buyCount ?? 0),
+        neutralCount: Number(w.indicators?.neutralCount ?? 0),
+        items: Array.isArray(w.indicators?.items) ? w.indicators.items : [],
+      },
+      manual: {
+        sellPct: Number(w.manual?.sellPct ?? 0),
+        buyPct: Number(w.manual?.buyPct ?? 0),
+      },
+    },
+    stockCounts: {
+      all: total,
+      sell,
+      sellTarget: Number(b.sellTarget ?? 0),
+      sellStoploss: Number(b.sellStoploss ?? 0),
+      buy,
+      buyTarget: Number(b.buyTarget ?? 0),
+      buyStoploss: Number(b.buyStoploss ?? 0),
+      gapUp,
+      gapDown,
+      neutral,
+    },
+    filterSymbols: {
+      sell: sellList,
+      buy: buyList,
+      gapUp: gapUpList,
+      gapDown: gapDownList,
+    },
+  };
+}
+
+export async function readBiasHistory(historyFile = DEFAULT_HISTORY_FILE) {
+  try {
+    const raw = await fs.readFile(historyFile, 'utf8');
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : [];
+    return [...list].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  } catch {
+    return [];
+  }
+}
+
+async function writeBiasHistory(records, historyFile = DEFAULT_HISTORY_FILE) {
+  const sorted = [...records].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  await fs.mkdir(path.dirname(historyFile), { recursive: true });
+  await fs.writeFile(historyFile, JSON.stringify(sorted, null, 2), 'utf8');
+  return sorted;
+}
+
+export async function upsertDailyHistory(
+  biasResult,
+  { historyFile = DEFAULT_HISTORY_FILE, dateKey = getIstClock().dateKey, captureMode = 'auto_live' } = {}
+) {
+  const existing = await readBiasHistory(historyFile);
+  const idx = existing.findIndex((r) => r.date === dateKey);
+  const prev = idx >= 0 ? existing[idx] : null;
+
+  // Preserve EOD marker once EOD has been captured for the day unless manually overwritten
+  const effectiveMode =
+    prev?.captureMode === 'auto_eod' && captureMode === 'auto_live' ? 'auto_eod' : captureMode;
+
+  const record = buildDailyHistoryRecord(biasResult, { dateKey, captureMode: effectiveMode });
+  if (idx >= 0) {
+    existing[idx] = record;
+  } else {
+    existing.unshift(record);
+  }
+
+  const records = await writeBiasHistory(existing, historyFile);
+  return { record, records };
+}
+
+export async function deleteBiasHistoryRecord(dateKey, historyFile = DEFAULT_HISTORY_FILE) {
+  const existing = await readBiasHistory(historyFile);
+  const filtered = existing.filter((r) => r.date !== dateKey);
+  return writeBiasHistory(filtered, historyFile);
+}
+
+export function startDailyHistoryScheduler({
+  captureFn,
+  historyFile = DEFAULT_HISTORY_FILE,
+  intervalMs = 60_000,
+} = {}) {
+  const state = {
+    enabled: true,
+    scheduleIst: '15:35 IST (Mon–Fri) + Auto-Save on Live Calc',
+    lastAutoCaptureAt: null,
+    lastError: null,
+  };
+
+  let running = false;
+
+  async function tick() {
+    if (running || typeof captureFn !== 'function') return;
+    running = true;
+    try {
+      const clock = getIstClock();
+      const records = await readBiasHistory(historyFile);
+      const todayRec = records.find((r) => r.date === clock.dateKey);
+      const pastEodTime = clock.hour > 15 || (clock.hour === 15 && clock.minute >= 35);
+
+      if (clock.isWeekday && (!todayRec || (pastEodTime && todayRec.captureMode !== 'auto_eod'))) {
+        const mode = pastEodTime ? 'auto_eod' : 'auto_live';
+        const bias = await captureFn();
+        await upsertDailyHistory(bias, {
+          historyFile,
+          dateKey: clock.dateKey,
+          captureMode: mode,
+        });
+        state.lastAutoCaptureAt = new Date().toISOString();
+        state.lastError = null;
+      }
+    } catch (err) {
+      state.lastError = err.message;
+    } finally {
+      running = false;
+    }
+  }
+
+  const startupTimer = setTimeout(tick, 2000);
+  startupTimer.unref?.();
+  const intervalTimer = setInterval(tick, intervalMs);
+  intervalTimer.unref?.();
+
+  return {
+    stop() {
+      clearTimeout(startupTimer);
+      clearInterval(intervalTimer);
+      state.enabled = false;
+    },
+    async getStatus() {
+      const clock = getIstClock();
+      const records = await readBiasHistory(historyFile);
+      const todayRec = records.find((r) => r.date === clock.dateKey);
+      return {
+        ...state,
+        todayDate: clock.dateKey,
+        todaySaved: Boolean(todayRec),
+        todayEodCaptured: todayRec?.captureMode === 'auto_eod',
+      };
+    },
+  };
+}
+

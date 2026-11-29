@@ -1,0 +1,977 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import nodemailer from 'nodemailer';
+import { config } from '../config/env.js';
+
+export const DEFAULT_CLIENT_USERS_FILE = config.clientAuth.dataFile;
+export const CLIENT_COOKIE_NAME = 'gt_client_token';
+
+export class ClientAuthError extends Error {
+  constructor(message, { statusCode = 400, code = 'CLIENT_AUTH_ERROR' } = {}) {
+    super(message);
+    this.name = 'ClientAuthError';
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+export function normalizeEmail(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
+    throw new ClientAuthError('Please enter a valid email address.', {
+      statusCode: 400,
+      code: 'INVALID_EMAIL',
+    });
+  }
+  return clean;
+}
+
+export function normalizeMobile(raw) {
+  let digits = String(raw || '').replace(/[^\d]/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  if (digits.length < 10 || digits.length > 15) {
+    throw new ClientAuthError('Please enter a valid 10-digit mobile number.', {
+      statusCode: 400,
+      code: 'INVALID_MOBILE',
+    });
+  }
+  return digits;
+}
+
+export function normalizeRequiredText(raw, label, minLen = 2) {
+  const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (clean.length < minLen) {
+    throw new ClientAuthError(`${label} must be at least ${minLen} characters.`, {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  return clean;
+}
+
+export const ADMIN_CREDENTIALS = {
+  id: 'admin_muruga',
+  email: (process.env.ADMIN_EMAIL || 'muruga.zebu@gmail.com').trim().toLowerCase(),
+  password: process.env.ADMIN_PASSWORD || 'Lonewolf@96',
+  name: 'Muruga (Admin)',
+  location: 'Admin HQ',
+  role: 'admin',
+};
+
+export function normalizeTradingExperience(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'beginner' || clean === 'beginer' || clean === 'new') {
+    return 'Beginner';
+  }
+  if (clean === 'experienced' || clean === 'experience' || clean === 'pro' || clean === 'intermediate') {
+    return 'Experienced';
+  }
+  throw new ClientAuthError('Please select Trading Experience (Beginner or Experienced).', {
+    statusCode: 400,
+    code: 'INVALID_TRADING_EXPERIENCE',
+  });
+}
+
+export function validatePassword(raw) {
+  const pass = String(raw || '');
+  if (pass.length < 6) {
+    throw new ClientAuthError('Password must be at least 6 characters long.', {
+      statusCode: 400,
+      code: 'WEAK_PASSWORD',
+    });
+  }
+  return pass;
+}
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash: derived };
+}
+
+function verifyPassword(password, salt, storedHash) {
+  if (!password || !salt || !storedHash) return false;
+  const computed = crypto.scryptSync(String(password), String(salt), 64);
+  const stored = Buffer.from(String(storedHash), 'hex');
+  if (computed.length !== stored.length) return false;
+  return crypto.timingSafeEqual(computed, stored);
+}
+
+function hashOtp(email, purpose, otp, secret) {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${email}:${purpose}:${otp}`)
+    .digest('hex');
+}
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function base64UrlDecode(str) {
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4));
+  const b64 = String(str).replace(/-/g, '+').replace(/_/g, '/') + pad;
+  return Buffer.from(b64, 'base64').toString('utf8');
+}
+
+export function signClientToken(user, secret, ttlMs = config.clientAuth.tokenTtlMs) {
+  const now = Date.now();
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'GT_CLIENT' }));
+  const payload = base64UrlEncode(
+    JSON.stringify({
+      sub: user.id,
+      email: user.email,
+      role: user.role || 'client',
+      iat: now,
+      exp: now + ttlMs,
+    })
+  );
+  const signature = base64UrlEncode(
+    crypto.createHmac('sha256', secret).update(`${header}.${payload}`).digest()
+  );
+  return `${header}.${payload}.${signature}`;
+}
+
+export function verifyClientToken(token, secret) {
+  if (!token || typeof token !== 'string' || !secret) return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3) return null;
+  const [header, payload, sig] = parts;
+  const expected = base64UrlEncode(
+    crypto.createHmac('sha256', secret).update(`${header}.${payload}`).digest()
+  );
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const decoded = JSON.parse(base64UrlDecode(payload));
+    if (!decoded?.sub || !decoded?.exp || Date.now() > Number(decoded.exp)) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeClientUser(user) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    name: user.name,
+    mobile: user.mobile,
+    location: user.location,
+    email: user.email,
+    role: user.role || 'client',
+    tradingExperience: user.tradingExperience || 'Beginner',
+    emailVerified: Boolean(user.emailVerified),
+    createdAt: user.createdAt,
+    lastLoginAt: user.lastLoginAt || null,
+  };
+}
+
+export function parseCookies(cookieHeader = '') {
+  const out = {};
+  for (const part of String(cookieHeader || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+export function extractClientTokenFromReq(req) {
+  const auth = req?.headers?.authorization || '';
+  if (/^Bearer\s+/i.test(auth)) {
+    const tok = auth.replace(/^Bearer\s+/i, '').trim();
+    if (tok) return tok;
+  }
+  const custom = req?.headers?.['x-client-token'];
+  if (custom && typeof custom === 'string' && custom.trim()) {
+    return custom.trim();
+  }
+  const cookies = parseCookies(req?.headers?.cookie);
+  return cookies[CLIENT_COOKIE_NAME] || null;
+}
+
+export function setClientSessionCookie(res, token, maxAgeMs = config.clientAuth.tokenTtlMs) {
+  const maxAgeSec = Math.max(60, Math.floor(maxAgeMs / 1000));
+  res.setHeader(
+    'Set-Cookie',
+    `${CLIENT_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${maxAgeSec}; SameSite=Lax`
+  );
+}
+
+export function clearClientSessionCookie(res) {
+  res.setHeader(
+    'Set-Cookie',
+    `${CLIENT_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`
+  );
+}
+
+export function createClientAuthService({
+  dataFile = DEFAULT_CLIENT_USERS_FILE,
+  authSecret = config.clientAuth.secret || '',
+  mailConfig = config.mail,
+  mailTransport = null,
+  otpTtlMs = 10 * 60 * 1000,
+  resendCooldownMs = 15 * 1000,
+} = {}) {
+  let writeQueue = Promise.resolve();
+
+  function enqueue(fn) {
+    const next = writeQueue.then(fn, fn);
+    writeQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function readStore() {
+    try {
+      const raw = await fs.readFile(dataFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        if (!Array.isArray(parsed.users)) parsed.users = [];
+        if (!Array.isArray(parsed.pendingOtps)) parsed.pendingOtps = [];
+        if (!parsed.authSecret) {
+          parsed.authSecret = authSecret || crypto.randomBytes(32).toString('hex');
+        }
+        return parsed;
+      }
+    } catch {
+      // Fresh store initialized below
+    }
+    return {
+      authSecret: authSecret || crypto.randomBytes(32).toString('hex'),
+      users: [],
+      pendingOtps: [],
+      mailSettings: null,
+    };
+  }
+
+  async function writeStore(state) {
+    await fs.mkdir(path.dirname(dataFile), { recursive: true });
+    const cleanState = {
+      ...state,
+      pendingOtps: (state.pendingOtps || []).filter(
+        (item) => Number(item.expiresAtMs) > Date.now()
+      ),
+    };
+    await fs.writeFile(dataFile, JSON.stringify(cleanState, null, 2), 'utf8');
+  }
+
+  function resolveEffectiveSecret(storeState) {
+    return authSecret || storeState.authSecret;
+  }
+
+  function resolveEffectiveMailConfig(storeState) {
+    const saved = storeState?.mailSettings;
+    if (saved?.user && saved?.appPassword) {
+      return {
+        source: 'admin_panel',
+        provider: 'gmail',
+        host: saved.host || 'smtp.gmail.com',
+        port: Number(saved.port) || 465,
+        secure: saved.secure !== undefined ? Boolean(saved.secure) : true,
+        user: String(saved.user).trim(),
+        pass: String(saved.appPassword).replace(/\s+/g, ''),
+        senderName: saved.senderName || 'Ghost Trader',
+        from: `${saved.senderName || 'Ghost Trader'} <${String(saved.user).trim()}>`,
+        verifiedAt: saved.verifiedAt || null,
+      };
+    }
+
+    const envUser = String(mailConfig?.user || '').trim();
+    const envPass = String(mailConfig?.pass || '').replace(/\s+/g, '');
+    const envHost = String(mailConfig?.host || '').trim();
+    if ((envUser && envPass) || envHost) {
+      const isGmail = !envHost || envUser.toLowerCase().endsWith('@gmail.com');
+      return {
+        source: 'env',
+        provider: isGmail ? 'gmail' : 'smtp',
+        host: envHost || 'smtp.gmail.com',
+        port: Number(mailConfig?.port) || (isGmail ? 465 : 587),
+        secure: mailConfig?.secure !== undefined ? Boolean(mailConfig.secure) : isGmail,
+        user: envUser,
+        pass: envPass,
+        senderName: 'Ghost Trader',
+        from: mailConfig?.from || (envUser ? `Ghost Trader <${envUser}>` : ''),
+        verifiedAt: null,
+      };
+    }
+
+    return null;
+  }
+
+  function createNodemailerTransport(cfg) {
+    return nodemailer.createTransport({
+      host: cfg.host || 'smtp.gmail.com',
+      port: Number(cfg.port) || 465,
+      secure: Boolean(cfg.secure),
+      auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
+      tls: { servername: cfg.host || 'smtp.gmail.com' },
+      connectionTimeout: 12000,
+      greetingTimeout: 12000,
+      socketTimeout: 15000,
+    });
+  }
+
+  async function deliverOtpEmail({ state, email, name, purpose, otp, customSubject, customText, customHtml }) {
+    const subject =
+      customSubject ||
+      (purpose === 'reset'
+        ? 'Ghost Trader — Password Reset Verification OTP'
+        : 'Ghost Trader — Email Verification OTP');
+    const actionLabel =
+      purpose === 'reset' ? 'reset your Ghost Trader password' : 'verify your Ghost Trader email';
+    const text =
+      customText ||
+      `Hi ${name || 'Trader'},\n\nYour 6-digit OTP to ${actionLabel} is: ${otp}\n\nThis OTP expires in 10 minutes. Do not share this code with anyone.\n\n— Ghost Trader`;
+    const html =
+      customHtml ||
+      `
+      <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#070d25;color:#e2e8f0;border-radius:14px;border:1px solid #1e293b;">
+        <h2 style="margin:0 0 8px;color:#38bdf8;">Ghost Trader</h2>
+        <p style="margin:0 0 16px;font-size:14px;color:#cbd5e1;">Hi ${name || 'Trader'}, use the verification code below to ${actionLabel}:</p>
+        <div style="padding:14px 20px;background:#020617;border:1px solid #38bdf8;border-radius:10px;text-align:center;font-size:28px;font-weight:800;letter-spacing:8px;color:#ffffff;">${otp}</div>
+        <p style="margin:16px 0 0;font-size:12px;color:#94a3b8;">Valid for 10 minutes. If you did not request this, ignore this email.</p>
+      </div>
+    `;
+
+    if (mailTransport) {
+      await mailTransport.sendMail({
+        from: mailConfig?.from || 'Ghost Trader <no-reply@ghosttrader.local>',
+        to: email,
+        subject,
+        text,
+        html,
+      });
+      return { deliveryMode: 'gmail', recipient: email };
+    }
+
+    const effective = resolveEffectiveMailConfig(state);
+    if (!effective || !effective.user || !effective.pass) {
+      throw new ClientAuthError(
+        'Google Mail OTP service is not configured yet. Admin must connect Gmail & Google App Password in Admin Panel.',
+        { statusCode: 503, code: 'GMAIL_NOT_CONFIGURED' }
+      );
+    }
+
+    const mailPayload = {
+      from: effective.from || effective.user,
+      to: email,
+      subject,
+      text,
+      html,
+    };
+
+    try {
+      const transporter = createNodemailerTransport(effective);
+      await transporter.sendMail(mailPayload);
+      return {
+        deliveryMode: 'gmail',
+        recipient: email,
+        senderEmail: effective.user,
+      };
+    } catch (err) {
+      // Retry via STARTTLS port 587 if port 465 drops handshake on edge network
+      if (effective.provider === 'gmail' && Number(effective.port) === 465 && err?.responseCode !== 535) {
+        try {
+          const fallbackTransporter = createNodemailerTransport({
+            ...effective,
+            port: 587,
+            secure: false,
+          });
+          await fallbackTransporter.sendMail(mailPayload);
+          return {
+            deliveryMode: 'gmail',
+            recipient: email,
+            senderEmail: effective.user,
+          };
+        } catch (fallbackErr) {
+          err = fallbackErr;
+        }
+      }
+      throw new ClientAuthError(
+        `Unable to deliver Google Mail OTP: ${err?.responseCode === 535 ? 'Gmail rejected the email or App Password (check 16-digit Google App Password).' : err?.message || 'SMTP connection error.'}`,
+        { statusCode: 502, code: 'GMAIL_DELIVERY_FAILED' }
+      );
+    }
+  }
+
+  return {
+    async getMailStatus() {
+      const state = await readStore();
+      if (mailTransport) {
+        return {
+          configured: true,
+          source: 'transport',
+          provider: 'gmail',
+          gmailUser: mailConfig?.user || 'custom-transport',
+          senderName: 'Ghost Trader',
+          verifiedAt: new Date().toISOString(),
+        };
+      }
+      const effective = resolveEffectiveMailConfig(state);
+      return {
+        configured: Boolean(effective && effective.user && effective.pass),
+        source: effective?.source || 'none',
+        provider: effective?.provider || 'gmail',
+        gmailUser: effective?.user || '',
+        senderName: effective?.senderName || 'Ghost Trader',
+        verifiedAt: effective?.verifiedAt || null,
+      };
+    },
+
+    getPublicConfig() {
+      return {
+        smtpConfigured: Boolean(mailTransport || (mailConfig?.user && mailConfig?.pass) || mailConfig?.host),
+      };
+    },
+
+    async saveAndVerifyGmailConfig({ gmailUser, appPassword, senderName = 'Ghost Trader' }) {
+      const cleanGmail = normalizeEmail(gmailUser);
+      const cleanPass = String(appPassword || '').replace(/\s+/g, '');
+      const cleanSender = normalizeRequiredText(senderName || 'Ghost Trader', 'Sender Name', 2);
+
+      if (cleanPass.length < 8) {
+        throw new ClientAuthError(
+          'Please enter a valid 16-character Google App Password (from Google Account → Security → App Passwords).',
+          { statusCode: 400, code: 'INVALID_APP_PASSWORD' }
+        );
+      }
+
+      const candidateCfg = {
+        provider: 'gmail',
+        host: 'smtp.gmail.com',
+        port: 465,
+        secure: true,
+        user: cleanGmail,
+        pass: cleanPass,
+        senderName: cleanSender,
+      };
+
+      if (mailTransport) {
+        if (typeof mailTransport.verify === 'function') {
+          await mailTransport.verify(candidateCfg);
+        }
+      } else {
+        try {
+          const transporter = createNodemailerTransport(candidateCfg);
+          await transporter.verify();
+        } catch (err) {
+          throw new ClientAuthError(
+            `Google Mail verification failed: ${err?.responseCode === 535 ? 'Invalid Gmail or App Password. Ensure 2-Step Verification is ON and use a Google App Password (not your regular login password).' : err?.message || 'Could not reach smtp.gmail.com.'}`,
+            { statusCode: 400, code: 'GMAIL_VERIFY_FAILED' }
+          );
+        }
+      }
+
+      return enqueue(async () => {
+        const state = await readStore();
+        state.mailSettings = {
+          provider: 'gmail',
+          host: 'smtp.gmail.com',
+          port: 465,
+          secure: true,
+          user: cleanGmail,
+          appPassword: cleanPass,
+          senderName: cleanSender,
+          verifiedAt: new Date().toISOString(),
+        };
+        await writeStore(state);
+        return {
+          ok: true,
+          message: `Google Mail (${cleanGmail}) verified & connected for real OTP delivery!`,
+          mailStatus: {
+            configured: true,
+            source: 'admin_panel',
+            provider: 'gmail',
+            gmailUser: cleanGmail,
+            senderName: cleanSender,
+            verifiedAt: state.mailSettings.verifiedAt,
+          },
+        };
+      });
+    },
+
+    async clearGmailConfig() {
+      return enqueue(async () => {
+        const state = await readStore();
+        state.mailSettings = null;
+        await writeStore(state);
+        return {
+          ok: true,
+          message: 'Saved Admin Panel Gmail settings removed.',
+        };
+      });
+    },
+
+    async sendTestMail({ toEmail }) {
+      const targetEmail = normalizeEmail(toEmail);
+      const state = await readStore();
+      const otp = String(crypto.randomInt(100000, 1000000));
+      await deliverOtpEmail({
+        state,
+        email: targetEmail,
+        name: 'Admin Test',
+        purpose: 'signup',
+        otp,
+        customSubject: 'Ghost Trader — Live Google Mail OTP Test Confirmed',
+        customText: `Your Ghost Trader Google Mail OTP service is working! Sample test code: ${otp}`,
+      });
+      return {
+        ok: true,
+        message: `Live test email delivered successfully to ${targetEmail}.`,
+      };
+    },
+
+    async sendSignupOtp({ name, mobile, location, email, tradingExperience, password }) {
+      const cleanName = normalizeRequiredText(name, 'Full name', 2);
+      const cleanMobile = normalizeMobile(mobile);
+      const cleanLocation = normalizeRequiredText(location, 'Location', 2);
+      const cleanEmail = normalizeEmail(email);
+      const cleanExperience = normalizeTradingExperience(tradingExperience);
+      const cleanPassword = validatePassword(password);
+
+      if (cleanEmail === ADMIN_CREDENTIALS.email) {
+        throw new ClientAuthError('This email address is reserved for Administrator access.', {
+          statusCode: 409,
+          code: 'ADMIN_EMAIL_RESERVED',
+        });
+      }
+
+      return enqueue(async () => {
+        const state = await readStore();
+        const existingEmail = state.users.find((u) => u.email === cleanEmail);
+        if (existingEmail) {
+          throw new ClientAuthError(
+            'An account with this email already exists. Please log in or use Forgot Password.',
+            { statusCode: 409, code: 'EMAIL_EXISTS' }
+          );
+        }
+        const existingMobile = state.users.find((u) => u.mobile === cleanMobile);
+        if (existingMobile) {
+          throw new ClientAuthError(
+            'An account with this mobile number already exists.',
+            { statusCode: 409, code: 'MOBILE_EXISTS' }
+          );
+        }
+
+        const existingPending = state.pendingOtps.find(
+          (p) => p.email === cleanEmail && p.purpose === 'signup'
+        );
+        const now = Date.now();
+        if (existingPending && now - existingPending.createdAtMs < resendCooldownMs) {
+          const waitSec = Math.ceil(
+            (resendCooldownMs - (now - existingPending.createdAtMs)) / 1000
+          );
+          throw new ClientAuthError(
+            `OTP was just sent. Please wait ${waitSec}s before requesting another OTP.`,
+            { statusCode: 429, code: 'OTP_COOLDOWN' }
+          );
+        }
+
+        const otp = String(crypto.randomInt(100000, 1000000));
+        const secret = resolveEffectiveSecret(state);
+        const { salt, hash } = hashPassword(cleanPassword);
+
+        const mailResult = await deliverOtpEmail({
+          state,
+          email: cleanEmail,
+          name: cleanName,
+          purpose: 'signup',
+          otp,
+        });
+
+        state.pendingOtps = state.pendingOtps.filter(
+          (p) => !(p.email === cleanEmail && p.purpose === 'signup')
+        );
+        state.pendingOtps.push({
+          email: cleanEmail,
+          purpose: 'signup',
+          otpHash: hashOtp(cleanEmail, 'signup', otp, secret),
+          attempts: 0,
+          createdAtMs: now,
+          expiresAtMs: now + otpTtlMs,
+          userDraft: {
+            name: cleanName,
+            mobile: cleanMobile,
+            location: cleanLocation,
+            email: cleanEmail,
+            tradingExperience: cleanExperience,
+            role: 'client',
+            passwordSalt: salt,
+            passwordHash: hash,
+          },
+        });
+
+        await writeStore(state);
+
+        return {
+          ok: true,
+          email: cleanEmail,
+          expiresInMinutes: Math.round(otpTtlMs / 60000),
+          message: `Verification Email OTP sent via Google Mail to ${cleanEmail}. Check your Inbox or Spam folder.`,
+          ...mailResult,
+        };
+      });
+    },
+
+    async verifySignupOtp({ email, otp }) {
+      const cleanEmail = normalizeEmail(email);
+      const cleanOtp = String(otp || '').trim();
+      if (!/^\d{6}$/.test(cleanOtp)) {
+        throw new ClientAuthError('Please enter the 6-digit OTP sent to your email.', {
+          statusCode: 400,
+          code: 'INVALID_OTP_FORMAT',
+        });
+      }
+
+      return enqueue(async () => {
+        const state = await readStore();
+        const pending = state.pendingOtps.find(
+          (p) => p.email === cleanEmail && p.purpose === 'signup'
+        );
+
+        if (!pending) {
+          throw new ClientAuthError(
+            'No pending verification OTP found for this email. Please request a new OTP.',
+            { statusCode: 400, code: 'OTP_NOT_FOUND' }
+          );
+        }
+        if (Date.now() > Number(pending.expiresAtMs)) {
+          state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
+          await writeStore(state);
+          throw new ClientAuthError('This OTP has expired. Please request a new OTP.', {
+            statusCode: 400,
+            code: 'OTP_EXPIRED',
+          });
+        }
+
+        const secret = resolveEffectiveSecret(state);
+        const expectedHash = hashOtp(cleanEmail, 'signup', cleanOtp, secret);
+        if (expectedHash !== pending.otpHash) {
+          pending.attempts = Number(pending.attempts || 0) + 1;
+          if (pending.attempts >= 5) {
+            state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
+          }
+          await writeStore(state);
+          throw new ClientAuthError('Incorrect Email OTP. Please check and try again.', {
+            statusCode: 400,
+            code: 'INVALID_OTP',
+          });
+        }
+
+        const duplicate = state.users.find(
+          (u) => u.email === cleanEmail || u.mobile === pending.userDraft.mobile
+        );
+        if (duplicate) {
+          throw new ClientAuthError('Account already verified. Please log in.', {
+            statusCode: 409,
+            code: 'USER_EXISTS',
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const newUser = {
+          id: `usr_${crypto.randomBytes(8).toString('hex')}`,
+          ...pending.userDraft,
+          role: 'client',
+          emailVerified: true,
+          createdAt: nowIso,
+          lastLoginAt: nowIso,
+        };
+
+        state.users.push(newUser);
+        state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
+        await writeStore(state);
+
+        const token = signClientToken(newUser, secret);
+        return {
+          ok: true,
+          message: `Welcome ${newUser.name}! Email verified and account created.`,
+          user: sanitizeClientUser(newUser),
+          token,
+        };
+      });
+    },
+
+    async login({ identifier, email, mobile, password }) {
+      const rawId = String(identifier || email || mobile || '').trim();
+      const pass = String(password || '');
+      if (!rawId || !pass) {
+        throw new ClientAuthError('Please enter your Email / Mobile and Password.', {
+          statusCode: 400,
+          code: 'MISSING_CREDENTIALS',
+        });
+      }
+
+      return enqueue(async () => {
+        const state = await readStore();
+        const secret = resolveEffectiveSecret(state);
+
+        // Fixed Admin Panel Login (muruga.zebu@gmail.com)
+        if (rawId.toLowerCase() === ADMIN_CREDENTIALS.email) {
+          if (pass !== ADMIN_CREDENTIALS.password) {
+            throw new ClientAuthError('Invalid admin password.', {
+              statusCode: 401,
+              code: 'INVALID_CREDENTIALS',
+            });
+          }
+          const adminUser = {
+            id: ADMIN_CREDENTIALS.id,
+            name: ADMIN_CREDENTIALS.name,
+            mobile: '—',
+            location: ADMIN_CREDENTIALS.location,
+            email: ADMIN_CREDENTIALS.email,
+            role: 'admin',
+            tradingExperience: 'Admin',
+            emailVerified: true,
+            createdAt: 'System Admin',
+            lastLoginAt: new Date().toISOString(),
+          };
+          const token = signClientToken(adminUser, secret);
+          return {
+            ok: true,
+            message: 'Signed in to Ghost Trader Admin Panel.',
+            user: adminUser,
+            token,
+          };
+        }
+
+        const isEmail = rawId.includes('@');
+        const user = state.users.find((u) => {
+          if (isEmail) return u.email === rawId.toLowerCase();
+          try {
+            return u.mobile === normalizeMobile(rawId);
+          } catch {
+            return false;
+          }
+        });
+
+        if (!user || !verifyPassword(pass, user.passwordSalt, user.passwordHash)) {
+          throw new ClientAuthError('Invalid email/mobile or password.', {
+            statusCode: 401,
+            code: 'INVALID_CREDENTIALS',
+          });
+        }
+
+        user.lastLoginAt = new Date().toISOString();
+        await writeStore(state);
+
+        const token = signClientToken(user, secret);
+        return {
+          ok: true,
+          message: `Welcome back, ${user.name}!`,
+          user: sanitizeClientUser(user),
+          token,
+        };
+      });
+    },
+
+    async sendForgotPasswordOtp({ email }) {
+      const cleanEmail = normalizeEmail(email);
+      if (cleanEmail === ADMIN_CREDENTIALS.email) {
+        throw new ClientAuthError(
+          'Admin credentials are protected and cannot be reset via public OTP.',
+          { statusCode: 403, code: 'ADMIN_PROTECTED' }
+        );
+      }
+
+      return enqueue(async () => {
+        const state = await readStore();
+        const user = state.users.find((u) => u.email === cleanEmail);
+        if (!user) {
+          throw new ClientAuthError(
+            'No registered account found with that email address.',
+            { statusCode: 404, code: 'USER_NOT_FOUND' }
+          );
+        }
+
+        const existingPending = state.pendingOtps.find(
+          (p) => p.email === cleanEmail && p.purpose === 'reset'
+        );
+        const now = Date.now();
+        if (existingPending && now - existingPending.createdAtMs < resendCooldownMs) {
+          const waitSec = Math.ceil(
+            (resendCooldownMs - (now - existingPending.createdAtMs)) / 1000
+          );
+          throw new ClientAuthError(
+            `Reset OTP already sent. Please wait ${waitSec}s before retrying.`,
+            { statusCode: 429, code: 'OTP_COOLDOWN' }
+          );
+        }
+
+        const otp = String(crypto.randomInt(100000, 1000000));
+        const secret = resolveEffectiveSecret(state);
+
+        const mailResult = await deliverOtpEmail({
+          state,
+          email: cleanEmail,
+          name: user.name,
+          purpose: 'reset',
+          otp,
+        });
+
+        state.pendingOtps = state.pendingOtps.filter(
+          (p) => !(p.email === cleanEmail && p.purpose === 'reset')
+        );
+        state.pendingOtps.push({
+          email: cleanEmail,
+          purpose: 'reset',
+          otpHash: hashOtp(cleanEmail, 'reset', otp, secret),
+          attempts: 0,
+          createdAtMs: now,
+          expiresAtMs: now + otpTtlMs,
+        });
+
+        await writeStore(state);
+
+        return {
+          ok: true,
+          email: cleanEmail,
+          expiresInMinutes: Math.round(otpTtlMs / 60000),
+          message: `Password reset Email OTP sent via Google Mail to ${cleanEmail}. Check your Inbox or Spam folder.`,
+          ...mailResult,
+        };
+      });
+    },
+
+    async resetPasswordWithOtp({ email, otp, newPassword }) {
+      const cleanEmail = normalizeEmail(email);
+      if (cleanEmail === ADMIN_CREDENTIALS.email) {
+        throw new ClientAuthError(
+          'Admin credentials cannot be reset via public OTP.',
+          { statusCode: 403, code: 'ADMIN_PROTECTED' }
+        );
+      }
+      const cleanOtp = String(otp || '').trim();
+      const cleanPassword = validatePassword(newPassword);
+
+      if (!/^\d{6}$/.test(cleanOtp)) {
+        throw new ClientAuthError('Please enter the 6-digit verification OTP.', {
+          statusCode: 400,
+          code: 'INVALID_OTP_FORMAT',
+        });
+      }
+
+      return enqueue(async () => {
+        const state = await readStore();
+        const user = state.users.find((u) => u.email === cleanEmail);
+        if (!user) {
+          throw new ClientAuthError('No registered account found for this email.', {
+            statusCode: 404,
+            code: 'USER_NOT_FOUND',
+          });
+        }
+
+        const pending = state.pendingOtps.find(
+          (p) => p.email === cleanEmail && p.purpose === 'reset'
+        );
+        if (!pending) {
+          throw new ClientAuthError(
+            'No pending password reset OTP found. Please request a fresh OTP.',
+            { statusCode: 400, code: 'OTP_NOT_FOUND' }
+          );
+        }
+        if (Date.now() > Number(pending.expiresAtMs)) {
+          state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
+          await writeStore(state);
+          throw new ClientAuthError('This reset OTP has expired. Please request a new OTP.', {
+            statusCode: 400,
+            code: 'OTP_EXPIRED',
+          });
+        }
+
+        const secret = resolveEffectiveSecret(state);
+        const expectedHash = hashOtp(cleanEmail, 'reset', cleanOtp, secret);
+        if (expectedHash !== pending.otpHash) {
+          pending.attempts = Number(pending.attempts || 0) + 1;
+          if (pending.attempts >= 5) {
+            state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
+          }
+          await writeStore(state);
+          throw new ClientAuthError('Incorrect reset OTP. Please check your email and try again.', {
+            statusCode: 400,
+            code: 'INVALID_OTP',
+          });
+        }
+
+        const { salt, hash } = hashPassword(cleanPassword);
+        user.passwordSalt = salt;
+        user.passwordHash = hash;
+        user.lastLoginAt = new Date().toISOString();
+        state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
+        await writeStore(state);
+
+        const token = signClientToken(user, secret);
+        return {
+          ok: true,
+          message: 'Password updated successfully! You are now signed in.',
+          user: sanitizeClientUser(user),
+          token,
+        };
+      });
+    },
+
+    async authenticateToken(token) {
+      if (!token) return null;
+      const state = await readStore();
+      const secret = resolveEffectiveSecret(state);
+      const decoded = verifyClientToken(token, secret);
+      if (!decoded?.sub) return null;
+      if (decoded.sub === ADMIN_CREDENTIALS.id && decoded.role === 'admin') {
+        return {
+          id: ADMIN_CREDENTIALS.id,
+          name: ADMIN_CREDENTIALS.name,
+          mobile: '—',
+          location: ADMIN_CREDENTIALS.location,
+          email: ADMIN_CREDENTIALS.email,
+          role: 'admin',
+          tradingExperience: 'Admin',
+          emailVerified: true,
+          createdAt: 'System Admin',
+          lastLoginAt: new Date(decoded.iat || Date.now()).toISOString(),
+        };
+      }
+      const user = state.users.find((u) => u.id === decoded.sub);
+      return sanitizeClientUser(user);
+    },
+
+    async listClients() {
+      const state = await readStore();
+      const clients = [...(state.users || [])]
+        .filter((u) => u.email !== ADMIN_CREDENTIALS.email)
+        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+        .map(sanitizeClientUser);
+
+      const locations = new Set(
+        clients.map((c) => String(c.location || '').trim().toLowerCase()).filter(Boolean)
+      );
+
+      return {
+        adminEmail: ADMIN_CREDENTIALS.email,
+        clients,
+        stats: {
+          totalClients: clients.length,
+          beginnerCount: clients.filter((c) => c.tradingExperience === 'Beginner').length,
+          experiencedCount: clients.filter((c) => c.tradingExperience === 'Experienced').length,
+          uniqueLocations: locations.size,
+        },
+      };
+    },
+  };
+}
+

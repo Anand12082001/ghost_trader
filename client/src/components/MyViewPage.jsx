@@ -1,0 +1,837 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  ArrowUpRight,
+  Ban,
+  Bot,
+  CandlestickChart,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Compass,
+  Grid3x3,
+  Layers,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Target,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import { api } from '../services/api.js';
+import { formatDateTime, formatINR, formatNumber, formatPct, pnlColor } from '../utils/formatters.js';
+
+function directionStyle(direction) {
+  const d = String(direction || '').toUpperCase();
+  if (d.includes('SELL') || d.includes('BEAR') || d === 'PE') {
+    return {
+      badge: 'border-rose-400/40 bg-rose-500/20 text-rose-300',
+      border: 'border-rose-400/25',
+      Icon: TrendingDown,
+    };
+  }
+  if (d.includes('BUY') || d.includes('BULL') || d === 'CE') {
+    return {
+      badge: 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300',
+      border: 'border-emerald-400/25',
+      Icon: TrendingUp,
+    };
+  }
+  return {
+    badge: 'border-amber-400/40 bg-amber-500/20 text-amber-300',
+    border: 'border-amber-400/25',
+    Icon: Activity,
+  };
+}
+
+function trackingStatusStyle(status) {
+  const s = String(status || 'ACTIVE').toUpperCase();
+  if (s === 'TARGET 2 HIT') {
+    return {
+      cls: 'border-emerald-300/60 bg-emerald-500/25 text-emerald-200',
+      Icon: CheckCircle2,
+    };
+  }
+  if (s === 'TARGET 1 HIT') {
+    return {
+      cls: 'border-teal-400/50 bg-teal-500/20 text-teal-200',
+      Icon: CheckCircle2,
+    };
+  }
+  if (s === 'STOPLOSS HIT') {
+    return {
+      cls: 'border-rose-400/50 bg-rose-500/20 text-rose-200',
+      Icon: ShieldAlert,
+    };
+  }
+  return {
+    cls: 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200',
+    Icon: Activity,
+  };
+}
+
+function CallTimingStrip({ item }) {
+  if (!item?.generatedTimeIst && !item?.trackingStatus) return null;
+  const stMeta = trackingStatusStyle(item.trackingStatus);
+  const StIcon = stMeta.Icon;
+
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#050919]/95 px-3 py-1.5 text-[11px] tabular-nums">
+      <div className="flex flex-wrap items-center gap-2 text-slate-300">
+        <span className="inline-flex items-center gap-1 text-cyan-300">
+          <Clock className="h-3 w-3" />
+          Generated: <b>{item.generatedTimeIst || 'Live'}</b>
+        </span>
+        {item.completedTimeIst && (
+          <span className="text-slate-400">
+            · Completed: <b className="text-slate-200">{item.completedTimeIst}</b>
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        {item.trackedPnlPct != null && (
+          <span className={`font-bold ${pnlColor(item.trackedPnlPct)}`}>
+            {formatPct(item.trackedPnlPct)}
+          </span>
+        )}
+        <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-black ${stMeta.cls}`}>
+          <StIcon className="h-3 w-3" />
+          {item.trackingStatus || 'ACTIVE'}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function PriceLevelsRow({ entryLabel = 'Entry Zone', entryValue, stopLoss, target1, target2, riskReward }) {
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="rounded-xl border border-blue-400/20 bg-blue-500/10 px-3 py-2">
+        <div className="text-[10px] font-bold tracking-wider text-blue-300 uppercase">{entryLabel}</div>
+        <div className="mt-0.5 text-xs font-extrabold text-white tabular-nums">{entryValue}</div>
+      </div>
+      <div className="rounded-xl border border-rose-400/20 bg-rose-500/10 px-3 py-2">
+        <div className="text-[10px] font-bold tracking-wider text-rose-300 uppercase">Stop Loss</div>
+        <div className="mt-0.5 text-xs font-extrabold text-rose-200 tabular-nums">
+          {stopLoss != null ? formatINR(stopLoss) : '—'}
+        </div>
+      </div>
+      <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-3 py-2">
+        <div className="text-[10px] font-bold tracking-wider text-emerald-300 uppercase">Target 1</div>
+        <div className="mt-0.5 text-xs font-extrabold text-emerald-200 tabular-nums">
+          {target1 != null ? formatINR(target1) : '—'}
+        </div>
+      </div>
+      <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-3 py-2">
+        <div className="flex items-center justify-between gap-1 text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
+          <span>Target 2</span>
+          {riskReward && <span className="text-[9px] text-slate-300">{riskReward}</span>}
+        </div>
+        <div className="mt-0.5 text-xs font-extrabold text-emerald-200 tabular-nums">
+          {target2 != null ? formatINR(target2) : '—'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReasonCallout({ originLabel, reason, accentClass = 'border-blue-400/25 bg-[#081028]' }) {
+  return (
+    <div className={`mt-3 rounded-xl border ${accentClass} px-3.5 py-2.5`}>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold tracking-wider text-cyan-300 uppercase">
+          <ShieldCheck className="h-3.5 w-3.5 text-cyan-400" />
+          Reason For Entry
+        </span>
+        <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+          Origin: {originLabel}
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed text-slate-200">{reason}</p>
+    </div>
+  );
+}
+
+function OriginSectionHeader({ originNumber, originTag, title, subtitle, countBadge, icon: Icon, iconStyle }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-3.5">
+      <div className="flex items-start gap-3">
+        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-lg ${iconStyle}`}>
+          <Icon className="h-5 w-5" />
+        </div>
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-slate-200 uppercase">
+              Origin {originNumber} · {originTag}
+            </span>
+            {countBadge != null && (
+              <span className="rounded-full border border-cyan-400/30 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                {countBadge}
+              </span>
+            )}
+          </div>
+          <h3 className="mt-1 text-base font-extrabold text-white">{title}</h3>
+          <p className="text-xs text-slate-400">{subtitle}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [intervalMinutes, setIntervalMinutes] = useState(15);
+  const [error, setError] = useState('');
+
+  const loadMyView = useCallback(
+    async (force = false) => {
+      try {
+        setError('');
+        const res = await api.getMyView(force, intervalMinutes);
+        setData(res);
+      } catch (err) {
+        setError(err.message || 'Unable to load My View live analysis.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [intervalMinutes]
+  );
+
+  useEffect(() => {
+    setLoading(true);
+    loadMyView(false);
+  }, [loadMyView]);
+
+  useEffect(() => {
+    if (!autoRefresh) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadMyView(false);
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, loadMyView]);
+
+  const handleManualRefresh = async () => {
+    setSyncing(true);
+    try {
+      await loadMyView(true);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const biasMeta = directionStyle(data?.niftyBias?.dominant);
+  const BiasIcon = biasMeta.Icon;
+
+  const equitySection = data?.sections?.equityTips;
+  const optionsSection = data?.sections?.indexOptions;
+  const futuresSection = data?.sections?.futuresEntries;
+  const gannSection = data?.sections?.gannRecommendations;
+
+  return (
+    <div className="space-y-6">
+      {/* Hero Banner */}
+      <section className="glass-panel-glow relative overflow-hidden rounded-2xl p-6">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-cyan-400 text-white shadow-lg shadow-blue-500/30">
+                <Compass className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xl font-black tracking-tight text-white">My View</h2>
+                  <span className="rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 uppercase">
+                    4 Separated Origins + Reasons
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  Live synthesized calls separated strictly by analysis origin — Equities, Index Options, Futures &amp; Gann Sq 9
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {data?.generatedAt && (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#070d22] px-3 py-1.5 text-xs text-slate-300">
+                <Clock className="h-3.5 w-3.5 text-cyan-400" />
+                {formatDateTime(data.generatedAt)}
+              </span>
+            )}
+
+            <div className="flex items-center rounded-xl border border-blue-400/20 bg-[#070d22] p-0.5 text-xs">
+              {[5, 15].map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setIntervalMinutes(tf)}
+                  className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                    intervalMinutes === tf
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tf}m
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                autoRefresh
+                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                  : 'border-white/10 bg-white/5 text-slate-300'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Auto 15s: {autoRefresh ? 'ON' : 'OFF'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={syncing}
+              className="btn-electric inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Analysing Live...' : 'Refresh My View'}
+            </button>
+
+            {onOpenReport && (
+              <button
+                type="button"
+                onClick={onOpenReport}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                EOD Report
+                {data?.reportSummary && (
+                  <span className="rounded-md bg-emerald-400/20 px-1.5 py-0.5 text-[10px] tabular-nums">
+                    {data.reportSummary.totalTips}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Live Market Context Strip */}
+        {data && (
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="rounded-xl border border-white/10 bg-[#060c20]/90 p-3.5">
+              <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                Weighted NIFTY Bias
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-black ${biasMeta.badge}`}>
+                  <BiasIcon className="h-3.5 w-3.5" />
+                  {data.marketBiasDirection || data.niftyBias?.dominant || 'NEUTRAL'}
+                </span>
+                <span className="text-xs font-bold text-slate-300 tabular-nums">
+                  {data.niftyBias?.sellPct ?? 0}%S / {data.niftyBias?.buyPct ?? 0}%B
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-[#060c20]/90 p-3.5">
+              <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                NIFTY Spot &amp; VIX
+              </div>
+              <div className="mt-1 flex items-baseline justify-between gap-2 text-xs">
+                <span className="font-extrabold text-white tabular-nums">
+                  {data.niftyPrice ? formatINR(data.niftyPrice) : '—'}
+                </span>
+                <span className="font-semibold text-amber-300 tabular-nums">
+                  VIX {data.indiaVix?.value ?? '—'}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-blue-400/20 bg-blue-500/10 p-3.5">
+              <div className="text-[10px] font-bold tracking-wider text-blue-300 uppercase">
+                Origin 1 · Equity Tips
+              </div>
+              <div className="mt-1 text-sm font-black text-white tabular-nums">
+                Top {equitySection?.items?.length || 0} Stocks
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-purple-400/20 bg-purple-500/10 p-3.5">
+              <div className="text-[10px] font-bold tracking-wider text-purple-300 uppercase">
+                Origin 2 &amp; 3 · F&amp;O
+              </div>
+              <div className="mt-1 text-sm font-black text-white tabular-nums">
+                {optionsSection?.items?.length || 0} Index Opt · {futuresSection?.items?.length || 0} Futures
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3.5">
+              <div className="text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
+                Origin 4 · Gann Sq 9
+              </div>
+              <div className="mt-1 text-sm font-black text-white tabular-nums">
+                {gannSection?.items?.length || 0} Qualified (≤ 0.002%)
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {error && !data && (
+        <div className="flex items-center gap-2 rounded-2xl border border-rose-400/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+          <AlertCircle className="h-5 w-5 shrink-0 text-rose-400" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {[1, 2, 3, 4].map((idx) => (
+            <div key={idx} className="glass-panel h-48 animate-pulse rounded-2xl p-5" />
+          ))}
+        </div>
+      ) : (
+        <>
+          {/* ORIGIN 1: Top 4 Equity Stock Tips */}
+          <section className="glass-panel rounded-2xl border border-blue-400/20 p-5">
+            <OriginSectionHeader
+              originNumber={1}
+              originTag="NIFTY Bias + Live Top Indicators"
+              title={equitySection?.title || 'Top 4 Equity Stock Tips'}
+              subtitle={
+                equitySection?.subtitle ||
+                'Selected by combining Weighted NIFTY Bias, Excel scanner targets, RSI, VWAP, Supertrend, EMA 30, MACD & Pivots'
+              }
+              countBadge={`${equitySection?.items?.length || 0} / 4 Picks`}
+              icon={CandlestickChart}
+              iconStyle="bg-gradient-to-br from-blue-500 to-cyan-400 shadow-blue-500/25"
+            />
+
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              {(equitySection?.items || []).map((item) => {
+                const style = directionStyle(item.direction);
+                const DirIcon = style.Icon;
+                return (
+                  <article
+                    key={item.symbol}
+                    className={`rounded-2xl border ${style.border} bg-[#060c1f]/90 p-4 transition-all hover:border-blue-400/40`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-blue-500/20 px-2 py-0.5 text-[11px] font-black text-blue-200">
+                            #{item.rank}
+                          </span>
+                          <span className="text-base font-black text-white">{item.symbol}</span>
+                          <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-black ${style.badge}`}>
+                            <DirIcon className="h-3 w-3" />
+                            {item.direction}
+                          </span>
+                          <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                            {item.excelSignal}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                          <span>Conviction {item.conviction}%</span>
+                          <span>·</span>
+                          <span>{item.marketStructure?.intraday}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2.5">
+                        <div className="text-right">
+                          <div className="text-base font-black text-white tabular-nums">
+                            {formatINR(item.ltp)}
+                          </div>
+                          <div className={`text-xs font-bold tabular-nums ${pnlColor(item.pctChange)}`}>
+                            {formatPct(item.pctChange)}
+                          </div>
+                        </div>
+                        {onSelectSymbol && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectSymbol(item.symbol)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-400/30 bg-blue-500/15 px-2.5 py-1 text-[11px] font-bold text-blue-200 hover:bg-blue-500/25"
+                          >
+                            Chart
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <PriceLevelsRow
+                      entryValue={item.entryZone}
+                      stopLoss={item.stopLoss}
+                      target1={item.target1}
+                      target2={item.target2}
+                      riskReward={item.riskReward}
+                    />
+
+                    <CallTimingStrip item={item} />
+
+                    {/* Key Live Indicators Strip */}
+                    <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-slate-300">
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        RSI(14): <b>{item.indicators?.rsi14 ?? '—'}</b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        VWAP: <b>{item.indicators?.vwap ? formatINR(item.indicators.vwap) : '—'}</b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        ST(10,3):{' '}
+                        <b className={item.indicators?.supertrendTrend === 1 ? 'text-emerald-300' : 'text-rose-300'}>
+                          {item.indicators?.supertrend ? formatINR(item.indicators.supertrend) : '—'}
+                        </b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        EMA30: <b>{item.indicators?.ema30 ? formatINR(item.indicators.ema30) : '—'}</b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        Pivot: <b>{item.indicators?.pivot ? formatINR(item.indicators.pivot) : '—'}</b>
+                      </span>
+                    </div>
+
+                    <ReasonCallout originLabel={item.originLabel} reason={item.reason} />
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* ORIGIN 2: Index Options Based on Market Bias + OI & Levels */}
+          <section className="glass-panel rounded-2xl border border-purple-400/20 p-5">
+            <OriginSectionHeader
+              originNumber={2}
+              originTag="Market Bias + OI & Levels"
+              title={optionsSection?.title || 'Index Options Suggestions'}
+              subtitle={
+                optionsSection?.subtitle ||
+                'Contract direction and strike selection derived from Weighted NIFTY Bias, PCR, Max Pain & Call/Put OI Walls'
+              }
+              countBadge={`${optionsSection?.items?.length || 0} Indices`}
+              icon={Target}
+              iconStyle="bg-gradient-to-br from-purple-500 to-fuchsia-500 shadow-purple-500/25"
+            />
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {(optionsSection?.items || []).map((opt) => {
+                const isCall = opt.optionType === 'CE';
+                const badgeCls = isCall
+                  ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                  : 'border-rose-400/40 bg-rose-500/20 text-rose-300';
+                return (
+                  <article
+                    key={opt.contractName}
+                    className="rounded-2xl border border-purple-400/20 bg-[#070b20]/90 p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-black text-white">{opt.contractName}</span>
+                          <span className={`rounded-lg border px-2 py-0.5 text-[11px] font-black ${badgeCls}`}>
+                            BUY {opt.optionType}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-400">
+                          Expiry {opt.expiry} · Lot {opt.lotSize} · {opt.alignment}
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="text-base font-black text-white tabular-nums">
+                          {formatINR(opt.ltp)}
+                        </div>
+                        <div className="text-[11px] font-semibold text-purple-300">
+                          PCR {opt.pcr} · {opt.oiSentiment}
+                        </div>
+                      </div>
+                    </div>
+
+                    <PriceLevelsRow
+                      entryLabel="Option Entry"
+                      entryValue={opt.entryZone}
+                      stopLoss={opt.stopLoss}
+                      target1={opt.target1}
+                      target2={opt.target2}
+                      riskReward={opt.riskReward}
+                    />
+
+                    <CallTimingStrip item={opt} />
+
+                    <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                      <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5">
+                        Spot: <b className="text-white tabular-nums">{formatNumber(opt.spotPrice, 2)}</b>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5">
+                        OI Predicted: <b className="text-cyan-300 tabular-nums">{formatNumber(opt.predictedLevel, 0)}</b>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5">
+                        Support / Max Pain:{' '}
+                        <b className="text-emerald-300 tabular-nums">
+                          {formatNumber(opt.oiWalls?.support, 0)} / {formatNumber(opt.oiWalls?.maxPain, 0)}
+                        </b>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5">
+                        Resistance Wall:{' '}
+                        <b className="text-rose-300 tabular-nums">{formatNumber(opt.oiWalls?.resistance, 0)}</b>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 rounded-lg border border-purple-400/20 bg-purple-500/10 px-3 py-1.5 text-[11px] text-purple-200">
+                      <b>Spot Trigger:</b> {opt.spotTrigger}
+                    </div>
+
+                    <ReasonCallout
+                      originLabel={opt.originLabel}
+                      reason={opt.reason}
+                      accentClass="border-purple-400/25 bg-[#0a0f2c]"
+                    />
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* ORIGIN 3: 2 Futures Contracts */}
+          <section className="glass-panel rounded-2xl border border-amber-400/20 p-5">
+            <OriginSectionHeader
+              originNumber={3}
+              originTag="Live Futures Analysis (2 Contracts)"
+              title={futuresSection?.title || 'Live Futures Contract Entries (2)'}
+              subtitle={
+                futuresSection?.subtitle ||
+                'Active near-month Futures entries analysed using OI buildup, order-book buy/sell flow, spot basis & 15m technicals'
+              }
+              countBadge={`${futuresSection?.items?.length || 0} Futures Entries`}
+              icon={Layers}
+              iconStyle="bg-gradient-to-br from-amber-500 to-orange-500 shadow-amber-500/25"
+            />
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {(futuresSection?.items || []).map((fut) => {
+                const style = directionStyle(fut.direction);
+                const DirIcon = style.Icon;
+                return (
+                  <article
+                    key={fut.contractSymbol}
+                    className={`rounded-2xl border ${style.border} bg-[#070b20]/90 p-4`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-black text-white">{fut.contractSymbol}</span>
+                          <span className="rounded-md border border-cyan-400/25 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                            {fut.instrumentType === 'STOCK_FUTURE' ? 'F&O STOCK FUT' : 'INDEX FUT'}
+                          </span>
+                          <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-black ${style.badge}`}>
+                            <DirIcon className="h-3 w-3" />
+                            {fut.direction}
+                          </span>
+                          <span className="rounded-md border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                            {fut.oiBuildup}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-400">
+                          {fut.title} · Expiry {fut.expiry} · Lot Size {fut.lotSize}
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="text-base font-black text-white tabular-nums">
+                          {formatINR(fut.ltp)}
+                        </div>
+                        <div className={`text-xs font-bold tabular-nums ${pnlColor(fut.dayChangePct)}`}>
+                          {formatPct(fut.dayChangePct)} · Basis {fut.basisPts >= 0 ? '+' : ''}
+                          {formatNumber(fut.basisPts, 2)} pts
+                        </div>
+                      </div>
+                    </div>
+
+                    <PriceLevelsRow
+                      entryValue={fut.entryZone}
+                      stopLoss={fut.stopLoss}
+                      target1={fut.target1}
+                      target2={fut.target2}
+                      riskReward={fut.riskReward}
+                    />
+
+                    <CallTimingStrip item={fut} />
+
+                    <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-slate-300">
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        Fut OI: <b>{fut.openInterest ? formatNumber(fut.openInterest, 0) : '—'}</b> (
+                        {fut.oiChangePct >= 0 ? '+' : ''}
+                        {fut.oiChangePct}%)
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        Depth B/S:{' '}
+                        <b>
+                          {fut.totalBuyQty ? formatNumber(fut.totalBuyQty, 0) : '—'} /{' '}
+                          {fut.totalSellQty ? formatNumber(fut.totalSellQty, 0) : '—'}
+                        </b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        Fut VWAP: <b>{fut.indicators?.vwap ? formatINR(fut.indicators.vwap) : '—'}</b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                        RSI(14): <b>{fut.indicators?.rsi14 ?? '—'}</b>
+                      </span>
+                      <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5">
+                        Structure: <b>{fut.structureTrend}</b>
+                      </span>
+                    </div>
+
+                    <ReasonCallout
+                      originLabel={fut.originLabel}
+                      reason={fut.reason}
+                      accentClass="border-amber-400/25 bg-[#0c1026]"
+                    />
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* ORIGIN 4: Gann Filtered Stocks Directly from Scanner */}
+          <section className="glass-panel rounded-2xl border border-emerald-400/20 p-5">
+            <OriginSectionHeader
+              originNumber={4}
+              originTag="Gann Square of 9 (≤ 0.002% H/L Filter)"
+              title={gannSection?.title || 'Gann Filtered Stock Recommendations'}
+              subtitle={
+                gannSection?.subtitle ||
+                'Direct pass-through of stocks whose live High/Low accurately matches Gann Resistance/Support recommendation within ≤ 0.002% and remains unbroken'
+              }
+              countBadge={`${gannSection?.items?.length || 0} Active Signals`}
+              icon={Grid3x3}
+              iconStyle="bg-gradient-to-br from-emerald-500 to-teal-500 shadow-emerald-500/25"
+            />
+
+            {gannSection?.items?.length > 0 ? (
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                {gannSection.items.map((gann) => {
+                  const style = directionStyle(gann.direction);
+                  const DirIcon = style.Icon;
+                  return (
+                    <article
+                      key={`${gann.symbol}-${gann.direction}`}
+                      className={`rounded-2xl border ${style.border} bg-[#060c1f]/90 p-4`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-base font-black text-white">{gann.symbol}</span>
+                            <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                              {gann.indexGroup}
+                            </span>
+                            <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-black ${style.badge}`}>
+                              <DirIcon className="h-3 w-3" />
+                              {gann.signal}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-400 tabular-nums">
+                            Matched {gann.matchedLevel?.name} @ {formatINR(gann.matchedLevel?.price)} · Error{' '}
+                            <span className="font-bold text-cyan-300">
+                              {gann.matchedLevel?.errPct ?? gann.matchedLevel?.errorPct}%
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-start gap-2.5">
+                          <div className="text-right">
+                            <div className="text-base font-black text-white tabular-nums">
+                              {formatINR(gann.ltp)}
+                            </div>
+                            <div className={`text-xs font-bold tabular-nums ${pnlColor(gann.pctChange)}`}>
+                              {formatPct(gann.pctChange)}
+                            </div>
+                          </div>
+                          {onSelectSymbol && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectSymbol(gann.symbol)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                            >
+                              Chart
+                              <ArrowUpRight className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <PriceLevelsRow
+                        entryLabel={`Gann ${gann.direction} Entry`}
+                        entryValue={formatINR(gann.entryPrice)}
+                        stopLoss={gann.stopLoss}
+                        target1={gann.target1}
+                        target2={gann.target2}
+                      />
+
+                      <CallTimingStrip item={gann} />
+
+                      <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-300 tabular-nums">
+                        <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5">
+                          Prev Close: <b>{formatINR(gann.prevClose)}</b>
+                        </span>
+                        <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5">
+                          High / Low: <b>{formatINR(gann.high)} / {formatINR(gann.low)}</b>
+                        </span>
+                        <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5">
+                          Targets: <b>{(gann.allTargets || []).map((t) => formatNumber(t, 2)).join(' · ')}</b>
+                        </span>
+                      </div>
+
+                      <ReasonCallout
+                        originLabel={gann.originLabel}
+                        reason={gann.reason}
+                        accentClass="border-emerald-400/25 bg-[#071422]"
+                      />
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-700/70 bg-[#060c1f]/80 p-4 text-xs text-slate-300">
+                <div className="flex items-center gap-2 font-bold text-white">
+                  <Bot className="h-4 w-4 text-emerald-400" />
+                  No NIFTY 100 stocks currently pass the strict ≤ 0.002% Gann H/L filter
+                </div>
+                <p className="mt-1 text-slate-400">
+                  Origin 4 Reason: Scanned {gannSection?.totalTracked ?? 100} NIFTY 100 stocks with max accepted tolerance{' '}
+                  {gannSection?.maxAllowedErrorPct ?? 0.002}%. Stocks are displayed here immediately when live High matches a
+                  Gann Resistance Recommendation (SELL) or live Low matches a Gann Support Recommendation (BUY) without breaking that level.
+                </p>
+              </div>
+            )}
+
+            {gannSection?.removedStocks?.length > 0 && (
+              <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3.5">
+                <div className="mb-1.5 flex items-center gap-2 text-xs font-extrabold text-amber-200 uppercase">
+                  <Ban className="h-3.5 w-3.5" />
+                  Immediately Removed After Crossing Kept Gann High / Low ({gannSection.removedStocks.length})
+                </div>
+                <div className="space-y-1">
+                  {gannSection.removedStocks.map((rem) => (
+                    <div key={`${rem.symbol}-${rem.direction}`} className="text-xs text-amber-100/90">
+                      <b>{rem.symbol}</b> (LTP {formatINR(rem.ltp)}): {rem.reason}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
