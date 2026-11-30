@@ -481,8 +481,12 @@ export function createClientAuthService({
       } catch {
         parsed = null;
       }
-      if (!res.ok || parsed?.ok === false) {
-        throw new Error(parsed?.error || parsed?.message || `Mail webhook returned HTTP ${res.status}`);
+      const isHtmlResponse = /^\s*(<!doctype|<html)\b/i.test(bodyText);
+      if (!res.ok || parsed?.ok === false || isHtmlResponse) {
+        const htmlHint = isHtmlResponse
+          ? "Mail webhook returned HTML instead of JSON (check Google Apps Script 'Who has access: Anyone' permission and '/exec' URL)"
+          : '';
+        throw new Error(parsed?.error || parsed?.message || htmlHint || `Mail webhook returned HTTP ${res.status}`);
       }
       return {
         deliveryMode: 'gmail_webhook',
@@ -599,14 +603,16 @@ export function createClientAuthService({
       html,
     };
 
+    let httpsRelayError = '';
     if (effective.webhookUrl || effective.brevoApiKey || effective.resendApiKey) {
       try {
         const httpsResult = await deliverViaHttpsChannel(effective, mailPayload);
         if (httpsResult) return httpsResult;
       } catch (httpsErr) {
+        httpsRelayError = httpsErr?.message || 'HTTPS relay failed';
         if (!effective.user || !effective.pass) {
           throw new ClientAuthError(
-            `Unable to deliver OTP via HTTPS mail relay: ${httpsErr?.message || 'Unknown error'}`,
+            `Unable to deliver OTP via HTTPS mail relay: ${httpsRelayError}`,
             { statusCode: 502, code: 'GMAIL_DELIVERY_FAILED' }
           );
         }
@@ -649,8 +655,14 @@ export function createClientAuthService({
       const timeoutHint = /timeout|ETIMEDOUT/i.test(String(err?.message || err?.code || ''))
         ? 'Connection timeout — Render Free tier blocks outbound SMTP ports (465/587). Configure MAIL_WEBHOOK_URL (free Google Apps Script Gmail relay), BREVO_API_KEY, or RESEND_API_KEY to send OTP emails over HTTPS port 443.'
         : err?.message || 'SMTP connection error.';
+      const smtpReason =
+        err?.responseCode === 535
+          ? 'Gmail rejected the email or App Password (check 16-digit Google App Password).'
+          : timeoutHint;
       throw new ClientAuthError(
-        `Unable to deliver Google Mail OTP: ${err?.responseCode === 535 ? 'Gmail rejected the email or App Password (check 16-digit Google App Password).' : timeoutHint}`,
+        httpsRelayError
+          ? `Unable to deliver Google Mail OTP: HTTPS relay failed (${httpsRelayError}); SMTP fallback also failed (${smtpReason})`
+          : `Unable to deliver Google Mail OTP: ${smtpReason}`,
         { statusCode: 502, code: 'GMAIL_DELIVERY_FAILED' }
       );
     }

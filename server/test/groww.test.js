@@ -3326,6 +3326,30 @@ test('36. HTTPS OTP relays (Google Apps Script MAIL_WEBHOOK_URL and Brevo HTTPS 
     assert.equal(brevoRequests[0].url, 'https://api.brevo.com/v3/smtp/email');
     assert.equal(brevoRequests[0].apiKey, 'xkeysib-demo-test');
     assert.equal(brevoRequests[0].body.to[0].email, 'brevo-client@example.com');
+
+    const htmlRejectAuth = createClientAuthService({
+      dataFile: path.join(tmpDir, 'users-html-reject.json'),
+      mailConfig: {
+        webhookUrl: 'https://script.google.com/macros/s/restricted-script/exec',
+      },
+      fetchImpl: async () =>
+        new Response('<!DOCTYPE html><html><body>Sign in</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        }),
+    });
+    await assert.rejects(
+      () =>
+        htmlRejectAuth.sendSignupOtp({
+          name: 'Restricted Script',
+          mobile: '9876533333',
+          location: 'Pune',
+          email: 'restricted@example.com',
+          tradingExperience: 'Beginner',
+          password: 'Password123',
+        }),
+      /HTML instead of JSON|Who has access: Anyone/i
+    );
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
