@@ -12,15 +12,18 @@ const dataDir = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.join(serverRoot, 'data');
 
-export function parseAllowedOrigins(rawOrigin = 'http://localhost:5173') {
-  return String(rawOrigin || '')
-    .split(',')
-    .map((item) => item.trim().replace(/\/+$/, ''))
+export function parseAllowedOrigins(rawOrigin = 'http://localhost:5173', extraOrigins = []) {
+  const combined = [
+    ...String(rawOrigin || '').split(','),
+    ...(Array.isArray(extraOrigins) ? extraOrigins : [extraOrigins]),
+  ]
+    .map((item) => String(item || '').trim().replace(/\/+$/, ''))
     .filter(Boolean);
+  return [...new Set(combined)];
 }
 
 const rawClientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
-const clientOrigins = parseAllowedOrigins(rawClientOrigin);
+const clientOrigins = parseAllowedOrigins(rawClientOrigin, [process.env.RENDER_EXTERNAL_URL]);
 
 export const config = {
   isProd: process.env.NODE_ENV === 'production',
@@ -30,7 +33,8 @@ export const config = {
   dataDir,
   growwBaseUrl: process.env.GROWW_BASE_URL || 'https://api.groww.in/v1',
   growwApiVersion: process.env.GROWW_API_VERSION || '1.0',
-  mongoUri: process.env.MONGO_URI || '',
+  mongoUri: (process.env.MONGO_URI || process.env.MONGODB_URI || '').trim(),
+  mongoDbName: (process.env.MONGO_DB_NAME || 'ghost_trader').trim(),
   sheet: {
     deploymentId: process.env.SHEET_DEPLOYMENT_ID || '',
     webUrl: process.env.SHEET_WEB_URL || '',

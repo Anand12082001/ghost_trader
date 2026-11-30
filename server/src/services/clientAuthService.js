@@ -3,6 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { config } from '../config/env.js';
+import {
+  isDefaultStoragePath,
+  mongoStore as defaultMongoStore,
+} from './mongoStore.js';
 
 export const DEFAULT_CLIENT_USERS_FILE = config.clientAuth.dataFile;
 export const CLIENT_COOKIE_NAME = 'gt_client_token';
@@ -241,10 +245,16 @@ export function createClientAuthService({
   authSecret = config.clientAuth.secret || '',
   mailConfig = config.mail,
   mailTransport = null,
+  mongoStore: explicitMongoStore = null,
   otpTtlMs = 10 * 60 * 1000,
   resendCooldownMs = 15 * 1000,
 } = {}) {
   let writeQueue = Promise.resolve();
+
+  const activeMongo =
+    explicitMongoStore ||
+    (isDefaultStoragePath(dataFile, config.dataDir) ? defaultMongoStore : null);
+  const canUseMongo = Boolean(activeMongo?.isConfigured?.());
 
   function enqueue(fn) {
     const next = writeQueue.then(fn, fn);
@@ -252,17 +262,18 @@ export function createClientAuthService({
     return next;
   }
 
-  async function readStore() {
+  async function readLocalStore() {
     try {
       const raw = await fs.readFile(dataFile, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        if (!Array.isArray(parsed.users)) parsed.users = [];
-        if (!Array.isArray(parsed.pendingOtps)) parsed.pendingOtps = [];
-        if (!parsed.authSecret) {
-          parsed.authSecret = authSecret || crypto.randomBytes(32).toString('hex');
-        }
-        return parsed;
+        return {
+          authSecret: parsed.authSecret || authSecret || crypto.randomBytes(32).toString('hex'),
+          users: Array.isArray(parsed.users) ? parsed.users : [],
+          pendingOtps: Array.isArray(parsed.pendingOtps) ? parsed.pendingOtps : [],
+          mailSettings: parsed.mailSettings || null,
+          hadLocalFile: true,
+        };
       }
     } catch {
       // Fresh store initialized below
@@ -272,7 +283,59 @@ export function createClientAuthService({
       users: [],
       pendingOtps: [],
       mailSettings: null,
+      hadLocalFile: false,
     };
+  }
+
+  async function readStore() {
+    const localState = await readLocalStore();
+    if (!canUseMongo) {
+      const { hadLocalFile: _ignored, ...rest } = localState;
+      return rest;
+    }
+
+    try {
+      const [remoteUsers, remoteMeta] = await Promise.all([
+        activeMongo.listClients(),
+        activeMongo.readStateDoc('client_auth_meta'),
+      ]);
+
+      let mergedUsers = Array.isArray(remoteUsers) ? remoteUsers : [];
+      if (mergedUsers.length === 0 && localState.users.length > 0) {
+        mergedUsers = localState.users;
+        await activeMongo.saveClients(mergedUsers);
+      }
+
+      let effectiveMeta = remoteMeta;
+      if (!effectiveMeta) {
+        effectiveMeta = {
+          authSecret: localState.authSecret,
+          pendingOtps: localState.pendingOtps,
+          mailSettings: localState.mailSettings,
+          updatedAt: new Date().toISOString(),
+        };
+        if (localState.hadLocalFile) {
+          await activeMongo.writeStateDoc('client_auth_meta', effectiveMeta);
+        }
+      }
+
+      return {
+        authSecret:
+          effectiveMeta.authSecret ||
+          localState.authSecret ||
+          authSecret ||
+          crypto.randomBytes(32).toString('hex'),
+        users: mergedUsers,
+        pendingOtps: Array.isArray(effectiveMeta.pendingOtps)
+          ? effectiveMeta.pendingOtps
+          : localState.pendingOtps,
+        mailSettings: effectiveMeta.mailSettings ?? localState.mailSettings ?? null,
+      };
+    } catch (err) {
+      console.warn('[Ghost Trader MongoDB] clientAuth read fallback:', err.message);
+      const { hadLocalFile: _ignored, ...rest } = localState;
+      return rest;
+    }
   }
 
   async function writeStore(state) {
@@ -284,6 +347,22 @@ export function createClientAuthService({
       ),
     };
     await fs.writeFile(dataFile, JSON.stringify(cleanState, null, 2), 'utf8');
+
+    if (canUseMongo) {
+      try {
+        await Promise.all([
+          activeMongo.saveClients(cleanState.users || []),
+          activeMongo.writeStateDoc('client_auth_meta', {
+            authSecret: cleanState.authSecret,
+            pendingOtps: cleanState.pendingOtps,
+            mailSettings: cleanState.mailSettings || null,
+            updatedAt: new Date().toISOString(),
+          }),
+        ]);
+      } catch (err) {
+        console.warn('[Ghost Trader MongoDB] clientAuth write fallback:', err.message);
+      }
+    }
   }
 
   function resolveEffectiveSecret(storeState) {

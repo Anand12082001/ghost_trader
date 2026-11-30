@@ -1,7 +1,7 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
 import { getIstClock } from './historyService.js';
+import { mongoStore } from './mongoStore.js';
 import { DEFAULT_OI_FILE, getIndicesOiPredictions } from './optionChainService.js';
 import { fetchGrowwFnoLiveQuote, fetchPublicBatchOhlc } from './publicMarketFeed.js';
 
@@ -208,8 +208,7 @@ export function buildDayReportSummary(items = []) {
 
 async function readTrackerStore(reportFile) {
   try {
-    const raw = await fs.readFile(reportFile, 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = await mongoStore.readJsonWithFallback(reportFile, 'tips-eod-report');
     if (parsed && typeof parsed.days === 'object' && parsed.days !== null) {
       return parsed;
     }
@@ -226,8 +225,7 @@ async function writeTrackerStore(reportFile, store) {
       delete store.days[staleKey];
     }
   }
-  await fs.mkdir(path.dirname(reportFile), { recursive: true });
-  await fs.writeFile(reportFile, JSON.stringify(store, null, 2), 'utf8');
+  await mongoStore.writeJsonAndSync(reportFile, store, 'tips-eod-report');
 }
 
 function buildLivePriceLookup({ biasData = null, oiData = null, gannData = null, futuresByContract = {} }) {

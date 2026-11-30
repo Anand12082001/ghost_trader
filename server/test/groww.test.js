@@ -3165,8 +3165,15 @@ test('33. strict Google Mail OTP refuses signup when Gmail SMTP is unconfigured 
 
 test('34. deployment config normalizes multi-origin CORS lists and cross-site HTTPS cookies', () => {
   assert.deepEqual(
-    parseAllowedOrigins('https://ghost-trader.netlify.app/, http://localhost:5173/ , '),
-    ['https://ghost-trader.netlify.app', 'http://localhost:5173']
+    parseAllowedOrigins('https://ghost-trader.netlify.app/, http://localhost:5173/ , ', [
+      'https://ghost-trader-2.onrender.com/',
+      'https://ghost-trader.netlify.app',
+    ]),
+    [
+      'https://ghost-trader.netlify.app',
+      'http://localhost:5173',
+      'https://ghost-trader-2.onrender.com',
+    ]
   );
 
   const headers = {};
@@ -3185,5 +3192,72 @@ test('34. deployment config normalizes multi-origin CORS lists and cross-site HT
   });
   assert.match(headers['Set-Cookie'], /SameSite=None; Secure/);
 });
+
+test('35. mongoStore isolates tmpDir tests and clientAuthService migrates & persists clients cleanly to mocked Mongo', async () => {
+  const { createMongoStore, isDefaultStoragePath } = await import('../src/services/mongoStore.js');
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-trader-mongo-test-'));
+
+  try {
+    assert.equal(isDefaultStoragePath(path.join(tmpDir, 'client-users.json')), false);
+
+    const store = createMongoStore({ uri: '', dataDir: tmpDir });
+    assert.equal(store.isConfigured(), false);
+    const unconfiguredHealth = await store.verifyConnection();
+    assert.equal(unconfiguredHealth.configured, false);
+    assert.equal(unconfiguredHealth.connected, false);
+
+    // Mock Mongo store backing verified client accounts & metadata
+    let mongoClients = [];
+    let mongoMeta = null;
+    const mockMongo = {
+      isConfigured: () => true,
+      listClients: async () => [...mongoClients],
+      saveClients: async (users) => {
+        mongoClients = JSON.parse(JSON.stringify(users));
+      },
+      readStateDoc: async () => mongoMeta,
+      writeStateDoc: async (_key, doc) => {
+        mongoMeta = JSON.parse(JSON.stringify(doc));
+      },
+    };
+
+    const dataFile = path.join(tmpDir, 'client-users.json');
+    await fs.writeFile(
+      dataFile,
+      JSON.stringify({
+        authSecret: 'test-mongo-secret-123456',
+        users: [
+          {
+            id: 'usr_seed_1',
+            name: 'Seeded Trader',
+            mobile: '9876543210',
+            location: 'Chennai',
+            email: 'seeded@example.com',
+            tradingExperience: 'Beginner',
+            role: 'client',
+            emailVerified: true,
+            createdAt: '2026-11-29T10:00:00.000Z',
+          },
+        ],
+        pendingOtps: [],
+        mailSettings: null,
+      })
+    );
+
+    const svc = createClientAuthService({
+      dataFile,
+      mongoStore: mockMongo,
+    });
+
+    const listRes = await svc.listClients();
+    assert.equal(listRes.clients.length, 1);
+    assert.equal(listRes.clients[0].email, 'seeded@example.com');
+    assert.equal(mongoClients.length, 1);
+    assert.equal(mongoMeta.authSecret, 'test-mongo-secret-123456');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 

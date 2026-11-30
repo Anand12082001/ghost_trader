@@ -16,6 +16,10 @@ services:
         generateValue: true
       - key: DATA_DIR
         value: ./data
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: ghost_trader
       - key: ADMIN_EMAIL
         value: muruga.zebu@gmail.com
       - key: ADMIN_PASSWORD
@@ -27,7 +31,7 @@ services:
       - key: MAIL_FROM
         sync: false
       - key: GROWW_AUTH_MODE
-        value: totp
+        value: approval
       - key: GROWW_API_KEY
         sync: false
       - key: GROWW_API_SECRET

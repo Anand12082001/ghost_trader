@@ -35,7 +35,10 @@ export function createApp({
         if (allowedOrigins.includes('*') || allowedOrigins.includes(normalizedOrigin)) {
           return callback(null, true);
         }
-        return callback(new Error(`Origin ${origin} not allowed by CORS`));
+        const corsErr = new Error(`Origin ${origin} not allowed by CORS`);
+        corsErr.statusCode = 403;
+        corsErr.code = 'CORS_NOT_ALLOWED';
+        return callback(corsErr);
       },
       credentials: true,
     })

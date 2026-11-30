@@ -64,6 +64,7 @@ import {
   extractClientTokenFromReq,
   setClientSessionCookie,
 } from '../services/clientAuthService.js';
+import { mongoStore } from '../services/mongoStore.js';
 
 export function createGrowwRouter({
   store = sessionStore,
@@ -262,12 +263,17 @@ export function createGrowwRouter({
     return next();
   }
 
-  router.get('/health', (_req, res) => {
+  router.get('/health', async (req, res) => {
+    const pingMongo = req.query?.pingMongo === '1' || req.query?.pingMongo === 'true';
+    const mongo = pingMongo
+      ? await mongoStore.verifyConnection()
+      : mongoStore.getCachedStatus();
     res.json({
       ok: true,
       service: 'ghost-trader-api',
       timestamp: new Date().toISOString(),
       connected: Boolean(store.getAccessToken()),
+      mongo,
     });
   });
 

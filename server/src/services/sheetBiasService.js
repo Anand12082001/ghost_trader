@@ -1,6 +1,6 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
+import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import { NIFTY_50_UNIVERSE } from '../config/niftyUniverse.js';
 import { calculateExcelNiftyBias } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles, fetchLtp, fetchOhlc } from './growwClient.js';
@@ -45,17 +45,11 @@ export function clampManualValue(value) {
 }
 
 export async function loadSavedSheetData(dataFile = config.sheet.dataFile) {
-  try {
-    const raw = await fs.readFile(dataFile, 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+  return mongoStore.readJsonWithFallback(dataFile, docKeyFromFile(dataFile));
 }
 
 export async function saveSheetData(snapshot, dataFile = config.sheet.dataFile) {
-  await fs.mkdir(path.dirname(dataFile), { recursive: true });
-  await fs.writeFile(dataFile, JSON.stringify(snapshot, null, 2), 'utf8');
+  await mongoStore.writeJsonAndSync(dataFile, snapshot, docKeyFromFile(dataFile));
   return snapshot;
 }
 

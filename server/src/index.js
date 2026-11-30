@@ -1,10 +1,49 @@
 import { createApp } from './app.js';
 import { config } from './config/env.js';
 import { createClientAuthService } from './services/clientAuthService.js';
+import { exchangeAccessToken } from './services/growwClient.js';
 import { startDailyHistoryScheduler } from './services/historyService.js';
 import { createLiveMomentumMonitor } from './services/liveMomentumMonitorService.js';
+import { mongoStore } from './services/mongoStore.js';
 import { sessionStore } from './services/sessionStore.js';
 import { getBuySellBias } from './services/sheetBiasService.js';
+
+if (mongoStore.isConfigured()) {
+  mongoStore.verifyConnection().then((status) => {
+    if (status.connected) {
+      console.log(`[Ghost Trader MongoDB] Connected to "${status.dbName}" (${status.host})`);
+    } else {
+      console.warn(`[Ghost Trader MongoDB] Connection warning (${status.host}): ${status.error}`);
+    }
+  });
+}
+
+if (!sessionStore.getAccessToken() && config.initialAuth.apiKey && config.initialAuth.apiSecret) {
+  exchangeAccessToken({
+    mode: config.initialAuth.mode || 'approval',
+    apiKey: config.initialAuth.apiKey,
+    apiSecret: config.initialAuth.apiSecret,
+  })
+    .then((exchanged) => {
+      const token = exchanged.token || exchanged.accessToken;
+      if (token) {
+        sessionStore.setActiveSession({
+          mode: config.initialAuth.mode || 'approval',
+          apiKey: config.initialAuth.apiKey,
+          apiSecret: config.initialAuth.apiSecret,
+          accessToken: token,
+          sessionMeta: exchanged,
+        });
+        console.log(
+          `[Ghost Trader MONEY API] Auto-connected (${config.initialAuth.mode}, session: ${exchanged.sessionName || 'active'})`
+        );
+      }
+    })
+    .catch((err) => {
+      sessionStore.setLastError(err?.message || 'Initial MONEY API auto-connect failed');
+      console.warn(`[Ghost Trader MONEY API] Auto-connect warning: ${err.message}`);
+    });
+}
 
 const historyScheduler = startDailyHistoryScheduler({
   captureFn: () =>

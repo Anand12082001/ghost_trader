@@ -4,6 +4,7 @@ import { config } from '../config/env.js';
 import { NIFTY_100_SYMBOLS, NIFTY_50_SYMBOL_SET } from '../config/nifty100Universe.js';
 import { fetchLtp, fetchOhlc } from './growwClient.js';
 import { getIstClock } from './historyService.js';
+import { mongoStore } from './mongoStore.js';
 import { fetchPublicBatchOhlc } from './publicMarketFeed.js';
 import { loadSavedSheetData } from './sheetBiasService.js';
 
@@ -460,7 +461,7 @@ async function fetchNifty100ViaGrowwApi(accessToken, symbols, fetchImpl, savedBa
 
 async function loadGannSessionState(stateFile, dateKey) {
   try {
-    const parsed = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+    const parsed = await mongoStore.readJsonWithFallback(stateFile, 'gann-session-state');
     if (parsed?.date === dateKey && parsed?.stocks) {
       return parsed.stocks;
     }
@@ -473,8 +474,7 @@ async function loadGannSessionState(stateFile, dateKey) {
 export async function resetGannSessionState(stateFile = DEFAULT_GANN_STATE_FILE) {
   const dateKey = getIstClock().dateKey;
   const fresh = { date: dateKey, resetAt: new Date().toISOString(), stocks: {} };
-  await fs.mkdir(path.dirname(stateFile), { recursive: true });
-  await fs.writeFile(stateFile, JSON.stringify(fresh, null, 2), 'utf8');
+  await mongoStore.writeJsonAndSync(stateFile, fresh, 'gann-session-state');
   lastGannCache = { key: '', timestamp: 0, payload: null };
   return fresh;
 }
@@ -553,11 +553,10 @@ export async function scanNifty100GannEntries({
     .sort((a, b) => b.priorityScore - a.priorityScore || Math.abs(b.pctChange) - Math.abs(a.pctChange));
 
   // Persist updated session H/L state immediately
-  await fs.mkdir(path.dirname(gannStateFile), { recursive: true });
-  await fs.writeFile(
+  await mongoStore.writeJsonAndSync(
     gannStateFile,
-    JSON.stringify({ date: dateKey, updatedAt: new Date().toISOString(), stocks: nextSessionStates }, null, 2),
-    'utf8'
+    { date: dateKey, updatedAt: new Date().toISOString(), stocks: nextSessionStates },
+    'gann-session-state'
   );
 
   const sellSuggested = evaluated.filter((s) => s.isTriggered && s.direction === 'SELL');

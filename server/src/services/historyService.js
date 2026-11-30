@@ -1,6 +1,6 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
+import { mongoStore } from './mongoStore.js';
 
 export const DEFAULT_HISTORY_FILE = path.join(
   path.dirname(config.sheet.dataFile),
@@ -109,8 +109,7 @@ export function buildDailyHistoryRecord(
 
 export async function readBiasHistory(historyFile = DEFAULT_HISTORY_FILE) {
   try {
-    const raw = await fs.readFile(historyFile, 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = await mongoStore.readJsonWithFallback(historyFile, 'bias-history');
     const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : [];
     return [...list].sort((a, b) => String(b.date).localeCompare(String(a.date)));
   } catch {
@@ -120,8 +119,7 @@ export async function readBiasHistory(historyFile = DEFAULT_HISTORY_FILE) {
 
 async function writeBiasHistory(records, historyFile = DEFAULT_HISTORY_FILE) {
   const sorted = [...records].sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  await fs.mkdir(path.dirname(historyFile), { recursive: true });
-  await fs.writeFile(historyFile, JSON.stringify(sorted, null, 2), 'utf8');
+  await mongoStore.writeJsonAndSync(historyFile, sorted, 'bias-history');
   return sorted;
 }
 
