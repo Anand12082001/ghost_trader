@@ -246,6 +246,7 @@ export function createClientAuthService({
   mailConfig = config.mail,
   mailTransport = null,
   mongoStore: explicitMongoStore = null,
+  fetchImpl = fetch,
   otpTtlMs = 10 * 60 * 1000,
   resendCooldownMs = 15 * 1000,
 } = {}) {
@@ -371,6 +372,11 @@ export function createClientAuthService({
 
   function resolveEffectiveMailConfig(storeState) {
     const saved = storeState?.mailSettings;
+    const webhookUrl = String(mailConfig?.webhookUrl || '').trim();
+    const webhookSecret = String(mailConfig?.webhookSecret || '').trim();
+    const brevoApiKey = String(mailConfig?.brevoApiKey || '').trim();
+    const resendApiKey = String(mailConfig?.resendApiKey || '').trim();
+
     if (saved?.user && saved?.appPassword) {
       return {
         source: 'admin_panel',
@@ -383,18 +389,31 @@ export function createClientAuthService({
         senderName: saved.senderName || 'Ghost Trader',
         from: `${saved.senderName || 'Ghost Trader'} <${String(saved.user).trim()}>`,
         verifiedAt: saved.verifiedAt || null,
+        webhookUrl,
+        webhookSecret,
+        brevoApiKey,
+        resendApiKey,
       };
     }
 
     const envUser = String(mailConfig?.user || '').trim();
     const envPass = String(mailConfig?.pass || '').replace(/\s+/g, '');
     const envHost = String(mailConfig?.host || '').trim();
-    if ((envUser && envPass) || envHost) {
+    if ((envUser && envPass) || envHost || webhookUrl || brevoApiKey || resendApiKey) {
+      const hasHttpsRelay = Boolean(webhookUrl || brevoApiKey || resendApiKey);
       const isGmail = !envHost || envUser.toLowerCase().endsWith('@gmail.com');
       return {
         source: 'env',
-        provider: isGmail ? 'gmail' : 'smtp',
-        host: envHost || 'smtp.gmail.com',
+        provider: webhookUrl
+          ? 'gmail_webhook'
+          : brevoApiKey
+            ? 'brevo'
+            : resendApiKey
+              ? 'resend'
+              : isGmail
+                ? 'gmail'
+                : 'smtp',
+        host: envHost || (envUser && envPass ? 'smtp.gmail.com' : ''),
         port: Number(mailConfig?.port) || (isGmail ? 465 : 587),
         secure: mailConfig?.secure !== undefined ? Boolean(mailConfig.secure) : isGmail,
         user: envUser,
@@ -402,10 +421,26 @@ export function createClientAuthService({
         senderName: 'Ghost Trader',
         from: mailConfig?.from || (envUser ? `Ghost Trader <${envUser}>` : ''),
         verifiedAt: null,
+        hasHttpsRelay,
+        webhookUrl,
+        webhookSecret,
+        brevoApiKey,
+        resendApiKey,
       };
     }
 
     return null;
+  }
+
+  function hasAnyMailDeliveryConfigured(effective) {
+    if (!effective) return false;
+    return Boolean(
+      (effective.user && effective.pass) ||
+        effective.host ||
+        effective.webhookUrl ||
+        effective.brevoApiKey ||
+        effective.resendApiKey
+    );
   }
 
   function createNodemailerTransport(cfg) {
@@ -413,12 +448,106 @@ export function createClientAuthService({
       host: cfg.host || 'smtp.gmail.com',
       port: Number(cfg.port) || 465,
       secure: Boolean(cfg.secure),
+      family: 4,
       auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
       tls: { servername: cfg.host || 'smtp.gmail.com' },
-      connectionTimeout: 12000,
-      greetingTimeout: 12000,
-      socketTimeout: 15000,
+      connectionTimeout: 7000,
+      greetingTimeout: 7000,
+      socketTimeout: 10000,
     });
+  }
+
+  async function deliverViaHttpsChannel(effective, mailPayload) {
+    if (effective.webhookUrl) {
+      const res = await fetchImpl(effective.webhookUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: mailPayload.to,
+          subject: mailPayload.subject,
+          text: mailPayload.text,
+          html: mailPayload.html,
+          senderName: effective.senderName || 'Ghost Trader',
+          from: mailPayload.from,
+          ...(effective.webhookSecret ? { secret: effective.webhookSecret } : {}),
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const bodyText = await res.text().catch(() => '');
+      let parsed = null;
+      try {
+        parsed = bodyText ? JSON.parse(bodyText) : null;
+      } catch {
+        parsed = null;
+      }
+      if (!res.ok || parsed?.ok === false) {
+        throw new Error(parsed?.error || parsed?.message || `Mail webhook returned HTTP ${res.status}`);
+      }
+      return {
+        deliveryMode: 'gmail_webhook',
+        recipient: mailPayload.to,
+        senderEmail: effective.user || mailPayload.from,
+      };
+    }
+
+    if (effective.brevoApiKey) {
+      const senderEmail = effective.user || 'no-reply@ghosttrader.in';
+      const res = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-key': effective.brevoApiKey,
+        },
+        body: JSON.stringify({
+          sender: { name: effective.senderName || 'Ghost Trader', email: senderEmail },
+          to: [{ email: mailPayload.to }],
+          subject: mailPayload.subject,
+          textContent: mailPayload.text,
+          htmlContent: mailPayload.html,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(body?.message || `Brevo API returned HTTP ${res.status}`);
+      }
+      return {
+        deliveryMode: 'brevo',
+        recipient: mailPayload.to,
+        senderEmail,
+      };
+    }
+
+    if (effective.resendApiKey) {
+      const fromAddr = mailPayload.from || 'Ghost Trader <onboarding@resend.dev>';
+      const res = await fetchImpl('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${effective.resendApiKey}`,
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [mailPayload.to],
+          subject: mailPayload.subject,
+          text: mailPayload.text,
+          html: mailPayload.html,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(body?.message || `Resend API returned HTTP ${res.status}`);
+      }
+      return {
+        deliveryMode: 'resend',
+        recipient: mailPayload.to,
+        senderEmail: fromAddr,
+      };
+    }
+
+    return null;
   }
 
   async function deliverOtpEmail({ state, email, name, purpose, otp, customSubject, customText, customHtml }) {
@@ -455,7 +584,7 @@ export function createClientAuthService({
     }
 
     const effective = resolveEffectiveMailConfig(state);
-    if (!effective || !effective.user || !effective.pass) {
+    if (!hasAnyMailDeliveryConfigured(effective)) {
       throw new ClientAuthError(
         'Google Mail OTP service is not configured yet. Admin must connect Gmail & Google App Password in Admin Panel.',
         { statusCode: 503, code: 'GMAIL_NOT_CONFIGURED' }
@@ -470,6 +599,20 @@ export function createClientAuthService({
       html,
     };
 
+    if (effective.webhookUrl || effective.brevoApiKey || effective.resendApiKey) {
+      try {
+        const httpsResult = await deliverViaHttpsChannel(effective, mailPayload);
+        if (httpsResult) return httpsResult;
+      } catch (httpsErr) {
+        if (!effective.user || !effective.pass) {
+          throw new ClientAuthError(
+            `Unable to deliver OTP via HTTPS mail relay: ${httpsErr?.message || 'Unknown error'}`,
+            { statusCode: 502, code: 'GMAIL_DELIVERY_FAILED' }
+          );
+        }
+      }
+    }
+
     try {
       const transporter = createNodemailerTransport(effective);
       await transporter.sendMail(mailPayload);
@@ -479,8 +622,14 @@ export function createClientAuthService({
         senderEmail: effective.user,
       };
     } catch (err) {
-      // Retry via STARTTLS port 587 if port 465 drops handshake on edge network
-      if (effective.provider === 'gmail' && Number(effective.port) === 465 && err?.responseCode !== 535) {
+      // Retry via STARTTLS port 587 locally if port 465 drops handshake (skip second wait on Render if port 465 timed out)
+      const isTimeoutErr = /timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(String(err?.message || err?.code || ''));
+      if (
+        effective.provider === 'gmail' &&
+        Number(effective.port) === 465 &&
+        err?.responseCode !== 535 &&
+        !(isTimeoutErr && process.env.RENDER)
+      ) {
         try {
           const fallbackTransporter = createNodemailerTransport({
             ...effective,
@@ -497,8 +646,11 @@ export function createClientAuthService({
           err = fallbackErr;
         }
       }
+      const timeoutHint = /timeout|ETIMEDOUT/i.test(String(err?.message || err?.code || ''))
+        ? 'Connection timeout — Render Free tier blocks outbound SMTP ports (465/587). Configure MAIL_WEBHOOK_URL (free Google Apps Script Gmail relay), BREVO_API_KEY, or RESEND_API_KEY to send OTP emails over HTTPS port 443.'
+        : err?.message || 'SMTP connection error.';
       throw new ClientAuthError(
-        `Unable to deliver Google Mail OTP: ${err?.responseCode === 535 ? 'Gmail rejected the email or App Password (check 16-digit Google App Password).' : err?.message || 'SMTP connection error.'}`,
+        `Unable to deliver Google Mail OTP: ${err?.responseCode === 535 ? 'Gmail rejected the email or App Password (check 16-digit Google App Password).' : timeoutHint}`,
         { statusCode: 502, code: 'GMAIL_DELIVERY_FAILED' }
       );
     }
@@ -519,18 +671,28 @@ export function createClientAuthService({
       }
       const effective = resolveEffectiveMailConfig(state);
       return {
-        configured: Boolean(effective && effective.user && effective.pass),
+        configured: hasAnyMailDeliveryConfigured(effective),
         source: effective?.source || 'none',
         provider: effective?.provider || 'gmail',
         gmailUser: effective?.user || '',
         senderName: effective?.senderName || 'Ghost Trader',
+        httpsRelayConfigured: Boolean(
+          effective?.webhookUrl || effective?.brevoApiKey || effective?.resendApiKey
+        ),
         verifiedAt: effective?.verifiedAt || null,
       };
     },
 
     getPublicConfig() {
       return {
-        smtpConfigured: Boolean(mailTransport || (mailConfig?.user && mailConfig?.pass) || mailConfig?.host),
+        smtpConfigured: Boolean(
+          mailTransport ||
+            (mailConfig?.user && mailConfig?.pass) ||
+            mailConfig?.host ||
+            mailConfig?.webhookUrl ||
+            mailConfig?.brevoApiKey ||
+            mailConfig?.resendApiKey
+        ),
       };
     },
 

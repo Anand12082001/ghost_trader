@@ -98,6 +98,12 @@ export default function ClientAuthModal({
       return;
     }
 
+    const trimmedEmail = String(email || '').trim().toLowerCase();
+    if (/@[a-z0-9.-]+\.(cor|con|cmo|vom|gamil)$/i.test(trimmedEmail) || /@(gamil|gmial|gmal)\./i.test(trimmedEmail)) {
+      setErrorMsg('Please check your Email ID for a spelling typo (for example @gmail.com).');
+      return;
+    }
+
     if (password !== confirmPassword) {
       setErrorMsg('Password and Confirm Password do not match.');
       return;
@@ -509,12 +515,6 @@ export default function ClientAuthModal({
                   />
                 </div>
               </div>
-
-              {errorMsg && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200">
-                  {errorMsg}
-                </div>
-              )}
 
               <button
                 type="submit"

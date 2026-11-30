@@ -1,6 +1,6 @@
 {
-  "fetchedAt": "2026-11-29T14:05:06.572Z",
-  "dateKey": "2026-11-29",
+  "fetchedAt": "2026-11-30T03:18:34.796Z",
+  "dateKey": "2026-11-30",
   "source": "public_nse_live",
   "savedFile": "server/data/gann-nifty100.json",
   "totalTracked": 100,
@@ -8,71 +8,11 @@
     "accurateEntryCount": 0,
     "buyTriggeredCount": 0,
     "sellTriggeredCount": 0,
-    "removedCount": 1
+    "removedCount": 0
   },
   "sellSuggested": [],
   "buySuggested": [],
-  "removedStocks": [
-    {
-      "symbol": "DMART",
-      "indexGroup": "NIFTY NEXT 50",
-      "prevClose": 1402,
-      "open": 1339.5,
-      "high": 1422.4,
-      "low": 1339,
-      "ltp": 1421.4,
-      "pctChange": 1.38,
-      "buyEntry": 1406.25,
-      "buyTargets": [
-        1414.93,
-        1424.35,
-        1433.8,
-        1443.28
-      ],
-      "buyStopLoss": 1396.89,
-      "sellEntry": 1396.89,
-      "sellTargets": [
-        1388.26,
-        1378.95,
-        1369.68,
-        1360.45
-      ],
-      "sellStopLoss": 1406.25,
-      "resistances": [
-        1415.64,
-        1425.06,
-        1434.52,
-        1444,
-        1453.52
-      ],
-      "supports": [
-        1387.56,
-        1378.27,
-        1369,
-        1359.77,
-        1350.56
-      ],
-      "matchedLevel": null,
-      "signal": "REMOVED (BROKE LOW)",
-      "direction": "NEUTRAL",
-      "isTriggered": false,
-      "isAccurateEntry": false,
-      "isRemoved": true,
-      "removalStatus": {
-        "side": "BUY",
-        "keptExtreme": 3497.5,
-        "currentLow": 1339,
-        "currentLtp": 1421.4,
-        "levelName": "Rec Sell T2 (S2)",
-        "reason": "Removed from BUY: broke kept Low ₹3497.50 (now Low ₹1339.00, LTP ₹1421.40)"
-      },
-      "activeEntry": null,
-      "activeStopLoss": null,
-      "activeTargets": [],
-      "accurateReason": "Removed from BUY: broke kept Low ₹3497.50 (now Low ₹1339.00, LTP ₹1421.40)",
-      "priorityScore": 0
-    }
-  ],
+  "removedStocks": [],
   "suggestedStocks": [],
   "defaultCalculator": {
     "symbol": "ADANIENT",
@@ -4112,23 +4052,16 @@
         1350.56
       ],
       "matchedLevel": null,
-      "signal": "REMOVED (BROKE LOW)",
+      "signal": "NO GANN H/L MATCH",
       "direction": "NEUTRAL",
       "isTriggered": false,
       "isAccurateEntry": false,
-      "isRemoved": true,
-      "removalStatus": {
-        "side": "BUY",
-        "keptExtreme": 3497.5,
-        "currentLow": 1339,
-        "currentLtp": 1421.4,
-        "levelName": "Rec Sell T2 (S2)",
-        "reason": "Removed from BUY: broke kept Low ₹3497.50 (now Low ₹1339.00, LTP ₹1421.40)"
-      },
+      "isRemoved": false,
+      "removalStatus": null,
       "activeEntry": null,
       "activeStopLoss": null,
       "activeTargets": [],
-      "accurateReason": "Removed from BUY: broke kept Low ₹3497.50 (now Low ₹1339.00, LTP ₹1421.40)",
+      "accurateReason": "High ₹1422.40 / Low ₹1339.00 did not reject accurately at Gann Recommendation levels",
       "priorityScore": 0
     },
     {

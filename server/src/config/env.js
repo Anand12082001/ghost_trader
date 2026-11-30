@@ -67,6 +67,10 @@ export const config = {
       process.env.GMAIL_USER ||
       process.env.SMTP_USER ||
       '',
+    webhookUrl: (process.env.MAIL_WEBHOOK_URL || '').trim(),
+    webhookSecret: (process.env.MAIL_WEBHOOK_SECRET || '').trim(),
+    brevoApiKey: (process.env.BREVO_API_KEY || '').trim(),
+    resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
   },
 };
 

@@ -3259,5 +3259,78 @@ test('35. mongoStore isolates tmpDir tests and clientAuthService migrates & pers
   }
 });
 
+test('36. HTTPS OTP relays (Google Apps Script MAIL_WEBHOOK_URL and Brevo HTTPS API) bypass blocked SMTP ports cleanly', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-trader-https-mail-'));
+  try {
+    const webhookRequests = [];
+    const webhookAuth = createClientAuthService({
+      dataFile: path.join(tmpDir, 'users-webhook.json'),
+      mailConfig: {
+        user: 'contactus.realog@gmail.com',
+        from: 'Ghost Trader <contactus.realog@gmail.com>',
+        webhookUrl: 'https://script.google.com/macros/s/demo-mail-relay/exec',
+        webhookSecret: 'relay-secret-123',
+      },
+      fetchImpl: async (url, init) => {
+        webhookRequests.push({ url, body: JSON.parse(init.body) });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    const mailStatus = await webhookAuth.getMailStatus();
+    assert.equal(mailStatus.configured, true);
+    assert.equal(mailStatus.provider, 'gmail_webhook');
+    assert.equal(mailStatus.httpsRelayConfigured, true);
+
+    const otpRes = await webhookAuth.sendSignupOtp({
+      name: 'Render Client',
+      mobile: '9876511111',
+      location: 'Chennai',
+      email: 'render-client@example.com',
+      tradingExperience: 'Beginner',
+      password: 'Password123',
+    });
+    assert.equal(otpRes.ok, true);
+    assert.equal(webhookRequests.length, 1);
+    assert.equal(webhookRequests[0].body.to, 'render-client@example.com');
+    assert.equal(webhookRequests[0].body.secret, 'relay-secret-123');
+    assert.match(webhookRequests[0].body.text, /\b\d{6}\b/);
+
+    const brevoRequests = [];
+    const brevoAuth = createClientAuthService({
+      dataFile: path.join(tmpDir, 'users-brevo.json'),
+      mailConfig: {
+        user: 'contactus.realog@gmail.com',
+        brevoApiKey: 'xkeysib-demo-test',
+      },
+      fetchImpl: async (url, init) => {
+        brevoRequests.push({
+          url,
+          apiKey: init.headers['api-key'],
+          body: JSON.parse(init.body),
+        });
+        return new Response(JSON.stringify({ messageId: 'brevo-msg-1' }), { status: 201 });
+      },
+    });
+
+    const brevoRes = await brevoAuth.sendSignupOtp({
+      name: 'Brevo Client',
+      mobile: '9876522222',
+      location: 'Mumbai',
+      email: 'brevo-client@example.com',
+      tradingExperience: 'Experienced',
+      password: 'Password123',
+    });
+    assert.equal(brevoRes.ok, true);
+    assert.equal(brevoRequests.length, 1);
+    assert.equal(brevoRequests[0].url, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(brevoRequests[0].apiKey, 'xkeysib-demo-test');
+    assert.equal(brevoRequests[0].body.to[0].email, 'brevo-client@example.com');
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 
