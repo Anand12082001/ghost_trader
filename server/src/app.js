@@ -18,6 +18,7 @@ export function createApp({
   historyScheduler = null,
   momentumMonitor = null,
   clientAuthService = null,
+  accountCallbackService = null,
   enforceClientAuth = false,
 } = {}) {
   const app = express();
@@ -54,6 +55,7 @@ export function createApp({
       historyScheduler,
       momentumMonitor,
       clientAuthService,
+      accountCallbackService,
       enforceClientAuth,
     })
   );

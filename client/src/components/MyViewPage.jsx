@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatINR, formatNumber, formatPct, pnlColor } from '../utils/formatters.js';
+import { useNseMarketOpen } from '../utils/marketHours.js';
 
 function directionStyle(direction) {
   const d = String(direction || '').toUpperCase();
@@ -184,6 +185,7 @@ export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null 
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const marketOpen = useNseMarketOpen();
   const [intervalMinutes, setIntervalMinutes] = useState(15);
   const [error, setError] = useState('');
 
@@ -208,14 +210,14 @@ export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null 
   }, [loadMyView]);
 
   useEffect(() => {
-    if (!autoRefresh) return undefined;
+    if (!autoRefresh || !marketOpen) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadMyView(false);
       }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, loadMyView]);
+  }, [autoRefresh, marketOpen, loadMyView]);
 
   const handleManualRefresh = async () => {
     setSyncing(true);
@@ -287,13 +289,15 @@ export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null 
               type="button"
               onClick={() => setAutoRefresh((v) => !v)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                autoRefresh
-                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                  : 'border-white/10 bg-white/5 text-slate-300'
+                !marketOpen
+                  ? 'border-slate-700 bg-slate-900 text-slate-400'
+                  : autoRefresh
+                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border-white/10 bg-white/5 text-slate-300'
               }`}
             >
               <Activity className="h-3.5 w-3.5" />
-              Auto 15s: {autoRefresh ? 'ON' : 'OFF'}
+              {!marketOpen ? 'Market Closed · Saved View' : `Auto 15s: ${autoRefresh ? 'ON' : 'OFF'}`}
             </button>
 
             <button
@@ -804,10 +808,10 @@ export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null 
               <div className="rounded-xl border border-slate-700/70 bg-[#060c1f]/80 p-4 text-xs text-slate-300">
                 <div className="flex items-center gap-2 font-bold text-white">
                   <Bot className="h-4 w-4 text-emerald-400" />
-                  No NIFTY 100 stocks currently pass the strict ≤ 0.002% Gann H/L filter
+                  No NIFTY 500 stocks currently pass the strict ≤ 0.002% Gann H/L filter
                 </div>
                 <p className="mt-1 text-slate-400">
-                  Origin 4 Reason: Scanned {gannSection?.totalTracked ?? 100} NIFTY 100 stocks with max accepted tolerance{' '}
+                  Origin 4 Reason: Scanned {gannSection?.totalTracked ?? 500} NIFTY 500 stocks with max accepted tolerance{' '}
                   {gannSection?.maxAllowedErrorPct ?? 0.002}%. Stocks are displayed here immediately when live High matches a
                   Gann Resistance Recommendation (SELL) or live Low matches a Gann Support Recommendation (BUY) without breaking that level.
                 </p>

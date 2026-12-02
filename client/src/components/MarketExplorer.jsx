@@ -18,6 +18,7 @@ import {
   formatPct,
   pnlColor,
 } from '../utils/formatters.js';
+import { useNseMarketOpen } from '../utils/marketHours.js';
 import TradingChart from './TradingChart.jsx';
 
 const QUICK_SYMBOLS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'SBIN', 'NIFTY', 'BANKNIFTY'];
@@ -102,6 +103,7 @@ export default function MarketExplorer({
   const [chartType, setChartType] = useState('candles');
   const [liveEnabled, setLiveEnabled] = useState(true);
   const [pollSeconds, setPollSeconds] = useState(5);
+  const marketOpen = useNseMarketOpen();
 
   const [marketData, setMarketData] = useState(null);
   const [candles, setCandles] = useState([]);
@@ -182,9 +184,9 @@ export default function MarketExplorer({
     loadMarketData(symbol, exchange, segment, interval);
   }, [symbol, exchange, segment, interval, isSamplePreview, loadMarketData]);
 
-  // Fast live price & active candle polling
+  // Fast live price & active candle polling (paused automatically after market close)
   useEffect(() => {
-    if (!liveEnabled || isSamplePreview) return undefined;
+    if (!liveEnabled || isSamplePreview || !marketOpen) return undefined;
 
     let cancelled = false;
     const pollTick = async () => {
@@ -230,7 +232,7 @@ export default function MarketExplorer({
       window.clearInterval(timerId);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [liveEnabled, isSamplePreview, symbol, exchange, segment, interval, pollSeconds, triggerPriceFlash]);
+  }, [liveEnabled, isSamplePreview, marketOpen, symbol, exchange, segment, interval, pollSeconds, triggerPriceFlash]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -327,12 +329,19 @@ export default function MarketExplorer({
             onClick={() => setLiveEnabled((v) => !v)}
             disabled={isSamplePreview}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold transition ${
-              liveEnabled && !isSamplePreview
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border-slate-700 bg-slate-800 text-slate-300'
+              !marketOpen
+                ? 'border-slate-700 bg-slate-800 text-slate-400'
+                : liveEnabled && !isSamplePreview
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-slate-800 text-slate-300'
             }`}
           >
-            {liveEnabled && !isSamplePreview ? (
+            {!marketOpen ? (
+              <>
+                <Pause className="h-3 w-3 text-amber-300" />
+                Market Closed · Last Quote
+              </>
+            ) : liveEnabled && !isSamplePreview ? (
               <>
                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
                 <Pause className="h-3 w-3" />

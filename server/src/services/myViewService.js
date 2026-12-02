@@ -3,10 +3,11 @@ import path from 'node:path';
 import { config } from '../config/env.js';
 import { evaluateStockExcelRow } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles } from './growwClient.js';
+import { isNseMarketOpen } from './historyService.js';
 import {
   DEFAULT_GANN_FILE,
   DEFAULT_GANN_STATE_FILE,
-  scanNifty100GannEntries,
+  scanNifty500GannEntries,
 } from './gannSq9Service.js';
 import {
   analyzeSwingStructure,
@@ -1090,8 +1091,8 @@ function buildGannRecommendationsSection(gannScan) {
     origin: 'GANN_SQ9_FILTER',
     originLabel: 'Origin 4 · Gann Square of 9 (Strict ≤ 0.002% H/L Filter)',
     title: 'Gann Filtered Stock Recommendations',
-    subtitle: `Direct live feed from NIFTY 100 Gann Square of 9 scanner (${gannScan?.totalTracked ?? 100} tracked, strictly ≤ 0.002% H/L match, auto-removed on break)`,
-    totalTracked: gannScan?.totalTracked ?? 100,
+    subtitle: `Direct live feed from NIFTY 500 Gann Square of 9 scanner (${gannScan?.totalTracked ?? 500} tracked, strictly ≤ 0.002% H/L match, auto-removed on break)`,
+    totalTracked: gannScan?.totalTracked ?? 500,
     maxAllowedErrorPct: gannScan?.maxAllowedErrorPct ?? 0.002,
     summary: gannScan?.summary || {
       sellTriggeredCount: 0,
@@ -1118,12 +1119,13 @@ export async function buildMyViewRecommendations({
   indicatorInterval = 15,
   fetchImpl = fetch,
   sheetOptions = {},
+  isMarketOpenFn = isNseMarketOpen,
 } = {}) {
   const myViewFile = resolveSnapshotPath(sheetOptions, 'myViewFile', 'my-view-recommendations.json') || DEFAULT_MY_VIEW_FILE;
   const reportFile =
     resolveSnapshotPath(sheetOptions, 'tipsReportFile', 'tips-eod-report.json') ||
     DEFAULT_TIPS_REPORT_FILE;
-  const gannFile = resolveSnapshotPath(sheetOptions, 'gannFile', 'gann-nifty100.json') || DEFAULT_GANN_FILE;
+  const gannFile = resolveSnapshotPath(sheetOptions, 'gannFile', 'gann-nifty500.json') || DEFAULT_GANN_FILE;
   const gannStateFile =
     sheetOptions?.gannStateFile ||
     (sheetOptions?.gannFile
@@ -1134,15 +1136,30 @@ export async function buildMyViewRecommendations({
 
   const isDefaultRuntime = fetchImpl === fetch && !sheetOptions?.myViewFile && !sheetOptions?.dataFile;
   const cacheKey = `${accessToken ? 'auth' : 'anon'}:${indicatorInterval}`;
+  const marketOpen = Boolean(isMarketOpenFn());
 
   if (
     isDefaultRuntime &&
     !force &&
     lastMyViewCache.payload &&
     lastMyViewCache.key === cacheKey &&
-    Date.now() - lastMyViewCache.timestamp < MY_VIEW_CACHE_TTL_MS
+    (!marketOpen || Date.now() - lastMyViewCache.timestamp < MY_VIEW_CACHE_TTL_MS)
   ) {
-    return lastMyViewCache.payload;
+    return {
+      ...lastMyViewCache.payload,
+      ...(marketOpen ? {} : { marketClosed: true, cachedSnapshot: true }),
+    };
+  }
+
+  if (!force && !marketOpen) {
+    try {
+      const saved = JSON.parse(await fs.readFile(myViewFile, 'utf8'));
+      if (saved?.sections) {
+        return { ...saved, marketClosed: true, cachedSnapshot: true };
+      }
+    } catch {
+      // No saved snapshot yet — proceed once to populate initial snapshot
+    }
   }
 
   const [biasSettled, oiSettled, gannSettled, vixSettled] = await Promise.allSettled([
@@ -1160,7 +1177,7 @@ export async function buildMyViewRecommendations({
       oiFile,
       fetchImpl,
     }),
-    scanNifty100GannEntries({
+    scanNifty500GannEntries({
       accessToken,
       force,
       gannFile,

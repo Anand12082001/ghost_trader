@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatNumber } from '../utils/formatters.js';
+import { useNseMarketOpen } from '../utils/marketHours.js';
 
 function formatSignedNumber(value, decimals = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) {
@@ -61,6 +62,7 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const marketOpen = useNseMarketOpen();
   const [unitMode, setUnitMode] = useState('lots');
   const [selectedSymbol, setSelectedSymbol] = useState('NIFTY');
 
@@ -86,12 +88,14 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
   }, [loadOi]);
 
   useEffect(() => {
-    if (!autoRefresh) return undefined;
+    if (!autoRefresh || !marketOpen) return undefined;
     const timer = setInterval(() => {
-      loadOi(false);
+      if (document.visibilityState === 'visible') {
+        loadOi(false);
+      }
     }, 15000);
     return () => clearInterval(timer);
-  }, [autoRefresh, loadOi]);
+  }, [autoRefresh, marketOpen, loadOi]);
 
   const handleManualSync = async () => {
     setSyncing(true);
@@ -307,13 +311,15 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
               type="button"
               onClick={() => setAutoRefresh((v) => !v)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
-                autoRefresh
-                  ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
-                  : 'border-blue-400/20 bg-white/5 text-slate-300 hover:bg-white/10'
+                !marketOpen
+                  ? 'border-slate-700 bg-slate-900 text-slate-400'
+                  : autoRefresh
+                    ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-300'
+                    : 'border-blue-400/20 bg-white/5 text-slate-300 hover:bg-white/10'
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
-              {autoRefresh ? 'Auto-Refresh (15s)' : 'Auto-Refresh Off'}
+              {!marketOpen ? 'Market Closed · Saved OI' : autoRefresh ? 'Auto-Refresh (15s)' : 'Auto-Refresh Off'}
             </button>
 
             <button

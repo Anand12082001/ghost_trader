@@ -4,7 +4,7 @@ import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import { NIFTY_50_UNIVERSE } from '../config/niftyUniverse.js';
 import { calculateExcelNiftyBias } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles, fetchLtp, fetchOhlc } from './growwClient.js';
-import { upsertDailyHistory } from './historyService.js';
+import { isNseMarketOpen, upsertDailyHistory } from './historyService.js';
 import {
   fetchIndiaVix,
   fetchNiftyIndicatorCandles,
@@ -25,6 +25,7 @@ export const DEFAULT_MANUAL_BIAS_FILE = path.join(
   'manual-bias.json'
 );
 let lastComputedMemory = { key: '', timestamp: 0, payload: null };
+let manualBiasRevision = 0;
 
 export function normalizeBiasPct(value) {
   if (value === null || value === undefined || value === '') return 0;
@@ -66,6 +67,7 @@ export async function saveManualBias(
   { manualSell = 0, manualBuy = 0 },
   manualFile = DEFAULT_MANUAL_BIAS_FILE
 ) {
+  manualBiasRevision += 1;
   const next = {
     sellPct: clampManualValue(manualSell),
     buyPct: clampManualValue(manualBuy),
@@ -366,10 +368,12 @@ export async function getBuySellBias({
   historyFile = path.join(path.dirname(dataFile), 'bias-history.json'),
   symbols = NIFTY_50_UNIVERSE.map((s) => s.symbol),
   fetchImpl = fetch,
+  isMarketOpenFn = isNseMarketOpen,
 } = {}) {
   const intv = Number(indicatorInterval) === 5 ? 5 : 15;
   const cacheKey = `${accessToken ? 'auth' : 'anon'}:${symbols.length}:${intv}`;
   const allowMemCache = fetchImpl === fetch;
+  const marketOpen = Boolean(isMarketOpenFn());
 
   if (
     allowMemCache &&
@@ -377,14 +381,18 @@ export async function getBuySellBias({
     refresh &&
     lastComputedMemory.payload &&
     lastComputedMemory.key === cacheKey &&
-    Date.now() - lastComputedMemory.timestamp < LIVE_BIAS_CACHE_TTL_MS
+    (!marketOpen || Date.now() - lastComputedMemory.timestamp < LIVE_BIAS_CACHE_TTL_MS)
   ) {
-    return lastComputedMemory.payload;
+    return {
+      ...lastComputedMemory.payload,
+      ...(marketOpen ? {} : { marketClosed: true }),
+    };
   }
 
+  const startManualRevision = manualBiasRevision;
   const manualBias = await loadManualBias(manualFile);
 
-  if (!refresh && !force) {
+  if (!force && (!refresh || !marketOpen)) {
     const savedLive = await loadSavedSheetData(liveFile);
     if (savedLive?.niftyBias && savedLive?.weights) {
       const recomposed = composeWeightedNiftyBias({
@@ -397,7 +405,12 @@ export async function getBuySellBias({
         indicatorsResult: savedLive.weights.indicators,
         manualBias,
       });
-      return { ...savedLive, ...recomposed, source: 'saved_cache' };
+      return {
+        ...savedLive,
+        ...recomposed,
+        source: !refresh ? 'saved_cache' : 'market_closed_cache',
+        marketClosed: !marketOpen,
+      };
     }
   }
 
@@ -478,10 +491,16 @@ export async function getBuySellBias({
     }
   }
 
+  // Re-read manual bias right before composing so edits made during slow stock/candle fetches are never overwritten
+  const effectiveManualBias =
+    manualBiasRevision !== startManualRevision
+      ? await loadManualBias(manualFile)
+      : manualBias;
+
   const weighted = composeWeightedNiftyBias({
     excelRawBias: excelComputed.niftyBias,
     indicatorsResult,
-    manualBias,
+    manualBias: effectiveManualBias,
   });
 
   const result = {
@@ -496,10 +515,26 @@ export async function getBuySellBias({
     stocks: excelComputed.stocks,
   };
 
-  await saveSheetData(result, liveFile);
-  await upsertDailyHistory(result, { historyFile, captureMode: 'auto_live' });
-  if (allowMemCache) {
-    lastComputedMemory = { key: cacheKey, timestamp: Date.now(), payload: result };
+  if (manualBiasRevision === startManualRevision) {
+    await saveSheetData(result, liveFile);
+    await upsertDailyHistory(result, { historyFile, captureMode: 'auto_live' });
+    if (allowMemCache) {
+      lastComputedMemory = { key: cacheKey, timestamp: Date.now(), payload: result };
+    }
+  } else {
+    const latestManualBias = await loadManualBias(manualFile);
+    const recomposedLatest = composeWeightedNiftyBias({
+      excelRawBias: excelComputed.niftyBias,
+      indicatorsResult,
+      manualBias: latestManualBias,
+    });
+    const mergedLatest = { ...result, ...recomposedLatest };
+    await saveSheetData(mergedLatest, liveFile);
+    await upsertDailyHistory(mergedLatest, { historyFile, captureMode: 'auto_live' });
+    if (allowMemCache) {
+      lastComputedMemory = { key: cacheKey, timestamp: Date.now(), payload: mergedLatest };
+    }
+    return mergedLatest;
   }
   return result;
 }

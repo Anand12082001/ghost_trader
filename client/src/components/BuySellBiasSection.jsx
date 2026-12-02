@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatINR, formatPct, pnlColor } from '../utils/formatters.js';
+import { useNseMarketOpen } from '../utils/marketHours.js';
 import NiftyHedgePanel from './NiftyHedgePanel.jsx';
 
 export function BiasGaugeMeter({ label, percentage, variant = 'buy', size = 'lg' }) {
@@ -250,8 +251,63 @@ function clampManualInput(val) {
   return Number(num.toFixed(2));
 }
 
+function sanitizeManualText(raw) {
+  const cleaned = String(raw ?? '').replace(/[^\d.]/g, '');
+  if (cleaned === '') return '';
+  const dotIdx = cleaned.indexOf('.');
+  let normalized =
+    dotIdx === -1
+      ? cleaned
+      : `${cleaned.slice(0, dotIdx + 1)}${cleaned.slice(dotIdx + 1).replace(/\./g, '')}`;
+  if (normalized.length > 1 && normalized[0] === '0' && normalized[1] !== '.') {
+    normalized = normalized.replace(/^0+(?=\d)/, '');
+  }
+  const parts = normalized.split('.');
+  if (parts[1]?.length > 2) {
+    normalized = `${parts[0]}.${parts[1].slice(0, 2)}`;
+  }
+  const num = Number(normalized);
+  if (Number.isFinite(num) && num > 25) {
+    return '25';
+  }
+  return normalized;
+}
+
+function recomposeClientBias(prev, manualSellPct, manualBuyPct) {
+  if (!prev?.weights) return prev;
+  const excelSell = Number(prev.weights.excel?.sellPct ?? 0);
+  const excelBuy = Number(prev.weights.excel?.buyPct ?? 0);
+  const indSell = Number(prev.weights.indicators?.sellPct ?? 0);
+  const indBuy = Number(prev.weights.indicators?.buyPct ?? 0);
+
+  const finalSell = Number(Math.min(100, excelSell + indSell + manualSellPct).toFixed(2));
+  const finalBuy = Number(Math.min(100, excelBuy + indBuy + manualBuyPct).toFixed(2));
+  const diff = Number((finalBuy - finalSell).toFixed(2));
+  const dominant =
+    Math.abs(diff) < 0.01 ? 'BALANCED' : finalBuy > finalSell ? 'BUY' : 'SELL';
+
+  return {
+    ...prev,
+    niftyBias: {
+      sellPct: finalSell,
+      buyPct: finalBuy,
+      dominant,
+      leadPct: Number(Math.abs(diff).toFixed(2)),
+    },
+    weights: {
+      ...prev.weights,
+      manual: {
+        ...prev.weights.manual,
+        sellPct: manualSellPct,
+        buyPct: manualBuyPct,
+      },
+    },
+  };
+}
+
 export default function BuySellBiasSection({
   compact = false,
+  isAdmin = false,
   onOpenFullBias,
   onBiasUpdated,
 }) {
@@ -259,28 +315,120 @@ export default function BuySellBiasSection({
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [autoSync, setAutoSync] = useState(true);
+  const marketOpen = useNseMarketOpen();
   const [indicatorInterval, setIndicatorInterval] = useState(15);
   const [manualSellInput, setManualSellInput] = useState('0');
   const [manualBuyInput, setManualBuyInput] = useState('0');
   const [savingManual, setSavingManual] = useState(false);
+  const [manualError, setManualError] = useState('');
+  const [manualSavedTick, setManualSavedTick] = useState(false);
   const [showTable, setShowTable] = useState(false);
   const [filterType, setFilterType] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const manualSaveTimerRef = useRef(null);
+  const manualDraftRef = useRef({ sell: '0', buy: '0' });
+  const isManualFocusedRef = useRef(false);
+  const manualDirtyUntilRef = useRef(0);
+  const manualSaveSeqRef = useRef(0);
 
   const applyServerBias = useCallback(
     (data) => {
+      if (!data) return;
+      if (!isAdmin) {
+        setBias(data);
+        onBiasUpdated?.(data?.niftyBias || null);
+        return;
+      }
+      const shouldPreserveLocalDraft =
+        isManualFocusedRef.current ||
+        manualSaveTimerRef.current !== null ||
+        Date.now() < manualDirtyUntilRef.current;
+
+      if (shouldPreserveLocalDraft) {
+        const draftSell = clampManualInput(manualDraftRef.current.sell);
+        const draftBuy = clampManualInput(manualDraftRef.current.buy);
+        const merged = recomposeClientBias(data, draftSell, draftBuy);
+        setBias(merged);
+        onBiasUpdated?.(merged?.niftyBias || null);
+        return;
+      }
+
       setBias(data);
       if (data?.weights?.manual) {
-        setManualSellInput(String(data.weights.manual.sellPct ?? 0));
-        setManualBuyInput(String(data.weights.manual.buyPct ?? 0));
+        const nextSell = String(data.weights.manual.sellPct ?? 0);
+        const nextBuy = String(data.weights.manual.buyPct ?? 0);
+        manualDraftRef.current = { sell: nextSell, buy: nextBuy };
+        setManualSellInput(nextSell);
+        setManualBuyInput(nextBuy);
       }
       onBiasUpdated?.(data?.niftyBias || null);
     },
+    [isAdmin, onBiasUpdated]
+  );
+
+  const persistManualToServer = useCallback(
+    async (sellStr, buyStr) => {
+      if (!isAdmin) return null;
+      const sellVal = clampManualInput(sellStr);
+      const buyVal = clampManualInput(buyStr);
+      const seq = ++manualSaveSeqRef.current;
+      manualDirtyUntilRef.current = Date.now() + 4500;
+      setSavingManual(true);
+      setManualError('');
+      try {
+        const updated = await api.saveManualBias({
+          manualSell: sellVal,
+          manualBuy: buyVal,
+        });
+        if (seq !== manualSaveSeqRef.current) return updated;
+        manualDirtyUntilRef.current = Date.now() + 3000;
+        const latestDraftSell = clampManualInput(manualDraftRef.current.sell);
+        const latestDraftBuy = clampManualInput(manualDraftRef.current.buy);
+        const hasNewerDraft =
+          manualSaveTimerRef.current !== null ||
+          latestDraftSell !== sellVal ||
+          latestDraftBuy !== buyVal;
+        if (hasNewerDraft && updated) {
+          const merged = recomposeClientBias(updated, latestDraftSell, latestDraftBuy);
+          setBias(merged);
+          onBiasUpdated?.(merged?.niftyBias || null);
+          return updated;
+        }
+        const preserveTyping = isManualFocusedRef.current;
+        if (!preserveTyping && updated?.weights?.manual) {
+          const s = String(updated.weights.manual.sellPct ?? sellVal);
+          const b = String(updated.weights.manual.buyPct ?? buyVal);
+          manualDraftRef.current = { sell: s, buy: b };
+          setManualSellInput(s);
+          setManualBuyInput(b);
+        }
+        setBias((prev) => updated || prev);
+        onBiasUpdated?.(updated?.niftyBias || null);
+        setManualSavedTick(true);
+        return updated;
+      } catch (err) {
+        if (seq === manualSaveSeqRef.current) {
+          setManualError(err?.message || 'Failed to save manual bias.');
+        }
+        return null;
+      } finally {
+        if (seq === manualSaveSeqRef.current) {
+          setSavingManual(false);
+        }
+      }
+    },
     [onBiasUpdated]
   );
+
+  const flushPendingManualSave = useCallback(async () => {
+    if (manualSaveTimerRef.current) {
+      clearTimeout(manualSaveTimerRef.current);
+      manualSaveTimerRef.current = null;
+      await persistManualToServer(manualDraftRef.current.sell, manualDraftRef.current.buy);
+    }
+  }, [persistManualToServer]);
 
   const loadBias = useCallback(
     async (refresh = true, intv = indicatorInterval) => {
@@ -301,6 +449,9 @@ export default function BuySellBiasSection({
     setSyncing(true);
     setErrorMsg('');
     try {
+      if (isAdmin) {
+        await flushPendingManualSave();
+      }
       const data = await api.syncBias(indicatorInterval);
       applyServerBias(data);
     } catch (err) {
@@ -311,112 +462,109 @@ export default function BuySellBiasSection({
   };
 
   useEffect(() => {
-    loadBias(true, indicatorInterval);
-  }, [loadBias, indicatorInterval]);
+    loadBias(marketOpen, indicatorInterval);
+  }, [loadBias, indicatorInterval, marketOpen]);
 
   useEffect(() => {
-    if (!autoSync || compact) return undefined;
+    if (!autoSync || compact || !marketOpen) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadBias(true, indicatorInterval);
       }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [autoSync, compact, indicatorInterval, loadBias]);
+  }, [autoSync, compact, indicatorInterval, loadBias, marketOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (manualSaveTimerRef.current) {
+        clearTimeout(manualSaveTimerRef.current);
+        manualSaveTimerRef.current = null;
+        if (isAdmin) {
+          void api
+            .saveManualBias({
+              manualSell: clampManualInput(manualDraftRef.current.sell),
+              manualBuy: clampManualInput(manualDraftRef.current.buy),
+            })
+            .catch(() => {});
+        }
+      }
+    };
+  }, [isAdmin]);
 
   const scheduleManualSave = useCallback(
-    (nextSellStr, nextBuyStr) => {
+    (nextSellStr, nextBuyStr, { immediate = false } = {}) => {
+      if (!isAdmin) return;
+      manualDraftRef.current = { sell: nextSellStr, buy: nextBuyStr };
       const sellVal = clampManualInput(nextSellStr);
       const buyVal = clampManualInput(nextBuyStr);
+      manualDirtyUntilRef.current = Date.now() + 4500;
+      setManualSavedTick(false);
+      setManualError('');
 
       // Recompute final output instantaneously in UI state
       setBias((prev) => {
-        if (!prev?.weights) return prev;
-        const excelSell = Number(prev.weights.excel?.sellPct ?? 0);
-        const excelBuy = Number(prev.weights.excel?.buyPct ?? 0);
-        const indSell = Number(prev.weights.indicators?.sellPct ?? 0);
-        const indBuy = Number(prev.weights.indicators?.buyPct ?? 0);
-
-        const finalSell = Number(Math.min(100, excelSell + indSell + sellVal).toFixed(2));
-        const finalBuy = Number(Math.min(100, excelBuy + indBuy + buyVal).toFixed(2));
-        const diff = Number((finalBuy - finalSell).toFixed(2));
-        const dominant =
-          Math.abs(diff) < 0.01 ? 'BALANCED' : finalBuy > finalSell ? 'BUY' : 'SELL';
-
-        const nextNiftyBias = {
-          sellPct: finalSell,
-          buyPct: finalBuy,
-          dominant,
-          leadPct: Number(Math.abs(diff).toFixed(2)),
-        };
-        onBiasUpdated?.(nextNiftyBias);
-
-        return {
-          ...prev,
-          niftyBias: nextNiftyBias,
-          weights: {
-            ...prev.weights,
-            manual: {
-              ...prev.weights.manual,
-              sellPct: sellVal,
-              buyPct: buyVal,
-            },
-          },
-        };
+        const next = recomposeClientBias(prev, sellVal, buyVal);
+        if (next?.niftyBias) {
+          onBiasUpdated?.(next.niftyBias);
+        }
+        return next;
       });
 
-      if (manualSaveTimerRef.current) clearTimeout(manualSaveTimerRef.current);
-      manualSaveTimerRef.current = setTimeout(async () => {
-        setSavingManual(true);
-        try {
-          const updated = await api.saveManualBias({
-            manualSell: sellVal,
-            manualBuy: buyVal,
-          });
-          setBias(updated);
-          onBiasUpdated?.(updated?.niftyBias || null);
-        } catch {
-          // Non-blocking save retry
-        } finally {
-          setSavingManual(false);
-        }
-      }, 250);
+      if (manualSaveTimerRef.current) {
+        clearTimeout(manualSaveTimerRef.current);
+        manualSaveTimerRef.current = null;
+      }
+
+      if (immediate) {
+        void persistManualToServer(nextSellStr, nextBuyStr);
+        return;
+      }
+
+      manualSaveTimerRef.current = setTimeout(() => {
+        manualSaveTimerRef.current = null;
+        void persistManualToServer(manualDraftRef.current.sell, manualDraftRef.current.buy);
+      }, 350);
     },
-    [onBiasUpdated]
+    [onBiasUpdated, persistManualToServer]
   );
 
   const handleManualSellChange = (e) => {
-    const raw = e.target.value;
-    if (raw === '') {
-      setManualSellInput('');
-      scheduleManualSave('0', manualBuyInput);
-      return;
-    }
-    const num = Number(raw);
-    if (Number.isNaN(num)) return;
-    const bounded = num > 25 ? '25' : num < 0 ? '0' : raw;
-    setManualSellInput(bounded);
-    scheduleManualSave(bounded, manualBuyInput);
+    const sanitized = sanitizeManualText(e.target.value);
+    setManualSellInput(sanitized);
+    scheduleManualSave(sanitized, manualDraftRef.current.buy);
   };
 
   const handleManualBuyChange = (e) => {
-    const raw = e.target.value;
-    if (raw === '') {
-      setManualBuyInput('');
-      scheduleManualSave(manualSellInput, '0');
-      return;
-    }
-    const num = Number(raw);
-    if (Number.isNaN(num)) return;
-    const bounded = num > 25 ? '25' : num < 0 ? '0' : raw;
-    setManualBuyInput(bounded);
-    scheduleManualSave(manualSellInput, bounded);
+    const sanitized = sanitizeManualText(e.target.value);
+    setManualBuyInput(sanitized);
+    scheduleManualSave(manualDraftRef.current.sell, sanitized);
+  };
+
+  const handleManualBlur = () => {
+    isManualFocusedRef.current = false;
+    const normSell = String(clampManualInput(manualDraftRef.current.sell));
+    const normBuy = String(clampManualInput(manualDraftRef.current.buy));
+    setManualSellInput(normSell);
+    setManualBuyInput(normBuy);
+    scheduleManualSave(normSell, normBuy, { immediate: true });
+  };
+
+  const handleManualSubmit = (e) => {
+    e?.preventDefault?.();
+    isManualFocusedRef.current = false;
+    const normSell = String(clampManualInput(manualDraftRef.current.sell));
+    const normBuy = String(clampManualInput(manualDraftRef.current.buy));
+    setManualSellInput(normSell);
+    setManualBuyInput(normBuy);
+    scheduleManualSave(normSell, normBuy, { immediate: true });
   };
 
   const handleResetManual = () => {
+    isManualFocusedRef.current = false;
     setManualSellInput('0');
     setManualBuyInput('0');
-    scheduleManualSave('0', '0');
+    scheduleManualSave('0', '0', { immediate: true });
   };
 
   const filteredStocks = useMemo(() => {
@@ -495,10 +643,14 @@ export default function BuySellBiasSection({
           </div>
           <div>
             <h2 className="text-base font-extrabold text-white">
-              NIFTY BIAS — Weighted Signal Engine (25% + 50% + 25%)
+              {isAdmin
+                ? 'NIFTY BIAS — Weighted Signal Engine (25% + 50% + 25%)'
+                : 'NIFTY BIAS — Live Signal Engine'}
             </h2>
             <p className="text-xs text-slate-400">
-              25% Excel 50-Stock Bias + 50% Live 10 NIFTY Indicators (5% each) + 25% Manual Value
+              {isAdmin
+                ? '25% Excel 50-Stock Bias + 50% Live 10 NIFTY Indicators (5% each) + 25% Admin Manual Value'
+                : '50-Stock Market Breadth + 10 Live NIFTY Technical Indicators reflected into Final Bias Meter'}
             </p>
           </div>
         </div>
@@ -523,12 +675,19 @@ export default function BuySellBiasSection({
             type="button"
             onClick={() => setAutoSync((v) => !v)}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-              autoSync
-                ? 'border-blue-400/40 bg-blue-500/15 text-cyan-300'
-                : 'border-slate-700 bg-slate-900 text-slate-300'
+              !marketOpen
+                ? 'border-slate-700 bg-slate-900 text-slate-400'
+                : autoSync
+                  ? 'border-blue-400/40 bg-blue-500/15 text-cyan-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-300'
             }`}
           >
-            {autoSync ? (
+            {!marketOpen ? (
+              <>
+                <Pause className="h-3 w-3 text-amber-300" />
+                Market Closed · Saved
+              </>
+            ) : autoSync ? (
               <>
                 <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
                 <Pause className="h-3 w-3" />
@@ -576,8 +735,8 @@ export default function BuySellBiasSection({
           {/* FINAL OUTPUT METERS */}
           <NiftyBiasCard biasData={bias?.niftyBias} source={bias?.source} />
 
-          {/* 3-PART WEIGHTAGE CONSOLE (25% + 50% + 25%) */}
-          <div className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-3">
+          {/* 3-PART WEIGHTAGE CONSOLE (Manual Value Input strictly Admin-only) */}
+          <div className={`mx-auto grid max-w-6xl gap-4 ${isAdmin ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
             {/* 1. Excel 25% */}
             <div className="glass-panel rounded-2xl p-5">
               <div className="flex items-center justify-between">
@@ -652,8 +811,9 @@ export default function BuySellBiasSection({
               </div>
             </div>
 
-            {/* 3. Manual Input 25% */}
-            <div className="glass-panel-glow rounded-2xl p-5">
+            {/* 3. Manual Input 25% (Admin Only — hidden from clients, reflects only in Final Bias Meter) */}
+            {isAdmin && (
+              <form onSubmit={handleManualSubmit} className="glass-panel-glow rounded-2xl p-5">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-cyan-300 uppercase">
                   <Sliders className="h-3.5 w-3.5" />
@@ -664,7 +824,17 @@ export default function BuySellBiasSection({
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-slate-400">
-                Enter values up to 25 for Sell &amp; Buy ({savingManual ? 'Saving...' : 'Live saved'})
+                Enter values up to 25 for Sell &amp; Buy (
+                {savingManual ? (
+                  <span className="text-cyan-300">Saving...</span>
+                ) : manualError ? (
+                  <span className="text-rose-300">{manualError}</span>
+                ) : manualSavedTick ? (
+                  <span className="text-emerald-300">Saved to server</span>
+                ) : (
+                  'Live saved'
+                )}
+                )
               </p>
 
               <div className="mt-4 grid grid-cols-2 gap-3">
@@ -674,12 +844,16 @@ export default function BuySellBiasSection({
                   </label>
                   <div className="relative">
                     <input
-                      type="number"
-                      min="0"
-                      max="25"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="Manual SELL percentage"
                       value={manualSellInput}
+                      onFocus={(e) => {
+                        isManualFocusedRef.current = true;
+                        e.target.select();
+                      }}
                       onChange={handleManualSellChange}
+                      onBlur={handleManualBlur}
                       className="w-full rounded-xl border border-rose-500/35 bg-[#050a1c] px-3 py-2.5 pr-7 font-mono text-base font-bold text-rose-300 focus:border-rose-400 focus:outline-none tabular-nums"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-3 text-xs font-bold text-rose-400/70">
@@ -694,12 +868,16 @@ export default function BuySellBiasSection({
                   </label>
                   <div className="relative">
                     <input
-                      type="number"
-                      min="0"
-                      max="25"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="Manual BUY percentage"
                       value={manualBuyInput}
+                      onFocus={(e) => {
+                        isManualFocusedRef.current = true;
+                        e.target.select();
+                      }}
                       onChange={handleManualBuyChange}
+                      onBlur={handleManualBlur}
                       className="w-full rounded-xl border border-emerald-500/35 bg-[#050a1c] px-3 py-2.5 pr-7 font-mono text-base font-bold text-emerald-300 focus:border-emerald-400 focus:outline-none tabular-nums"
                     />
                     <span className="pointer-events-none absolute right-2.5 top-3 text-xs font-bold text-emerald-400/70">
@@ -709,20 +887,31 @@ export default function BuySellBiasSection({
                 </div>
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between text-[11px]">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className={manualSum > 25 ? 'text-amber-300' : 'text-slate-400'}>
-                  Combined Manual: {manualSum.toFixed(1)}% {manualSum > 25 ? '(> 25%)' : '/ 25%'}
+                  Combined: {manualSum.toFixed(1)}% {manualSum > 25 ? '(> 25%)' : '/ 25%'}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleResetManual}
-                  className="inline-flex items-center gap-1 text-slate-400 hover:text-white"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Reset
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetManual}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingManual}
+                    className="btn-electric inline-flex items-center gap-1 rounded-lg px-3 py-1 font-bold text-white disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    {savingManual ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
               </div>
-            </div>
+            </form>
+            )}
           </div>
 
           {/* 10 LIVE TECHNICAL INDICATORS SCORECARD */}
@@ -785,8 +974,8 @@ export default function BuySellBiasSection({
           {/* NIFTY OPTION HEDGING STRATEGY */}
           <NiftyHedgePanel
             indicatorInterval={indicatorInterval}
-            manualSell={manualW?.sellPct ?? clampManualInput(manualSellInput)}
-            manualBuy={manualW?.buyPct ?? clampManualInput(manualBuyInput)}
+            manualSell={isAdmin ? manualW?.sellPct ?? clampManualInput(manualSellInput) : undefined}
+            manualBuy={isAdmin ? manualW?.buyPct ?? clampManualInput(manualBuyInput) : undefined}
             biasSyncKey={`${bias?.syncedAt || ''}-${bias?.niftyBias?.sellPct ?? 0}-${bias?.niftyBias?.buyPct ?? 0}`}
           />
 

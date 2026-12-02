@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
 import { fetchGrowwOptionChain } from './growwClient.js';
+import { isNseMarketOpen } from './historyService.js';
 import { fetchPublicTick } from './publicMarketFeed.js';
 
 export const DEFAULT_OI_FILE = path.join(
@@ -736,18 +737,35 @@ export async function getIndicesOiPredictions({
   force = false,
   oiFile = DEFAULT_OI_FILE,
   fetchImpl = fetch,
+  isMarketOpenFn = isNseMarketOpen,
 } = {}) {
   const allowCache = fetchImpl === fetch;
   const cacheKey = accessToken ? 'auth' : 'anon';
+  const marketOpen = Boolean(isMarketOpenFn());
 
   if (
     allowCache &&
     !force &&
     lastOiCache.payload &&
     lastOiCache.key === cacheKey &&
-    Date.now() - lastOiCache.timestamp < OI_CACHE_TTL_MS
+    (!marketOpen || Date.now() - lastOiCache.timestamp < OI_CACHE_TTL_MS)
   ) {
-    return lastOiCache.payload;
+    return {
+      ...lastOiCache.payload,
+      ...(marketOpen ? {} : { marketClosed: true, cachedSnapshot: true }),
+    };
+  }
+
+  // After market close, serve the last saved OI snapshot unless user manually forces sync
+  if (!force && !marketOpen) {
+    try {
+      const saved = JSON.parse(await fs.readFile(oiFile, 'utf8'));
+      if (saved?.indices?.length) {
+        return { ...saved, marketClosed: true, cachedSnapshot: true };
+      }
+    } catch {
+      // No saved snapshot yet — proceed once to populate initial snapshot
+    }
   }
 
   const settled = await Promise.allSettled(

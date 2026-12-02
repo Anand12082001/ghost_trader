@@ -43,8 +43,9 @@ import {
   DEFAULT_GANN_STATE_FILE,
   calculateGannSquareOf9,
   resetGannSessionState,
-  scanNifty100GannEntries,
+  scanNifty500GannEntries,
 } from '../services/gannSq9Service.js';
+import { isNseMarketOpen } from '../services/historyService.js';
 import { getSampleCandles, getSampleDashboard, getSampleQuote } from '../services/sampleData.js';
 import { sessionStore } from '../services/sessionStore.js';
 import {
@@ -64,6 +65,10 @@ import {
   extractClientTokenFromReq,
   setClientSessionCookie,
 } from '../services/clientAuthService.js';
+import {
+  DEFAULT_ACCOUNT_CALLBACKS_FILE,
+  createAccountCallbackService,
+} from '../services/accountCallbackService.js';
 import { mongoStore } from '../services/mongoStore.js';
 
 export function createGrowwRouter({
@@ -73,11 +78,23 @@ export function createGrowwRouter({
   historyScheduler = null,
   momentumMonitor = null,
   clientAuthService = null,
+  accountCallbackService = null,
   enforceClientAuth = false,
 } = {}) {
   const router = express.Router();
   const liveMonitor = momentumMonitor || createLiveMomentumMonitor({ store, fetchImpl });
   const clientAuth = clientAuthService || createClientAuthService();
+  const derivedCallbackFile =
+    sheetOptions.accountCallbacksFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'account-callbacks.json')
+      : DEFAULT_ACCOUNT_CALLBACKS_FILE);
+  const accountCallbacks =
+    accountCallbackService ||
+    createAccountCallbackService({
+      dataFile: derivedCallbackFile,
+      clientAuthService: clientAuth,
+    });
 
   router.use(async (req, _res, next) => {
     try {
@@ -96,6 +113,7 @@ export function createGrowwRouter({
         p === '/health' ||
         p === '/auth/status' ||
         p.startsWith('/client-auth/') ||
+        p.startsWith('/account-opening/') ||
         (req.method === 'GET' && (p === '/groww/watchlist' || p === '/bias'));
 
       if (isPublic || req.clientUser) {
@@ -185,9 +203,16 @@ export function createGrowwRouter({
     }
   });
 
-  router.post('/client-auth/logout', (req, res) => {
-    clearClientSessionCookie(res, req);
-    res.json({ ok: true, message: 'Signed out successfully.' });
+  router.post('/client-auth/logout', async (req, res, next) => {
+    try {
+      if (req.clientUser && req.clientUser.role !== 'admin' && typeof clientAuth.recordLogout === 'function') {
+        await clientAuth.recordLogout(req.clientUser.id);
+      }
+      clearClientSessionCookie(res, req);
+      res.json({ ok: true, message: 'Signed out successfully.' });
+    } catch (err) {
+      next(err);
+    }
   });
 
   function requireAdmin(req, res, next) {
@@ -199,6 +224,26 @@ export function createGrowwRouter({
       });
     }
     return next();
+  }
+
+  function canAccessManualBias(req) {
+    if (req.clientUser) return req.clientUser.role === 'admin';
+    return !enforceClientAuth;
+  }
+
+  function redactManualBiasForViewer(payload, isAdminViewer) {
+    if (isAdminViewer || !payload || typeof payload !== 'object') return payload;
+    if (!payload.weights || typeof payload.weights !== 'object') return payload;
+    const { manual: _redactedManual, ...publicWeights } = payload.weights;
+    const cleanedNotice =
+      typeof payload.growwNotice === 'string'
+        ? payload.growwNotice.replace(/\s*\+\s*25%\s*Manual!?/gi, '')
+        : payload.growwNotice;
+    return {
+      ...payload,
+      ...(cleanedNotice !== undefined ? { growwNotice: cleanedNotice } : {}),
+      weights: publicWeights,
+    };
   }
 
   router.get('/admin/clients', requireAdmin, async (_req, res, next) => {
@@ -242,6 +287,55 @@ export function createGrowwRouter({
   router.delete('/admin/mail-config', requireAdmin, async (_req, res, next) => {
     try {
       const result = await clientAuth.clearGmailConfig();
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Public Free Trading Account Opening Link Config & Callback Request Submission
+  router.get('/account-opening/config', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const result = await accountCallbacks.getPublicConfig();
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/account-opening/callback', async (req, res, next) => {
+    try {
+      const result = await accountCallbacks.submitRequest(req.body || {}, req.clientUser || null);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Admin Free Trading Account Callback Queue & Partner URL Controls
+  router.get('/admin/account-callbacks', requireAdmin, async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const result = await accountCallbacks.listRequests();
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/admin/account-callbacks/:id', requireAdmin, async (req, res, next) => {
+    try {
+      const result = await accountCallbacks.updateRequestStatus(req.params.id, req.body || {});
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/admin/account-callbacks/config', requireAdmin, async (req, res, next) => {
+    try {
+      const result = await accountCallbacks.updatePublicConfig(req.body || {});
       res.json(result);
     } catch (err) {
       next(err);
@@ -517,6 +611,8 @@ export function createGrowwRouter({
     }
   });
 
+  const watchlistCache = new Map();
+
   router.get('/groww/watchlist', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -524,6 +620,13 @@ export function createGrowwRouter({
         .split(',')
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
+      const force = req.query.force === 'true';
+      const cacheKey = symbols.join(',');
+
+      if (!force && fetchImpl === fetch && !isNseMarketOpen() && watchlistCache.has(cacheKey)) {
+        return res.json({ ...watchlistCache.get(cacheKey), marketClosed: true, cachedSnapshot: true });
+      }
+
       const token = store.getAccessToken();
 
       if (token) {
@@ -544,7 +647,9 @@ export function createGrowwRouter({
             }))
             .filter((x) => x.last_price > 0);
           if (items.length > 0) {
-            return res.json({ source: 'groww', items });
+            const payload = { source: 'groww', items };
+            watchlistCache.set(cacheKey, payload);
+            return res.json(payload);
           }
         } catch {
           // Fall through cleanly to public NSE watchlist feed
@@ -552,7 +657,11 @@ export function createGrowwRouter({
       }
 
       const items = await fetchPublicWatchlist(symbols, fetchImpl);
-      return res.json({ source: 'public_fallback', items });
+      const payload = { source: 'public_fallback', items };
+      if (items.length > 0) {
+        watchlistCache.set(cacheKey, payload);
+      }
+      return res.json(payload);
     } catch (err) {
       next(err);
     }
@@ -572,7 +681,7 @@ export function createGrowwRouter({
         fetchImpl,
         ...sheetOptions,
       });
-      res.json(bias);
+      res.json(redactManualBiasForViewer(bias, canAccessManualBias(req)));
     } catch (err) {
       next(err);
     }
@@ -581,12 +690,13 @@ export function createGrowwRouter({
   router.post('/bias/sync', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const allowManual = canAccessManualBias(req);
       if (req.query.source === 'sheet') {
         const snapshot = await syncSheetData({
           fetchImpl,
           ...sheetOptions,
         });
-        return res.json(extractBuySellBias(snapshot, 'live_sheet'));
+        return res.json(redactManualBiasForViewer(extractBuySellBias(snapshot, 'live_sheet'), allowManual));
       }
       const indicatorInterval = Number(req.body?.indicatorInterval || req.query.indicatorInterval || 15);
       const bias = await getBuySellBias({
@@ -597,7 +707,7 @@ export function createGrowwRouter({
         fetchImpl,
         ...sheetOptions,
       });
-      return res.json(bias);
+      return res.json(redactManualBiasForViewer(bias, allowManual));
     } catch (err) {
       next(err);
     }
@@ -605,12 +715,29 @@ export function createGrowwRouter({
 
   router.post('/bias/manual', async (req, res, next) => {
     try {
+      if (!canAccessManualBias(req)) {
+        return res.status(403).json({
+          status: 'ERROR',
+          code: 'ADMIN_REQUIRED',
+          message: 'Administrator login required to add or edit NIFTY Bias manual entry.',
+        });
+      }
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const manualSell = Number(req.body?.manualSell ?? 0);
-      const manualBuy = Number(req.body?.manualBuy ?? 0);
+      const rawSell = req.body?.manualSell ?? req.body?.sellPct ?? 0;
+      const rawBuy = req.body?.manualBuy ?? req.body?.buyPct ?? 0;
+      const manualSell = Number(rawSell);
+      const manualBuy = Number(rawBuy);
+      const manualFilePath =
+        sheetOptions.manualFile ||
+        (sheetOptions.dataFile
+          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'manual-bias.json')
+          : undefined);
       const savedManual = await saveManualBias(
-        { manualSell, manualBuy },
-        sheetOptions.manualFile
+        {
+          manualSell: Number.isFinite(manualSell) ? manualSell : 0,
+          manualBuy: Number.isFinite(manualBuy) ? manualBuy : 0,
+        },
+        manualFilePath
       );
 
       const liveFilePath =
@@ -662,12 +789,13 @@ export function createGrowwRouter({
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const indicatorInterval = Number(req.query.indicatorInterval || 15);
+      const allowManualOverride = canAccessManualBias(req);
       const manualSell =
-        req.query.manualSell !== undefined && req.query.manualSell !== ''
+        allowManualOverride && req.query.manualSell !== undefined && req.query.manualSell !== ''
           ? Number(req.query.manualSell)
           : undefined;
       const manualBuy =
-        req.query.manualBuy !== undefined && req.query.manualBuy !== ''
+        allowManualOverride && req.query.manualBuy !== undefined && req.query.manualBuy !== ''
           ? Number(req.query.manualBuy)
           : undefined;
 
@@ -785,14 +913,14 @@ export function createGrowwRouter({
     return res.json({ calculator: calculateGannSquareOf9(price) });
   });
 
-  router.get('/gann/nifty100', async (req, res, next) => {
+  async function handleGannUniverseScan(req, res, next) {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const force = req.query.force === 'true' || req.query.refresh === 'true';
       const gannFile =
         sheetOptions.gannFile ||
         (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-nifty100.json')
+          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-nifty500.json')
           : DEFAULT_GANN_FILE);
       const gannStateFile =
         sheetOptions.gannStateFile ||
@@ -801,7 +929,7 @@ export function createGrowwRouter({
           : sheetOptions.dataFile
             ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-session-state.json')
             : DEFAULT_GANN_STATE_FILE);
-      const data = await scanNifty100GannEntries({
+      const data = await scanNifty500GannEntries({
         accessToken: store.getAccessToken(),
         force,
         gannFile,
@@ -814,7 +942,10 @@ export function createGrowwRouter({
     } catch (err) {
       next(err);
     }
-  });
+  }
+
+  router.get('/gann/nifty500', handleGannUniverseScan);
+  router.get('/gann/nifty100', handleGannUniverseScan);
 
   router.post('/gann/reset-state', async (_req, res, next) => {
     try {
@@ -832,15 +963,19 @@ export function createGrowwRouter({
     }
   });
 
-  router.get('/history', async (_req, res, next) => {
+  router.get('/history', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const allowManual = canAccessManualBias(req);
       const historyFilePath =
         sheetOptions.historyFile ||
         (sheetOptions.dataFile
           ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'bias-history.json')
           : DEFAULT_HISTORY_FILE);
-      const records = await readBiasHistory(historyFilePath);
+      const rawRecords = await readBiasHistory(historyFilePath);
+      const records = allowManual
+        ? rawRecords
+        : rawRecords.map((r) => redactManualBiasForViewer(r, false));
       const clock = getIstClock();
       const todayRec = records.find((r) => r.date === clock.dateKey);
       const schedulerStatus = historyScheduler
@@ -884,10 +1019,11 @@ export function createGrowwRouter({
         historyFile: historyFilePath,
         captureMode: 'manual',
       });
+      const allowManual = canAccessManualBias(req);
       res.json({
         ok: true,
-        record,
-        records,
+        record: redactManualBiasForViewer(record, allowManual),
+        records: allowManual ? records : records.map((r) => redactManualBiasForViewer(r, false)),
         savedFile: 'server/data/bias-history.json',
       });
     } catch (err) {

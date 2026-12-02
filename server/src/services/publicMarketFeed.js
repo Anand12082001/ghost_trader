@@ -288,6 +288,16 @@ export async function fetchPublicTick(
   };
 }
 
+export async function fetchPublicIntradayCandles(
+  tradingSymbol,
+  fetchImpl = fetch,
+  exchange = 'NSE'
+) {
+  const yahooSymbol = toYahooSymbol(tradingSymbol, exchange);
+  const intradayRes = await fetchYahooChartRaw(yahooSymbol, '1m', '1d', fetchImpl);
+  return extractCandlesFromYahooResult(intradayRes);
+}
+
 export async function fetchPublicWatchlist(
   symbols = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'NIFTY'],
   fetchImpl = fetch
@@ -311,6 +321,151 @@ export async function fetchPublicWatchlist(
   return results
     .filter((r) => r.status === 'fulfilled')
     .map((r) => r.value);
+}
+
+/**
+ * Fetches batch OHLC + LTP + previous close across up to 500 NSE equities via TradingView
+ * India scanner in 250-ticker batches with one automatic retry on transient timeout.
+ */
+export async function fetchTradingViewBatchOhlc(symbols = [], fetchImpl = fetch) {
+  if (!Array.isArray(symbols) || symbols.length === 0) return [];
+  const toTvTicker = (sym) => `NSE:${String(sym).trim().toUpperCase().replace(/-/g, '_')}`;
+  const tvToSym = new Map(symbols.map((s) => [toTvTicker(s), String(s).trim().toUpperCase()]));
+  const bySymbol = new Map();
+
+  async function postBatch(batchSymbols) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetchImpl('https://scanner.tradingview.com/india/scan', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Mozilla/5.0',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            symbols: { tickers: batchSymbols.map(toTvTicker) },
+            columns: ['name', 'close', 'open', 'high', 'low', 'close[1]'],
+          }),
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!res.ok) {
+          throw new Error(`TradingView India scanner returned HTTP ${res.status}`);
+        }
+        const json = await res.json();
+        return Array.isArray(json?.data) ? json.data : [];
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('TradingView India scanner request failed');
+  }
+
+  const batches = [];
+  for (let i = 0; i < symbols.length; i += 250) {
+    batches.push(symbols.slice(i, i + 250));
+  }
+
+  const batchResults = await Promise.all(batches.map((batch) => postBatch(batch)));
+  for (const rows of batchResults) {
+    for (const row of rows) {
+      const d = Array.isArray(row?.d) ? row.d : [];
+      const mappedSym = tvToSym.get(row?.s) || String(d[0] || '').trim().toUpperCase();
+      if (!mappedSym) continue;
+      const ltp = Number(d[1] ?? 0);
+      const prevClose = Number(d[5] ?? 0);
+      if (!(ltp > 0) || !(prevClose > 0)) continue;
+      const open = Number(d[2]) > 0 ? Number(d[2]) : ltp;
+      const high = Number(d[3]) > 0 ? Number(d[3]) : ltp;
+      const low = Number(d[4]) > 0 ? Number(d[4]) : ltp;
+      bySymbol.set(mappedSym, {
+        symbol: mappedSym,
+        ltp,
+        open,
+        high,
+        low,
+        prevClose,
+        marketTime: new Date().toISOString(),
+      });
+    }
+  }
+
+  return symbols.map((s) => bySymbol.get(String(s).trim().toUpperCase())).filter(Boolean);
+}
+
+/**
+ * Fetches live OHLC + LTP + previous close across large NSE equity universes (e.g. NIFTY 500)
+ * using Groww's public live-price endpoint in parallel chunks with automatic Yahoo fallback.
+ */
+export async function fetchGrowwPublicBatchOhlc(symbols = [], fetchImpl = fetch, chunkSize = 10) {
+  const bySymbol = new Map();
+  const missingSymbols = [];
+
+  for (let i = 0; i < symbols.length; i += chunkSize) {
+    if (i > 0 && symbols.length > chunkSize * 2) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const chunk = symbols.slice(i, i + chunkSize);
+    const settled = await Promise.allSettled(
+      chunk.map(async (sym) => {
+        const url = `https://groww.in/v1/api/stocks_data/v1/tr_live_prices/exchange/NSE/segment/CASH/${encodeURIComponent(
+          sym
+        )}/latest`;
+        const res = await fetchImpl(url, {
+          cache: 'no-store',
+          headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!res.ok) {
+          throw new Error(`Groww public HTTP ${res.status}`);
+        }
+        const json = await res.json();
+        const ltp = Number(json?.ltp ?? 0);
+        const prevClose = Number(json?.close ?? 0);
+        if (!(ltp > 0) || !(prevClose > 0)) {
+          throw new Error(`Invalid Groww public quote for ${sym}`);
+        }
+        const high = Number(json?.high) > 0 ? Number(json.high) : ltp;
+        const low = Number(json?.low) > 0 ? Number(json.low) : ltp;
+        const open = Number(json?.open) > 0 ? Number(json.open) : ltp;
+        const rawTs = Number(json?.tsInMillis ?? json?.lastTradeTime ?? 0);
+        const marketTime = rawTs
+          ? new Date(rawTs < 1e12 ? rawTs * 1000 : rawTs).toISOString()
+          : new Date().toISOString();
+
+        return {
+          symbol: sym,
+          ltp,
+          open,
+          high,
+          low,
+          prevClose,
+          marketTime,
+        };
+      })
+    );
+
+    settled.forEach((item, idx) => {
+      if (item.status === 'fulfilled' && item.value?.prevClose > 0) {
+        bySymbol.set(chunk[idx], item.value);
+      } else {
+        missingSymbols.push(chunk[idx]);
+      }
+    });
+  }
+
+  if (missingSymbols.length > 0 && missingSymbols.length <= 25 && bySymbol.size > 0) {
+    const fallbackRows = await fetchPublicBatchOhlc(missingSymbols, fetchImpl, 15);
+    for (const row of fallbackRows) {
+      if (!bySymbol.has(row.symbol)) {
+        bySymbol.set(row.symbol, row);
+      }
+    }
+  }
+
+  return symbols.map((sym) => bySymbol.get(sym)).filter(Boolean);
 }
 
 export async function fetchPublicBatchOhlc(symbols = [], fetchImpl = fetch, chunkSize = 10) {

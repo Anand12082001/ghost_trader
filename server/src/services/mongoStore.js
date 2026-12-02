@@ -40,14 +40,20 @@ export function createMongoStore({
   let indexesReady = false;
   let lastError = null;
   let lastConnectedAt = null;
+  let lastFailedAtMs = 0;
+  const RETRY_COOLDOWN_MS = 30_000;
 
   function isConfigured() {
     return Boolean(cleanUri && /^mongodb(\+srv)?:\/\//i.test(cleanUri));
   }
 
-  async function ensureDb() {
+  async function ensureDb({ forceRetry = false } = {}) {
     if (!isConfigured()) {
       throw new Error('MONGO_URI is not configured.');
+    }
+
+    if (!forceRetry && !client && lastFailedAtMs > 0 && Date.now() - lastFailedAtMs < RETRY_COOLDOWN_MS) {
+      throw new Error(lastError || 'MongoDB temporarily unavailable (cooldown active)');
     }
 
     if (!connectPromise) {
@@ -67,6 +73,7 @@ export function createMongoStore({
         await db.command({ ping: 1 });
         client = nextClient;
         lastError = null;
+        lastFailedAtMs = 0;
         lastConnectedAt = new Date().toISOString();
 
         if (!indexesReady) {
@@ -81,6 +88,7 @@ export function createMongoStore({
         return db;
       })().catch((err) => {
         lastError = err?.message || 'MongoDB connection failed';
+        lastFailedAtMs = Date.now();
         connectPromise = null;
         if (client) {
           client.close().catch(() => {});
@@ -106,7 +114,7 @@ export function createMongoStore({
     }
 
     try {
-      const db = await ensureDb();
+      const db = await ensureDb({ forceRetry: true });
       await db.command({ ping: 1 });
       lastError = null;
       lastConnectedAt = new Date().toISOString();

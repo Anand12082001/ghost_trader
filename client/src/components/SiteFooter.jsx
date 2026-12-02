@@ -5,6 +5,7 @@ import {
   ExternalLink,
   KeyRound,
   Lock,
+  PhoneCall,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ export default function SiteFooter({
   isAdmin = false,
   onSelectTab,
   onOpenAuth,
+  onOpenFreeAccount,
 }) {
   const footerLinks = [
     { id: 'overview', label: 'Home' },
@@ -79,6 +81,17 @@ export default function SiteFooter({
                   </button>
                 ))}
               </div>
+
+              {onOpenFreeAccount && (
+                <button
+                  type="button"
+                  onClick={onOpenFreeAccount}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+                >
+                  <PhoneCall className="h-3.5 w-3.5 text-emerald-300" />
+                  Free Trading Account (All Pro Features Free)
+                </button>
+              )}
             </div>
 
             {!clientUser && onOpenAuth && (

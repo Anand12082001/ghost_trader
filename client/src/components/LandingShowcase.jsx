@@ -9,6 +9,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Lock,
+  PhoneCall,
   Radio,
   Scale,
   ShieldCheck,
@@ -33,6 +34,7 @@ export default function LandingShowcase({
   onOpenLogin,
   onOpenSignup,
   onOpenForgot,
+  onOpenFreeAccount,
   onSelectSymbol,
 }) {
   const niftyWatch = watchlist.find((w) => w.symbol === 'NIFTY') || watchlist[0];
@@ -192,6 +194,29 @@ export default function LandingShowcase({
                     Forgot Password?
                   </button>
                 </div>
+
+                {onOpenFreeAccount && (
+                  <button
+                    type="button"
+                    onClick={onOpenFreeAccount}
+                    className="mt-3.5 flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/12 px-3.5 py-2.5 text-left transition hover:border-emerald-400/70 hover:bg-emerald-500/20"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300">
+                        <PhoneCall className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <div className="text-xs font-extrabold text-emerald-100">
+                          Free Trading Account Opening · Unlock All Pro Features FREE
+                        </div>
+                        <div className="text-[10px] text-emerald-200/85">
+                          Request callback (Mobile, Mail ID &amp; Free Hours) — Account opening clients use all Pro features at free of cost
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-emerald-300" />
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -212,6 +237,17 @@ export default function LandingShowcase({
                   <Scale className="h-4 w-4 text-emerald-300" />
                   View NIFTY Bias
                 </button>
+
+                {onOpenFreeAccount && (
+                  <button
+                    type="button"
+                    onClick={onOpenFreeAccount}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 sm:text-sm"
+                  >
+                    <PhoneCall className="h-4 w-4 text-emerald-300" />
+                    Free Trading Account · All Pro Free
+                  </button>
+                )}
 
                 {clientUser?.role === 'admin' && !connected && (
                   <button

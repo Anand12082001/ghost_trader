@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Award,
   CheckCircle2,
+  Clock,
+  Copy,
   Download,
   FileBarChart2,
   FileCode2,
   History,
   KeyRound,
+  Link2,
+  LogIn,
   Mail,
   MapPin,
   Phone,
+  PhoneCall,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -17,7 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../services/api.js';
-import { formatDateTime } from '../utils/formatters.js';
+import { formatDateTime, formatDuration, formatRelativeTime } from '../utils/formatters.js';
 
 export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
   const [data, setData] = useState(null);
@@ -25,6 +31,18 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [search, setSearch] = useState('');
   const [expFilter, setExpFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+
+  // Free Trading Account Opening Callbacks state
+  const [callbackData, setCallbackData] = useState(null);
+  const [callbackStatusFilter, setCallbackStatusFilter] = useState('ALL');
+  const [updatingCallbackId, setUpdatingCallbackId] = useState('');
+  const [openingUrlInput, setOpeningUrlInput] = useState('');
+  const [openingUrlSaving, setOpeningUrlSaving] = useState(false);
+  const [openingUrlNotice, setOpeningUrlNotice] = useState({ type: '', text: '' });
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
 
   // Google Mail (Gmail) Live OTP configuration state
   const [mailStatus, setMailStatus] = useState(null);
@@ -40,11 +58,20 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [clientsRes, mailRes] = await Promise.all([
+      const [clientsRes, mailRes, callbacksRes] = await Promise.all([
         api.getAdminClients(),
         api.getAdminMailConfig().catch(() => null),
+        api.getAdminAccountCallbacks().catch(() => null),
       ]);
       setData(clientsRes);
+      if (clientsRes?.serverNow) {
+        const parsedServerMs = Date.parse(clientsRes.serverNow);
+        if (Number.isFinite(parsedServerMs)) {
+          const clientNow = Date.now();
+          setClockOffsetMs(parsedServerMs - clientNow);
+          setNowMs(clientNow);
+        }
+      }
       if (mailRes) {
         setMailStatus(mailRes);
         if (mailRes.gmailUser) {
@@ -53,12 +80,85 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
         }
         if (mailRes.senderName) setSenderName(mailRes.senderName);
       }
+      if (callbacksRes) {
+        setCallbackData(callbacksRes);
+        setOpeningUrlInput(callbacksRes.openingLinkUrl || '');
+      }
     } catch (err) {
       setErrorMsg(err.message || 'Unable to load registered clients.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleSaveOpeningLink = async (e) => {
+    e.preventDefault();
+    setOpeningUrlSaving(true);
+    setOpeningUrlNotice({ type: '', text: '' });
+    try {
+      const res = await api.saveAdminAccountOpeningConfig({
+        openingLinkUrl: openingUrlInput,
+      });
+      setOpeningUrlInput(res.openingLinkUrl || '');
+      setCallbackData((prev) =>
+        prev ? { ...prev, openingLinkUrl: res.openingLinkUrl || '' } : prev
+      );
+      setOpeningUrlNotice({
+        type: 'ok',
+        text: res.openingLinkUrl
+          ? 'Partner Free Trading Account link saved!'
+          : 'Partner account link cleared (callback-only mode).',
+      });
+    } catch (err) {
+      setOpeningUrlNotice({
+        type: 'err',
+        text: err.message || 'Unable to save opening link URL.',
+      });
+    } finally {
+      setOpeningUrlSaving(false);
+    }
+  };
+
+  const handleUpdateCallbackStatus = async (id, nextStatus) => {
+    setUpdatingCallbackId(id);
+    try {
+      const res = await api.updateAdminAccountCallback(id, { status: nextStatus });
+      if (res?.request) {
+        setCallbackData((prev) => {
+          if (!prev) return prev;
+          const updatedRequests = (prev.requests || []).map((item) =>
+            item.id === id ? res.request : item
+          );
+          return {
+            ...prev,
+            requests: updatedRequests,
+            stats: {
+              totalRequests: updatedRequests.length,
+              pendingCount: updatedRequests.filter((r) => (r.status || 'PENDING') === 'PENDING').length,
+              calledCount: updatedRequests.filter((r) => r.status === 'CALLED').length,
+              openedCount: updatedRequests.filter((r) => r.status === 'ACCOUNT_OPENED').length,
+              closedCount: updatedRequests.filter((r) => r.status === 'CLOSED').length,
+            },
+          };
+        });
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to update callback status.');
+    } finally {
+      setUpdatingCallbackId('');
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    const shareUrl = `${window.location.origin}/#free-trading-account`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedShareLink(true);
+      window.setTimeout(() => setCopiedShareLink(false), 2000);
+    } catch {
+      setOpeningUrlNotice({ type: 'ok', text: `Share link: ${shareUrl}` });
+    }
+  };
 
   const handleSaveGmailConfig = async (e) => {
     e.preventDefault();
@@ -112,18 +212,116 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
     loadClients();
   }, [loadClients]);
 
+  // Local clock tick every 30s so active login durations count up without background network traffic
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const effectiveNowMs = nowMs + clockOffsetMs;
+  const serverNowMs = useMemo(() => {
+    const ms = data?.serverNow ? Date.parse(data.serverNow) : NaN;
+    return Number.isFinite(ms) ? ms : effectiveNowMs;
+  }, [data?.serverNow, effectiveNowMs]);
+  const elapsedSinceFetchMs = Math.max(0, effectiveNowMs - serverNowMs);
+
   const clients = useMemo(() => data?.clients || [], [data]);
   const stats = data?.stats || {
     totalClients: 0,
+    activeNowCount: 0,
+    idleCount: 0,
+    offlineCount: 0,
     beginnerCount: 0,
     experiencedCount: 0,
     uniqueLocations: 0,
+  };
+
+  const activeClients = useMemo(
+    () => clients.filter((c) => c.isActive || c.activityStatus === 'ACTIVE'),
+    [clients]
+  );
+
+  const getLiveDurationLabel = useCallback(
+    (client) => {
+      if (client.isActive && client.lastLoginAt) {
+        const baseMs = Number.isFinite(Number(client.currentSessionDurationMs))
+          ? Number(client.currentSessionDurationMs)
+          : Math.max(0, serverNowMs - Date.parse(client.lastLoginAt));
+        return formatDuration(baseMs + elapsedSinceFetchMs);
+      }
+      if (client.sessionDurationMs !== null && client.sessionDurationMs !== undefined) {
+        return formatDuration(client.sessionDurationMs);
+      }
+      return client.sessionDurationLabel || '—';
+    },
+    [elapsedSinceFetchMs, serverNowMs]
+  );
+
+  const getTotalDurationLabel = useCallback(
+    (client) => {
+      if (client.totalLoggedInMs === null || client.totalLoggedInMs === undefined) {
+        return client.totalLoggedInLabel || '—';
+      }
+      const baseMs = Number(client.totalLoggedInMs) || 0;
+      const extraMs = client.isActive ? elapsedSinceFetchMs : 0;
+      if (baseMs + extraMs <= 0 && !client.isLoggedIn) return '—';
+      return formatDuration(baseMs + extraMs);
+    },
+    [elapsedSinceFetchMs]
+  );
+
+  const callbackRequests = useMemo(() => callbackData?.requests || [], [callbackData]);
+  const callbackStats = callbackData?.stats || {
+    totalRequests: 0,
+    pendingCount: 0,
+    calledCount: 0,
+    openedCount: 0,
+    closedCount: 0,
+  };
+  const filteredCallbacks = useMemo(() => {
+    if (callbackStatusFilter === 'ALL') return callbackRequests;
+    return callbackRequests.filter((r) => (r.status || 'PENDING') === callbackStatusFilter);
+  }, [callbackRequests, callbackStatusFilter]);
+
+  const handleExportCallbacksCsv = () => {
+    const header = [
+      'Request ID',
+      'Full Name',
+      'Mobile to Link',
+      'Mail ID to Link',
+      'Free Hours to Contact',
+      'Status',
+      'Notes',
+      'Submitted At',
+    ];
+    const rows = filteredCallbacks.map((r) => [
+      r.id,
+      r.fullName,
+      r.mobile,
+      r.email,
+      r.freeHours,
+      r.status,
+      r.notes || '',
+      r.createdAt || '',
+    ]);
+    const csv = [header, ...rows]
+      .map((cols) => cols.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ghost-trader-account-callbacks-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
     return clients.filter((c) => {
       if (expFilter !== 'ALL' && c.tradingExperience !== expFilter) return false;
+      if (statusFilter === 'ACTIVE' && !(c.isActive || c.activityStatus === 'ACTIVE')) return false;
+      if (statusFilter === 'OFFLINE' && (c.isActive || c.activityStatus === 'ACTIVE')) return false;
       if (!q) return true;
       return (
         String(c.name || '').toLowerCase().includes(q) ||
@@ -132,19 +330,38 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
         String(c.location || '').toLowerCase().includes(q)
       );
     });
-  }, [clients, search, expFilter]);
+  }, [clients, search, expFilter, statusFilter]);
 
   const handleExportCsv = () => {
-    const header = ['Name', 'Mobile Number', 'Email ID', 'Location', 'Trading Experience', 'Email Verified', 'Registered At', 'Last Login'];
+    const header = [
+      'Name',
+      'Mobile Number',
+      'Email ID',
+      'Location',
+      'Trading Experience',
+      'Status',
+      'Email Verified',
+      'Signed Up',
+      'Last Login',
+      'Last Active',
+      'Last Logout',
+      'Login Duration',
+      'Total Logged In',
+    ];
     const rows = filteredClients.map((c) => [
       c.name,
       c.mobile,
       c.email,
       c.location,
       c.tradingExperience,
+      c.activityStatus || (c.isActive ? 'ACTIVE' : 'OFFLINE'),
       c.emailVerified ? 'Verified' : 'Pending',
       c.createdAt || '',
       c.lastLoginAt || '',
+      c.lastActiveAt || '',
+      c.lastLogoutAt || '',
+      getLiveDurationLabel(c),
+      getTotalDurationLabel(c),
     ]);
     const csv = [header, ...rows]
       .map((cols) => cols.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
@@ -266,8 +483,18 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
       </section>
 
       {/* Summary KPI Stats */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {[
+          {
+            label: 'Active Users Now',
+            sub: `Active in last ${data?.activeWindowMinutes || 15}m`,
+            value: stats.activeNowCount ?? activeClients.length,
+            icon: Activity,
+            tone: 'text-emerald-300 border-emerald-400/35 bg-emerald-500/15',
+            onClick: () => setStatusFilter((prev) => (prev === 'ACTIVE' ? 'ALL' : 'ACTIVE')),
+            highlighted: statusFilter === 'ACTIVE',
+            pulse: (stats.activeNowCount ?? activeClients.length) > 0,
+          },
           {
             label: 'Total Verified Clients',
             sub: 'OTP-confirmed signups',
@@ -298,10 +525,26 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
           },
         ].map((card) => {
           const Icon = card.icon;
+          const Tag = card.onClick ? 'button' : 'div';
           return (
-            <div key={card.label} className="glass-panel flex flex-col justify-between rounded-2xl p-4 sm:p-5">
+            <Tag
+              key={card.label}
+              type={card.onClick ? 'button' : undefined}
+              onClick={card.onClick}
+              className={`glass-panel flex flex-col justify-between rounded-2xl p-4 text-left sm:p-5 ${
+                card.onClick ? 'cursor-pointer transition hover:border-emerald-400/45' : ''
+              } ${card.highlighted ? 'ring-1 ring-emerald-400/60 bg-emerald-500/[0.06]' : ''}`}
+            >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-300">{card.label}</span>
+                <span className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                  {card.pulse && (
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                    </span>
+                  )}
+                  {card.label}
+                </span>
                 <span className={`rounded-xl border p-2 ${card.tone}`}>
                   <Icon className="h-4 w-4" />
                 </span>
@@ -312,7 +555,7 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
                 </div>
                 <span className="text-[11px] text-slate-400">{card.sub}</span>
               </div>
-            </div>
+            </Tag>
           );
         })}
       </section>
@@ -499,7 +742,7 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
               Registered Client Database ({filteredClients.length})
             </h3>
             <p className="mt-0.5 text-xs text-slate-400">
-              Captured from fresh user Sign Up with Email OTP confirmation
+              Live active presence, last login timestamps, session duration &amp; verified OTP signup details
             </p>
           </div>
 
@@ -513,6 +756,27 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
                 placeholder="Search name, mobile, email, city..."
                 className="w-full rounded-xl border border-white/15 bg-black/40 py-2 pr-3 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none sm:w-64"
               />
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1 text-[11px]">
+              {[
+                { id: 'ALL', label: 'All Status' },
+                { id: 'ACTIVE', label: `Active (${activeClients.length})` },
+                { id: 'OFFLINE', label: 'Offline' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setStatusFilter(opt.id)}
+                  className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                    statusFilter === opt.id
+                      ? 'border border-cyan-400/40 bg-cyan-500/20 text-cyan-200'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
             <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1 text-[11px]">
@@ -534,6 +798,31 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
           </div>
         </div>
 
+        {/* Currently Active Users Spotlight */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-black/25 px-5 py-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-bold text-slate-300">
+            <Activity className={`h-3.5 w-3.5 ${activeClients.length > 0 ? 'text-emerald-400' : 'text-slate-500'}`} />
+            Currently Active:
+          </span>
+          {activeClients.length === 0 ? (
+            <span className="text-slate-400">No client users currently active in the last {data?.activeWindowMinutes || 15} minutes.</span>
+          ) : (
+            activeClients.map((c) => (
+              <span
+                key={`active-pill-${c.id}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>{c.name}</span>
+                <span className="text-emerald-300/80">· {getLiveDurationLabel(c)}</span>
+                <span className="text-[10px] text-emerald-200/70">
+                  ({formatRelativeTime(c.lastActiveAt || c.lastLoginAt, effectiveNowMs)})
+                </span>
+              </span>
+            ))
+          )}
+        </div>
+
         {errorMsg && (
           <div className="m-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
             {errorMsg}
@@ -541,15 +830,18 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[840px] text-left text-xs">
+          <table className="w-full min-w-[1160px] text-left text-xs">
             <thead className="border-b border-white/10 bg-black/35 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
               <tr>
                 <th className="px-5 py-3.5">#</th>
+                <th className="px-4 py-3.5">Status</th>
                 <th className="px-4 py-3.5">Client Name</th>
                 <th className="px-4 py-3.5">Mobile Number</th>
                 <th className="px-4 py-3.5">Mail ID</th>
                 <th className="px-4 py-3.5">Location</th>
                 <th className="px-4 py-3.5">Trading Experience</th>
+                <th className="px-4 py-3.5">Last Logged In</th>
+                <th className="px-4 py-3.5">Login Duration</th>
                 <th className="px-4 py-3.5">Email OTP</th>
                 <th className="px-4 py-3.5">Signed Up</th>
               </tr>
@@ -557,22 +849,70 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
             <tbody className="divide-y divide-white/5">
               {loading && filteredClients.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
                     Loading registered clients...
                   </td>
                 </tr>
               ) : filteredClients.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={11} className="px-5 py-10 text-center text-slate-400">
                     No client signups found yet matching your filter.
                   </td>
                 </tr>
               ) : (
                 filteredClients.map((client, idx) => {
                   const isExp = client.tradingExperience === 'Experienced';
+                  const isActiveNow = Boolean(client.isActive || client.activityStatus === 'ACTIVE');
+                  const isIdle = !isActiveNow && client.activityStatus === 'IDLE';
+                  const sessionDuration = getLiveDurationLabel(client);
+                  const totalDuration = getTotalDurationLabel(client);
+                  const showTotal =
+                    totalDuration !== '—' &&
+                    totalDuration !== sessionDuration &&
+                    (client.loginCount || 0) > 1;
                   return (
                     <tr key={client.id} className="transition hover:bg-white/[0.03]">
                       <td className="px-5 py-3.5 font-mono text-slate-400">{idx + 1}</td>
+                      <td className="px-4 py-3.5">
+                        {isActiveNow ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                              <span className="relative flex h-2 w-2">
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                              </span>
+                              Active Now
+                            </span>
+                            <span className="text-[10px] text-emerald-300/80">
+                              Seen {formatRelativeTime(client.lastActiveAt || client.lastLoginAt, effectiveNowMs)}
+                            </span>
+                          </div>
+                        ) : isIdle ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                              Idle
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              Seen {formatRelativeTime(client.lastActiveAt || client.lastLoginAt, effectiveNowMs)}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+                              Offline
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {client.lastLogoutAt
+                                ? `Left ${formatRelativeTime(client.lastLogoutAt, effectiveNowMs)}`
+                                : client.lastActiveAt
+                                  ? `Seen ${formatRelativeTime(client.lastActiveAt, effectiveNowMs)}`
+                                  : 'No activity'}
+                            </span>
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3.5 font-bold text-white">{client.name}</td>
                       <td className="px-4 py-3.5 font-mono text-slate-200">
                         <span className="inline-flex items-center gap-1.5">
@@ -603,6 +943,52 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
                           {client.tradingExperience || 'Beginner'}
                         </span>
                       </td>
+                      <td className="px-4 py-3.5 text-[11px]">
+                        {client.lastLoginAt ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1 font-semibold text-slate-200">
+                              <LogIn className="h-3 w-3 text-cyan-400" />
+                              {formatDateTime(client.lastLoginAt)}
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              {client.lastLogoutAt && !client.isLoggedIn
+                                ? `Signed out ${formatDateTime(client.lastLogoutAt)}`
+                                : client.lastActiveAt
+                                  ? `Last active ${formatRelativeTime(client.lastActiveAt, effectiveNowMs)}`
+                                  : 'Signed in'}
+                              {(client.loginCount || 0) > 1 ? ` · ${client.loginCount} logins` : ''}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-col gap-0.5">
+                          <span
+                            className={`inline-flex w-fit items-center gap-1 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-bold ${
+                              isActiveNow
+                                ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                                : sessionDuration !== '—'
+                                  ? 'border-white/15 bg-white/5 text-slate-200'
+                                  : 'border-white/10 bg-black/20 text-slate-500'
+                            }`}
+                          >
+                            <Clock className="h-3 w-3" />
+                            {sessionDuration}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {isActiveNow
+                              ? 'Active session'
+                              : isIdle
+                                ? 'Idle session'
+                                : sessionDuration !== '—'
+                                  ? 'Last session'
+                                  : 'No session data'}
+                            {showTotal ? ` · Total ${totalDuration}` : ''}
+                          </span>
+                        </div>
+                      </td>
                       <td className="px-4 py-3.5">
                         <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -611,6 +997,200 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
                       </td>
                       <td className="px-4 py-3.5 text-[11px] text-slate-400">
                         {client.createdAt ? formatDateTime(client.createdAt) : '—'}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Free Trading Account Opening · Callback Requests Section */}
+      <section className="glass-panel overflow-hidden rounded-3xl">
+        <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-300">
+              <PhoneCall className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-extrabold text-white">
+                  Free Trading Account Opening Callbacks ({filteredCallbacks.length})
+                </h3>
+                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  {callbackStats.pendingCount} Pending
+                </span>
+                <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
+                  {callbackStats.openedCount} Opened
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Leads from Free Trading Account Opening link with Mobile to Link, Mail ID to Link &amp; Free Hours (All Pro features free for account clients)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {copiedShareLink ? 'Copied Share Link!' : 'Copy Free A/c Link'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCallbacksCsv}
+              disabled={filteredCallbacks.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export Callbacks CSV
+            </button>
+          </div>
+        </div>
+
+        {/* Optional Partner / Broker Account Opening URL + Filter Controls */}
+        <div className="grid gap-3 border-b border-white/10 bg-black/25 px-5 py-3.5 lg:grid-cols-12 lg:items-center">
+          <form onSubmit={handleSaveOpeningLink} className="flex flex-wrap items-center gap-2 lg:col-span-7">
+            <div className="relative min-w-[220px] flex-1">
+              <Link2 className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-cyan-400" />
+              <input
+                type="url"
+                value={openingUrlInput}
+                onChange={(e) => setOpeningUrlInput(e.target.value)}
+                placeholder="Optional direct partner/broker Free Account Opening URL (https://...)"
+                className="w-full rounded-xl border border-white/15 bg-black/45 py-2 pr-3 pl-8 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={openingUrlSaving}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-60"
+            >
+              {openingUrlSaving && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
+              Save Partner Link
+            </button>
+            {openingUrlNotice.text && (
+              <span
+                className={`text-[11px] font-semibold ${
+                  openingUrlNotice.type === 'err' ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {openingUrlNotice.text}
+              </span>
+            )}
+          </form>
+
+          <div className="flex flex-wrap items-center justify-start gap-1 rounded-xl border border-white/10 bg-black/30 p-1 text-[11px] lg:col-span-5 lg:justify-end">
+            {[
+              { id: 'ALL', label: `All (${callbackStats.totalRequests})` },
+              { id: 'PENDING', label: `Pending (${callbackStats.pendingCount})` },
+              { id: 'CALLED', label: `Called (${callbackStats.calledCount})` },
+              { id: 'ACCOUNT_OPENED', label: `Opened (${callbackStats.openedCount})` },
+              { id: 'CLOSED', label: 'Closed' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setCallbackStatusFilter(opt.id)}
+                className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                  callbackStatusFilter === opt.id
+                    ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[880px] text-left text-xs">
+            <thead className="border-b border-white/10 bg-black/35 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+              <tr>
+                <th className="px-5 py-3.5">#</th>
+                <th className="px-4 py-3.5">Applicant</th>
+                <th className="px-4 py-3.5">Mobile to Link</th>
+                <th className="px-4 py-3.5">Mail ID to Link</th>
+                <th className="px-4 py-3.5">Free Hours to Contact</th>
+                <th className="px-4 py-3.5">Status</th>
+                <th className="px-4 py-3.5">Requested At</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {filteredCallbacks.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-10 text-center text-slate-400">
+                    No Free Trading Account callback requests matching this filter yet.
+                  </td>
+                </tr>
+              ) : (
+                filteredCallbacks.map((req, idx) => {
+                  const currentStatus = req.status || 'PENDING';
+                  return (
+                    <tr key={req.id} className="transition hover:bg-white/[0.03]">
+                      <td className="px-5 py-3.5 font-mono text-slate-400">{idx + 1}</td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-bold text-white">{req.fullName}</div>
+                        {req.notes && (
+                          <div className="mt-0.5 max-w-[200px] truncate text-[10px] text-slate-400" title={req.notes}>
+                            {req.notes}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono">
+                        <a
+                          href={`tel:${req.mobile}`}
+                          className="inline-flex items-center gap-1.5 font-semibold text-emerald-300 hover:underline"
+                        >
+                          <Phone className="h-3 w-3" />
+                          {req.mobile}
+                        </a>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <a
+                          href={`mailto:${req.email}`}
+                          className="inline-flex items-center gap-1.5 text-cyan-200 hover:underline"
+                        >
+                          <Mail className="h-3 w-3 text-cyan-400" />
+                          {req.email}
+                        </a>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-200">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          {req.freeHours}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <select
+                          value={currentStatus}
+                          disabled={updatingCallbackId === req.id}
+                          onChange={(e) => handleUpdateCallbackStatus(req.id, e.target.value)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                            currentStatus === 'ACCOUNT_OPENED'
+                              ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+                              : currentStatus === 'CALLED'
+                                ? 'border-cyan-400/45 bg-cyan-500/20 text-cyan-200'
+                                : currentStatus === 'CLOSED'
+                                  ? 'border-slate-500/40 bg-slate-700/40 text-slate-300'
+                                  : 'border-amber-400/45 bg-amber-500/20 text-amber-200'
+                          }`}
+                        >
+                          <option value="PENDING" className="bg-slate-900 text-amber-200">Pending</option>
+                          <option value="CALLED" className="bg-slate-900 text-cyan-200">Called</option>
+                          <option value="ACCOUNT_OPENED" className="bg-slate-900 text-emerald-200">Account Opened</option>
+                          <option value="CLOSED" className="bg-slate-900 text-slate-300">Closed</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-3.5 text-[11px] text-slate-400">
+                        {req.createdAt ? formatDateTime(req.createdAt) : '—'}
                       </td>
                     </tr>
                   );

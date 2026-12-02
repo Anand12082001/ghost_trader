@@ -14,6 +14,7 @@ import {
   Lock,
   LogOut,
   Palette,
+  PhoneCall,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -29,6 +30,7 @@ import AuthPanel from './components/AuthPanel.jsx';
 import BuySellBiasSection from './components/BuySellBiasSection.jsx';
 import ClientAuthModal from './components/ClientAuthModal.jsx';
 import CornerMomentumMonitor from './components/CornerMomentumMonitor.jsx';
+import FreeTradingAccountModal from './components/FreeTradingAccountModal.jsx';
 import GannSq9Section from './components/GannSq9Section.jsx';
 import HistoryPage from './components/HistoryPage.jsx';
 import LandingShowcase from './components/LandingShowcase.jsx';
@@ -48,6 +50,7 @@ import SummaryCards from './components/SummaryCards.jsx';
 import TipsReportPage from './components/TipsReportPage.jsx';
 import { api, setClientToken } from './services/api.js';
 import { formatDateTime } from './utils/formatters.js';
+import { useNseMarketOpen } from './utils/marketHours.js';
 
 export default function App() {
   const [bgTheme, setBgTheme] = useState(() => {
@@ -81,13 +84,39 @@ export default function App() {
   const [dashboard, setDashboard] = useState(null);
   const [watchlist, setWatchlist] = useState([]);
   const [niftyBias, setNiftyBias] = useState(null);
+  const [gannEntryCount, setGannEntryCount] = useState(0);
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedSymbol, setSelectedSymbol] = useState('RELIANCE');
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showFreeAccountModal, setShowFreeAccountModal] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const hash = window.location.hash.toLowerCase();
+    const params = new URLSearchParams(window.location.search);
+    return (
+      hash === '#free-trading-account' ||
+      params.get('freeAccount') === '1' ||
+      window.location.pathname.toLowerCase() === '/free-trading-account'
+    );
+  });
   const [showAiDrawer, setShowAiDrawer] = useState(false);
+
+  const openFreeAccountModal = useCallback(() => {
+    setShowFreeAccountModal(true);
+  }, []);
+
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash.toLowerCase() === '#free-trading-account') {
+        setShowFreeAccountModal(true);
+      }
+    };
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
   const [isSamplePreview, setIsSamplePreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const marketOpen = useNseMarketOpen();
 
   const openClientAuth = useCallback((mode = 'login', { nextTab = null, reason = '' } = {}) => {
     setClientAuthModal({
@@ -119,18 +148,33 @@ export default function App() {
       if (!verifiedUser) {
         setDashboard(null);
         setIsSamplePreview(false);
+        setGannEntryCount(0);
         setActiveTab('overview');
-      } else if (forceSample) {
-        const preview = await api.getPreviewDashboard();
-        setDashboard(preview);
-        setIsSamplePreview(true);
-      } else if (status.connected) {
-        const snap = await api.getDashboard();
-        setDashboard(snap);
-        setIsSamplePreview(false);
       } else {
-        setDashboard(null);
-        setIsSamplePreview(false);
+        api
+          .getGannNifty500(false)
+          .then((gannRes) => {
+            const count = Number(
+              gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
+            );
+            setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+          })
+          .catch(() => {
+            // Non-blocking notification count load
+          });
+
+        if (forceSample) {
+          const preview = await api.getPreviewDashboard();
+          setDashboard(preview);
+          setIsSamplePreview(true);
+        } else if (status.connected) {
+          const snap = await api.getDashboard();
+          setDashboard(snap);
+          setIsSamplePreview(false);
+        } else {
+          setDashboard(null);
+          setIsSamplePreview(false);
+        }
       }
     } catch (err) {
       setErrorMsg(err.message || 'Unable to reach Ghost Trader backend.');
@@ -148,6 +192,7 @@ export default function App() {
     const onAuthRequired = () => {
       setClientUser(null);
       setDashboard(null);
+      setGannEntryCount(0);
       setShowAiDrawer(false);
       setActiveTab('overview');
       openClientAuth('login', {
@@ -158,9 +203,9 @@ export default function App() {
     return () => window.removeEventListener('gt:client-auth-required', onAuthRequired);
   }, [openClientAuth]);
 
-  // Auto-refresh Overview watchlist & NIFTY Bias every 10s while visible
+  // Auto-refresh Overview watchlist & NIFTY Bias every 10s while visible & market is open
   useEffect(() => {
-    if (isSamplePreview || activeTab !== 'overview') return undefined;
+    if (!marketOpen || isSamplePreview || activeTab !== 'overview') return undefined;
     let cancelled = false;
 
     const refreshOverviewFeeds = async () => {
@@ -186,7 +231,32 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [isSamplePreview, activeTab, clientUser]);
+  }, [marketOpen, isSamplePreview, activeTab, clientUser]);
+
+  // Refresh Gann Sq 9 menu notification count every 30s while market is open on other tabs
+  useEffect(() => {
+    if (!marketOpen || !clientUser || activeTab === 'gann') return undefined;
+    let cancelled = false;
+    const refreshGannCount = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const gannRes = await api.getGannNifty500(false);
+        if (!cancelled) {
+          const count = Number(
+            gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
+          );
+          setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+        }
+      } catch {
+        // Non-blocking badge refresh
+      }
+    };
+    const timerId = window.setInterval(refreshGannCount, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [marketOpen, clientUser, activeTab]);
 
   const requireClientAccess = (targetTab, reason) => {
     if (!clientUser) {
@@ -269,6 +339,7 @@ export default function App() {
     setClientToken('');
     setClientUser(null);
     setDashboard(null);
+    setGannEntryCount(0);
     setIsSamplePreview(false);
     setShowAuthModal(false);
     setShowAiDrawer(false);
@@ -412,6 +483,16 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
+                  onClick={openFreeAccountModal}
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-500/25 sm:gap-1.5 sm:px-3 sm:text-xs"
+                >
+                  <PhoneCall className="h-3.5 w-3.5 text-emerald-300" />
+                  <span className="hidden sm:inline">Free Trading A/c</span>
+                  <span className="sm:hidden">Free A/c</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => openClientAuth('login')}
                   className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 transition hover:bg-cyan-500/25 sm:gap-1.5 sm:px-3 sm:text-xs"
                 >
@@ -438,6 +519,16 @@ export default function App() {
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openFreeAccountModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-500/25 sm:px-3 sm:text-xs"
+                >
+                  <PhoneCall className="h-3.5 w-3.5 text-emerald-300" />
+                  <span className="hidden md:inline">Free Trading A/c</span>
+                  <span className="md:hidden">Free A/c</span>
+                </button>
+
                 <span
                   title={`${clientUser.email} · ${clientUser.mobile || 'Admin'}`}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
@@ -542,6 +633,14 @@ export default function App() {
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{t.label}</span>
+                    {!locked && t.id === 'gann' && gannEntryCount > 0 && (
+                      <span
+                        title={`${gannEntryCount} stock${gannEntryCount === 1 ? '' : 's'} entered in Gann Sq 9`}
+                        className="inline-flex h-4.5 min-w-[1.15rem] items-center justify-center rounded-full bg-amber-400 px-1.5 text-[10px] font-black leading-none text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.55)] tabular-nums"
+                      >
+                        {gannEntryCount}
+                      </span>
+                    )}
                     {locked && <Lock className="h-2.5 w-2.5 text-amber-400/80" />}
                   </button>
                 </div>
@@ -592,6 +691,7 @@ export default function App() {
               onOpenLogin={() => openClientAuth('login')}
               onOpenSignup={() => openClientAuth('signup')}
               onOpenForgot={() => openClientAuth('forgot')}
+              onOpenFreeAccount={openFreeAccountModal}
               onSelectSymbol={handleSelectSymbol}
             />
 
@@ -661,10 +761,23 @@ export default function App() {
         )}
 
         {clientUser && activeTab === 'bias' && (
-          <BuySellBiasSection onBiasUpdated={(nextBias) => setNiftyBias(nextBias)} />
+          <BuySellBiasSection
+            isAdmin={isAdmin}
+            onBiasUpdated={(nextBias) => setNiftyBias(nextBias)}
+          />
         )}
 
-        {clientUser && activeTab === 'gann' && <GannSq9Section onSelectSymbol={handleSelectSymbol} />}
+        {clientUser && activeTab === 'gann' && (
+          <GannSq9Section
+            onSelectSymbol={handleSelectSymbol}
+            onScanUpdated={(gannRes) => {
+              const count = Number(
+                gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
+              );
+              setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+            }}
+          />
+        )}
 
         {clientUser && activeTab === 'oi' && <OiPredictionSection />}
 
@@ -713,7 +826,20 @@ export default function App() {
         isAdmin={isAdmin}
         onSelectTab={handleTabSelect}
         onOpenAuth={openClientAuth}
+        onOpenFreeAccount={openFreeAccountModal}
       />
+
+      {showFreeAccountModal && (
+        <FreeTradingAccountModal
+          clientUser={clientUser}
+          onClose={() => {
+            setShowFreeAccountModal(false);
+            if (window.location.hash.toLowerCase() === '#free-trading-account') {
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+          }}
+        />
+      )}
 
       {clientUser && (
         <CornerMomentumMonitor
@@ -722,11 +848,11 @@ export default function App() {
         />
       )}
 
-      {/* Floating AI Analyst Quick-Chat Drawer */}
+      {/* Floating AI Analyst Quick-Chat Drawer (shifted above Netlify badge) */}
       {clientUser && activeTab !== 'ai' && (
         <>
           {showAiDrawer && (
-            <div className="fixed right-3 bottom-16 z-40 w-[calc(100vw-1.5rem)] max-w-[460px] shadow-2xl sm:right-5 sm:bottom-20 sm:w-[min(94vw,460px)]">
+            <div className="fixed right-3 bottom-36 z-40 w-[calc(100vw-1.5rem)] max-w-[460px] shadow-2xl sm:right-5 sm:bottom-36 sm:w-[min(94vw,460px)]">
               <div className="mb-2 flex justify-end">
                 <button
                   type="button"
@@ -752,7 +878,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowAiDrawer((v) => !v)}
-            className="btn-electric fixed right-3 bottom-3 z-40 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[11px] font-extrabold text-white shadow-xl sm:right-5 sm:bottom-5 sm:gap-2 sm:px-4 sm:py-3 sm:text-xs"
+            className="btn-electric fixed right-3 bottom-20 z-40 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[11px] font-extrabold text-white shadow-xl sm:right-5 sm:bottom-20 sm:gap-2 sm:px-4 sm:py-3 sm:text-xs"
           >
             <Bot className="h-4 w-4 shrink-0" />
             <span className="sm:hidden">{showAiDrawer ? 'Hide AI' : 'OK JAANU'}</span>

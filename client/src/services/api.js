@@ -107,6 +107,23 @@ export const api = {
     apiFetch('/api/admin/mail-config', {
       method: 'DELETE',
     }),
+  getAccountOpeningConfig: () => apiFetch(`/api/account-opening/config?_=${Date.now()}`),
+  submitAccountCallback: (payload) =>
+    apiFetch('/api/account-opening/callback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAdminAccountCallbacks: () => apiFetch(`/api/admin/account-callbacks?_=${Date.now()}`),
+  updateAdminAccountCallback: (id, payload) =>
+    apiFetch(`/api/admin/account-callbacks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  saveAdminAccountOpeningConfig: (payload) =>
+    apiFetch('/api/admin/account-callbacks/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getAuthStatus: () => apiFetch('/api/auth/status'),
   connectGroww: (payload) =>
     apiFetch('/api/auth/connect', {
@@ -204,8 +221,18 @@ export const api = {
     }),
   getOiPredictions: (force = false) =>
     apiFetch(`/api/oi/predictions?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
-  getGannNifty100: (force = false) =>
-    apiFetch(`/api/gann/nifty100?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
+  getGannNifty500: async (force = false) => {
+    const qs = `force=${force ? 'true' : 'false'}&_=${Date.now()}`;
+    try {
+      return await apiFetch(`/api/gann/nifty500?${qs}`);
+    } catch (err) {
+      if (err?.status === 404) {
+        return apiFetch(`/api/gann/nifty100?${qs}`);
+      }
+      throw err;
+    }
+  },
+  getGannNifty100: (force = false) => api.getGannNifty500(force),
   calcGannSq9: (price) =>
     apiFetch(`/api/gann/calc?price=${encodeURIComponent(price)}&_=${Date.now()}`),
   resetGannState: () =>

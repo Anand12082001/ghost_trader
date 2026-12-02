@@ -38,6 +38,15 @@ export function getIstClock(date = new Date()) {
   };
 }
 
+/**
+ * NSE live market hours check (IST): Monday–Friday, 09:00 to 15:35 IST.
+ */
+export function isNseMarketOpen(date = new Date()) {
+  const clock = getIstClock(date);
+  const mins = clock.hour * 60 + clock.minute;
+  return Boolean(clock.isWeekday && mins >= 9 * 60 && mins <= 15 * 60 + 35);
+}
+
 export function buildDailyHistoryRecord(
   biasResult,
   { dateKey = getIstClock().dateKey, captureMode = 'auto_live' } = {}

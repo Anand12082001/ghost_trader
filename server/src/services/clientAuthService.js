@@ -168,8 +168,105 @@ export function verifyClientToken(token, secret) {
   }
 }
 
-export function sanitizeClientUser(user) {
+export const DEFAULT_ACTIVE_WINDOW_MS = 15 * 60 * 1000;
+export const DEFAULT_IDLE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function formatSessionDuration(durationMs, fallback = '—') {
+  if (durationMs === null || durationMs === undefined || durationMs === '') {
+    return fallback;
+  }
+  const num = Number(durationMs);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  const totalMinutes = Math.floor(num / 60000);
+  if (totalMinutes < 1) return '< 1m';
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
+function parseIsoTimestampMs(value) {
+  if (!value) return null;
+  const ms = typeof value === 'number' ? value : Date.parse(String(value));
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+function buildUserActivityMetrics(
+  user,
+  {
+    nowMs = Date.now(),
+    cachedLastActiveMs = null,
+    activeWindowMs = DEFAULT_ACTIVE_WINDOW_MS,
+    idleWindowMs = DEFAULT_IDLE_WINDOW_MS,
+  } = {}
+) {
+  const loginMs = parseIsoTimestampMs(user?.lastLoginAt);
+  const logoutMs = parseIsoTimestampMs(user?.lastLogoutAt);
+  const storedActiveMs = parseIsoTimestampMs(user?.lastActiveAt);
+
+  const isCurrentlyLoggedIn =
+    user?.isLoggedIn !== undefined
+      ? Boolean(user.isLoggedIn)
+      : Boolean(loginMs && (!logoutMs || logoutMs < loginMs));
+
+  const activeCandidates = [storedActiveMs, cachedLastActiveMs].filter(
+    (v) => Number.isFinite(v) && v > 0
+  );
+  if (loginMs) activeCandidates.push(loginMs);
+  if (logoutMs && (!loginMs || logoutMs >= loginMs)) activeCandidates.push(logoutMs);
+  const effectiveLastActiveMs = activeCandidates.length > 0 ? Math.max(...activeCandidates) : null;
+
+  let isActive = false;
+  let activityStatus = 'OFFLINE';
+  let currentSessionDurationMs = 0;
+
+  if (isCurrentlyLoggedIn && loginMs) {
+    const idleMs = Math.max(0, nowMs - (effectiveLastActiveMs || loginMs));
+    if (idleMs <= activeWindowMs) {
+      isActive = true;
+      activityStatus = 'ACTIVE';
+      currentSessionDurationMs = Math.max(0, nowMs - loginMs);
+    } else {
+      isActive = false;
+      activityStatus = idleMs <= idleWindowMs ? 'IDLE' : 'OFFLINE';
+      currentSessionDurationMs = Math.max(0, (effectiveLastActiveMs || loginMs) - loginMs);
+    }
+  }
+
+  let lastSessionDurationMs = null;
+  if (!isCurrentlyLoggedIn && loginMs) {
+    if (Number.isFinite(Number(user?.lastSessionDurationMs)) && Number(user.lastSessionDurationMs) >= 0) {
+      lastSessionDurationMs = Number(user.lastSessionDurationMs);
+    } else if (logoutMs && logoutMs >= loginMs) {
+      lastSessionDurationMs = Math.max(0, logoutMs - loginMs);
+    }
+  } else if (Number.isFinite(Number(user?.lastSessionDurationMs)) && Number(user.lastSessionDurationMs) > 0) {
+    lastSessionDurationMs = Number(user.lastSessionDurationMs);
+  }
+
+  const sessionDurationMs = isCurrentlyLoggedIn ? currentSessionDurationMs : lastSessionDurationMs;
+  const storedTotalMs = Math.max(0, Number(user?.totalLoggedInMs) || 0);
+  const effectiveTotalMs = isCurrentlyLoggedIn ? storedTotalMs + currentSessionDurationMs : storedTotalMs;
+
+  return {
+    lastActiveAt: effectiveLastActiveMs ? new Date(effectiveLastActiveMs).toISOString() : null,
+    lastLogoutAt: user?.lastLogoutAt || null,
+    isLoggedIn: isCurrentlyLoggedIn,
+    isActive,
+    activityStatus,
+    loginCount: Math.max(0, Number(user?.loginCount) || (loginMs ? 1 : 0)),
+    currentSessionDurationMs,
+    lastSessionDurationMs,
+    sessionDurationMs,
+    sessionDurationLabel: formatSessionDuration(sessionDurationMs, '—'),
+    totalLoggedInMs: effectiveTotalMs,
+    totalLoggedInLabel: effectiveTotalMs > 0 || isCurrentlyLoggedIn ? formatSessionDuration(effectiveTotalMs, '—') : '—',
+  };
+}
+
+export function sanitizeClientUser(user, options = {}) {
   if (!user) return null;
+  const metrics = buildUserActivityMetrics(user, options);
   return {
     id: user.id,
     name: user.name,
@@ -181,6 +278,7 @@ export function sanitizeClientUser(user) {
     emailVerified: Boolean(user.emailVerified),
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
+    ...metrics,
   };
 }
 
@@ -249,8 +347,35 @@ export function createClientAuthService({
   fetchImpl = fetch,
   otpTtlMs = 10 * 60 * 1000,
   resendCooldownMs = 15 * 1000,
+  activeWindowMs = DEFAULT_ACTIVE_WINDOW_MS,
+  touchPersistIntervalMs = 60 * 1000,
 } = {}) {
   let writeQueue = Promise.resolve();
+  const activeTouchCache = new Map();
+
+  function markSessionStart(user, nowMs = Date.now()) {
+    const loginMs = parseIsoTimestampMs(user.lastLoginAt);
+    const logoutMs = parseIsoTimestampMs(user.lastLogoutAt);
+    const hadOpenPrior =
+      Boolean(loginMs) && (user.isLoggedIn === true || (user.isLoggedIn === undefined && (!logoutMs || logoutMs < loginMs)));
+    if (hadOpenPrior && loginMs) {
+      const cachedMs = activeTouchCache.get(user.id)?.lastActiveAtMs || 0;
+      const storedActiveMs = parseIsoTimestampMs(user.lastActiveAt) || 0;
+      const priorEndMs = Math.max(loginMs, Math.min(nowMs, Math.max(storedActiveMs, cachedMs)));
+      const prevMs = Math.max(0, priorEndMs - loginMs);
+      if (prevMs > 0) {
+        user.totalLoggedInMs = Math.max(0, Number(user.totalLoggedInMs) || 0) + prevMs;
+      }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    user.lastLoginAt = nowIso;
+    user.lastActiveAt = nowIso;
+    user.isLoggedIn = true;
+    user.lastSessionDurationMs = 0;
+    user.loginCount = Math.max(0, Number(user.loginCount) || 0) + 1;
+    activeTouchCache.set(user.id, { lastActiveAtMs: nowMs, persistedAtMs: nowMs });
+  }
 
   const activeMongo =
     explicitMongoStore ||
@@ -952,7 +1077,8 @@ export function createClientAuthService({
           });
         }
 
-        const nowIso = new Date().toISOString();
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
         const newUser = {
           id: `usr_${crypto.randomBytes(8).toString('hex')}`,
           ...pending.userDraft,
@@ -960,7 +1086,14 @@ export function createClientAuthService({
           emailVerified: true,
           createdAt: nowIso,
           lastLoginAt: nowIso,
+          lastActiveAt: nowIso,
+          lastLogoutAt: null,
+          isLoggedIn: true,
+          lastSessionDurationMs: 0,
+          totalLoggedInMs: 0,
+          loginCount: 1,
         };
+        activeTouchCache.set(newUser.id, { lastActiveAtMs: nowMs, persistedAtMs: nowMs });
 
         state.users.push(newUser);
         state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
@@ -970,7 +1103,11 @@ export function createClientAuthService({
         return {
           ok: true,
           message: `Welcome ${newUser.name}! Email verified and account created.`,
-          user: sanitizeClientUser(newUser),
+          user: sanitizeClientUser(newUser, {
+            nowMs,
+            cachedLastActiveMs: nowMs,
+            activeWindowMs,
+          }),
           token,
         };
       });
@@ -1036,14 +1173,19 @@ export function createClientAuthService({
           });
         }
 
-        user.lastLoginAt = new Date().toISOString();
+        const nowMs = Date.now();
+        markSessionStart(user, nowMs);
         await writeStore(state);
 
         const token = signClientToken(user, secret);
         return {
           ok: true,
           message: `Welcome back, ${user.name}!`,
-          user: sanitizeClientUser(user),
+          user: sanitizeClientUser(user, {
+            nowMs,
+            cachedLastActiveMs: nowMs,
+            activeWindowMs,
+          }),
           token,
         };
       });
@@ -1177,10 +1319,11 @@ export function createClientAuthService({
           });
         }
 
+        const nowMs = Date.now();
         const { salt, hash } = hashPassword(cleanPassword);
         user.passwordSalt = salt;
         user.passwordHash = hash;
-        user.lastLoginAt = new Date().toISOString();
+        markSessionStart(user, nowMs);
         state.pendingOtps = state.pendingOtps.filter((p) => p !== pending);
         await writeStore(state);
 
@@ -1188,7 +1331,11 @@ export function createClientAuthService({
         return {
           ok: true,
           message: 'Password updated successfully! You are now signed in.',
-          user: sanitizeClientUser(user),
+          user: sanitizeClientUser(user, {
+            nowMs,
+            cachedLastActiveMs: nowMs,
+            activeWindowMs,
+          }),
           token,
         };
       });
@@ -1215,15 +1362,103 @@ export function createClientAuthService({
         };
       }
       const user = state.users.find((u) => u.id === decoded.sub);
-      return sanitizeClientUser(user);
+      if (!user) return null;
+
+      const nowMs = Date.now();
+      const loginMs = parseIsoTimestampMs(user.lastLoginAt);
+      const logoutMs = parseIsoTimestampMs(user.lastLogoutAt);
+      const isLoggedIn =
+        user.isLoggedIn !== undefined
+          ? Boolean(user.isLoggedIn)
+          : Boolean(loginMs && (!logoutMs || logoutMs < loginMs));
+
+      if (isLoggedIn) {
+        const cached = activeTouchCache.get(user.id);
+        const lastPersistedMs =
+          cached?.persistedAtMs ?? parseIsoTimestampMs(user.lastActiveAt) ?? 0;
+        activeTouchCache.set(user.id, {
+          lastActiveAtMs: nowMs,
+          persistedAtMs: lastPersistedMs,
+        });
+
+        const shouldPersist =
+          !user.lastActiveAt ||
+          user.isLoggedIn === undefined ||
+          nowMs - lastPersistedMs >= touchPersistIntervalMs;
+
+        if (shouldPersist) {
+          await enqueue(async () => {
+            const latest = await readStore();
+            const target = latest.users.find((u) => u.id === user.id);
+            if (!target) return;
+            if (target.isLoggedIn === false) return;
+            target.lastActiveAt = new Date(nowMs).toISOString();
+            if (target.isLoggedIn === undefined) target.isLoggedIn = true;
+            await writeStore(latest);
+            activeTouchCache.set(user.id, {
+              lastActiveAtMs: nowMs,
+              persistedAtMs: nowMs,
+            });
+          });
+        }
+      }
+
+      return sanitizeClientUser(user, {
+        nowMs,
+        cachedLastActiveMs: isLoggedIn ? activeTouchCache.get(user.id)?.lastActiveAtMs : null,
+        activeWindowMs,
+      });
+    },
+
+    async recordLogout(userId) {
+      if (!userId || userId === ADMIN_CREDENTIALS.id) return null;
+      return enqueue(async () => {
+        const state = await readStore();
+        const user = state.users.find((u) => u.id === userId);
+        if (!user) return null;
+
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const loginMs = parseIsoTimestampMs(user.lastLoginAt);
+        const sessionDurationMs = loginMs ? Math.max(0, nowMs - loginMs) : 0;
+
+        user.isLoggedIn = false;
+        user.lastLogoutAt = nowIso;
+        user.lastActiveAt = nowIso;
+        user.lastSessionDurationMs = sessionDurationMs;
+        user.totalLoggedInMs = Math.max(0, Number(user.totalLoggedInMs) || 0) + sessionDurationMs;
+
+        activeTouchCache.set(user.id, { lastActiveAtMs: nowMs, persistedAtMs: nowMs });
+        await writeStore(state);
+
+        return sanitizeClientUser(user, {
+          nowMs,
+          cachedLastActiveMs: nowMs,
+          activeWindowMs,
+        });
+      });
     },
 
     async listClients() {
       const state = await readStore();
+      const nowMs = Date.now();
+      const statusWeight = { ACTIVE: 3, IDLE: 2, OFFLINE: 1 };
       const clients = [...(state.users || [])]
         .filter((u) => u.email !== ADMIN_CREDENTIALS.email)
-        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-        .map(sanitizeClientUser);
+        .map((u) =>
+          sanitizeClientUser(u, {
+            nowMs,
+            cachedLastActiveMs: activeTouchCache.get(u.id)?.lastActiveAtMs,
+            activeWindowMs,
+          })
+        )
+        .sort((a, b) => {
+          const rankDiff = (statusWeight[b.activityStatus] || 0) - (statusWeight[a.activityStatus] || 0);
+          if (rankDiff !== 0) return rankDiff;
+          const bRecent = parseIsoTimestampMs(b.lastActiveAt || b.lastLoginAt || b.createdAt) || 0;
+          const aRecent = parseIsoTimestampMs(a.lastActiveAt || a.lastLoginAt || a.createdAt) || 0;
+          return bRecent - aRecent;
+        });
 
       const locations = new Set(
         clients.map((c) => String(c.location || '').trim().toLowerCase()).filter(Boolean)
@@ -1231,14 +1466,33 @@ export function createClientAuthService({
 
       return {
         adminEmail: ADMIN_CREDENTIALS.email,
+        serverNow: new Date(nowMs).toISOString(),
+        activeWindowMinutes: Math.round(activeWindowMs / 60000),
         clients,
         stats: {
           totalClients: clients.length,
+          activeNowCount: clients.filter((c) => c.isActive).length,
+          idleCount: clients.filter((c) => c.activityStatus === 'IDLE').length,
+          offlineCount: clients.filter((c) => c.activityStatus === 'OFFLINE').length,
           beginnerCount: clients.filter((c) => c.tradingExperience === 'Beginner').length,
           experiencedCount: clients.filter((c) => c.tradingExperience === 'Experienced').length,
           uniqueLocations: locations.size,
         },
       };
+    },
+
+    async sendNotificationEmail({ to = ADMIN_CREDENTIALS.email, subject, text, html }) {
+      const state = await readStore();
+      const targetEmail = normalizeEmail(to);
+      return deliverOtpEmail({
+        state,
+        email: targetEmail,
+        customSubject: subject,
+        customText: text,
+        customHtml:
+          html ||
+          `<pre style="font-family:monospace;white-space:pre-wrap;background:#070d25;color:#e2e8f0;padding:16px;border-radius:10px;">${String(text || '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</pre>`,
+      });
     },
   };
 }

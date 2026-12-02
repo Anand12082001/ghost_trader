@@ -16,9 +16,15 @@ import {
   toYahooSymbol,
 } from '../src/services/publicMarketFeed.js';
 import { calculateExcelNiftyBias } from '../src/services/excelBiasCalculator.js';
-import { composeWeightedNiftyBias } from '../src/services/sheetBiasService.js';
+import {
+  composeWeightedNiftyBias,
+  getBuySellBias,
+  saveManualBias,
+} from '../src/services/sheetBiasService.js';
 import { evaluateNifty10Indicators } from '../src/services/technicalIndicators.js';
-import { analyzeOptionChain, resolveMcxCommodityConfig } from '../src/services/optionChainService.js';
+import { analyzeOptionChain, getIndicesOiPredictions, resolveMcxCommodityConfig } from '../src/services/optionChainService.js';
+import { getIstClock, isNseMarketOpen } from '../src/services/historyService.js';
+import { buildMyViewRecommendations } from '../src/services/myViewService.js';
 import {
   analyzeSwingStructure,
   buildTradeEntryPlan,
@@ -30,16 +36,28 @@ import {
   evalStrategyPayoffAtExpiry,
 } from '../src/services/niftyHedgeService.js';
 import { NIFTY_100_SYMBOLS } from '../src/config/nifty100Universe.js';
+import { NIFTY_500_SYMBOLS } from '../src/config/nifty500Universe.js';
 import {
+  fetchGrowwPublicBatchOhlc,
+  fetchTradingViewBatchOhlc,
+} from '../src/services/publicMarketFeed.js';
+import {
+  MOMENTUM_POPUP_RULES,
   createLiveMomentumMonitor,
   detectIndexSuddenMove,
   evaluateFastMovingStocks,
 } from '../src/services/liveMomentumMonitorService.js';
-import { createClientAuthService, setClientSessionCookie } from '../src/services/clientAuthService.js';
+import {
+  createClientAuthService,
+  formatSessionDuration,
+  setClientSessionCookie,
+} from '../src/services/clientAuthService.js';
 import { parseAllowedOrigins } from '../src/config/env.js';
 import {
   calculateGannSquareOf9,
   evaluateStockGannEntry,
+  extractGannChartTimings,
+  scanNifty500GannEntries,
 } from '../src/services/gannSq9Service.js';
 import { evaluateTipLifecycle } from '../src/services/tipsTrackerService.js';
 import {
@@ -1362,14 +1380,24 @@ test('GET /api/gann/calc and GET /api/gann/nifty100 enforce Res-High SELL, Sup-L
     assert.equal(calcRes.calculator.recommendation.buyAbove, 102.52);
     assert.equal(calcRes.calculator.recommendation.sellBelow, 100);
 
-    const scan1 = await fetch(`http://127.0.0.1:${port}/api/gann/nifty100?force=true`).then((r) =>
+    const scan1 = await fetch(`http://127.0.0.1:${port}/api/gann/nifty500?force=true`).then((r) =>
       r.json()
     );
+    assert.equal(scan1.universe, 'NIFTY 500');
     assert.equal(scan1.totalTracked, 3);
     assert.equal(scan1.summary.sellTriggeredCount, 1);
     assert.equal(scan1.summary.buyTriggeredCount, 1);
     assert.equal(scan1.sellSuggested[0].symbol, 'M&M');
+    assert.equal(scan1.sellSuggested[0].indexGroup, 'NIFTY 50');
     assert.equal(scan1.buySuggested[0].symbol, 'DMART');
+    assert.equal(scan1.buySuggested[0].indexGroup, 'NIFTY NEXT 50');
+
+    // Backwards-compatible alias /api/gann/nifty100 remains functional
+    const scanAlias = await fetch(`http://127.0.0.1:${port}/api/gann/nifty100?force=true`).then((r) =>
+      r.json()
+    );
+    assert.equal(scanAlias.universe, 'NIFTY 500');
+    assert.equal(scanAlias.totalTracked, 3);
 
     // Now M&M crosses its kept Gann Resistance High -> removed IMMEDIATELY from SELL list
     crossSellHigh = true;
@@ -2680,9 +2708,24 @@ test('Strategy Builder supports multi-expiry Calendar Spreads & per-leg expiry c
   }
 });
 
-test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANKNIFTY index spikes & toggles state', async () => {
+test('31. live momentum monitor enforces strict 2m interval: high volume, >3% move in 5-10m, >50 Cr turnover & removes index/minor triggers', async () => {
+  assert.equal(MOMENTUM_POPUP_RULES.checkIntervalMs, 120_000);
+  assert.equal(MOMENTUM_POPUP_RULES.minShortMovePct, 3);
+  assert.equal(MOMENTUM_POPUP_RULES.minTurnoverCr, 50);
+
+  const nowMs = Date.now();
+  const sixMinAgo = nowMs - 6 * 60 * 1000;
+  const historyMap = new Map([
+    ['TRENT', [{ ltp: 4420, volume: 900_000, tsMs: sixMinAgo }]],
+    ['HDFCBANK', [{ ltp: 1600, volume: 2_000_000, tsMs: sixMinAgo }]],
+    ['LOWTURNOVER', [{ ltp: 300, volume: 400_000, tsMs: sixMinAgo }]],
+    ['FLATWINDOW', [{ ltp: 1200, volume: 800_000, tsMs: sixMinAgo }]],
+    ['LOWVOL', [{ ltp: 40000, volume: 12_000, tsMs: sixMinAgo }]],
+  ]);
+
   const evaluated = evaluateFastMovingStocks(
     [
+      // Qualifying: +3.62% in 6 mins, >50 Cr turnover, high volume
       {
         symbol: 'TRENT',
         ltp: 4580,
@@ -2691,56 +2734,70 @@ test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANK
         low: 4400,
         prevClose: 4420,
         dayChangePct: 3.62,
-        volume: 1200000,
-        buyQty: 450000,
-        sellQty: 180000,
-        tsMs: Date.now(),
+        volume: 1_200_000,
+        tsMs: nowMs,
       },
+      // Rejected: only +2.81% in 6 mins (<= 3%) despite huge turnover
       {
-        symbol: 'NESTLEIND',
-        ltp: 2210,
-        open: 2205,
-        high: 2218,
-        low: 2198,
-        prevClose: 2206,
-        dayChangePct: 0.18,
-        volume: 30000,
-        tsMs: Date.now(),
+        symbol: 'HDFCBANK',
+        ltp: 1645,
+        open: 1600,
+        high: 1648,
+        low: 1598,
+        prevClose: 1600,
+        dayChangePct: 2.81,
+        volume: 3_000_000,
+        tsMs: nowMs,
+      },
+      // Rejected: +4.5% in 6 mins, high volume, but turnover ₹25 Cr (<= 50 Cr)
+      {
+        symbol: 'LOWTURNOVER',
+        ltp: 313.5,
+        open: 300,
+        high: 314,
+        low: 299,
+        prevClose: 300,
+        dayChangePct: 4.5,
+        volume: 800_000,
+        tsMs: nowMs,
+      },
+      // Rejected: +4.5% on day, but moved 0% in last 6 mins
+      {
+        symbol: 'FLATWINDOW',
+        ltp: 1200,
+        open: 1200,
+        high: 1210,
+        low: 1190,
+        prevClose: 1148,
+        dayChangePct: 4.53,
+        volume: 1_000_000,
+        tsMs: nowMs,
+      },
+      // Rejected: >3% and >50 Cr turnover, but low share volume (< 100k)
+      {
+        symbol: 'LOWVOL',
+        ltp: 41600,
+        open: 40000,
+        high: 41700,
+        low: 39900,
+        prevClose: 40000,
+        dayChangePct: 4.0,
+        volume: 15_000,
+        tsMs: nowMs,
       },
     ],
-    new Map()
+    historyMap,
+    { nowMs }
   );
 
   assert.equal(evaluated.activatedStocks.length, 1);
   assert.equal(evaluated.activatedStocks[0].symbol, 'TRENT');
   assert.equal(evaluated.activatedStocks[0].direction, 'BUY MOMENTUM');
-  assert.ok(evaluated.activatedStocks[0].turnoverCr > 500);
+  assert.ok(evaluated.activatedStocks[0].shortMovePct > 3);
+  assert.ok(evaluated.activatedStocks[0].turnoverCr > 50);
   assert.ok(evaluated.activatedStocks[0].stopLoss < 4580);
   assert.ok(evaluated.activatedStocks[0].target1 > 4580);
   assert.ok(evaluated.activatedStocks[0].target2 > evaluated.activatedStocks[0].target1);
-
-  const nowMs = Date.now();
-  const niftySpike = detectIndexSuddenMove(
-    'NIFTY',
-    { ltp: 24218, open: 24150, high: 24220, low: 24140, prevClose: 24120 },
-    [{ ltp: 24180, tsMs: nowMs - 45000 }],
-    { nowMs }
-  );
-  assert.equal(niftySpike.status.triggered, true);
-  assert.equal(niftySpike.alert.kind, 'INDEX_SPIKE');
-  assert.equal(niftySpike.alert.direction, 'SUDDEN SURGE (BULLISH)');
-  assert.equal(niftySpike.alert.optionBias, 'CE Momentum Active');
-  assert.ok(niftySpike.alert.deltaPts >= 38);
-
-  const bankDrop = detectIndexSuddenMove(
-    'BANKNIFTY',
-    { ltp: 51730, open: 51900, high: 51920, low: 51720, prevClose: 51880 },
-    [{ ltp: 51850, tsMs: nowMs - 30000 }],
-    { nowMs }
-  );
-  assert.equal(bankDrop.status.triggered, true);
-  assert.equal(bankDrop.alert.direction, 'SUDDEN DROP (BEARISH)');
-  assert.equal(bankDrop.alert.optionBias, 'PE Momentum Active');
 
   let phase = 1;
   const fakeFetch = async (url) => {
@@ -2756,17 +2813,27 @@ test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANK
         u.split('/CASH/')[1]?.split('/latest')[0] || 'RELIANCE'
       ).toUpperCase();
       if (sym === 'BEL') {
+        if (phase === 1) {
+          return makeJson({
+            ltp: 301.0,
+            open: 300.0,
+            high: 302.0,
+            low: 299.5,
+            close: 300.5,
+            dayChange: 0.5,
+            dayChangePerc: 0.17,
+            volume: 3_500_000,
+          });
+        }
         return makeJson({
           ltp: 312.5,
-          open: 301,
-          high: 313,
-          low: 300.5,
-          close: 301.2,
-          dayChange: 11.3,
-          dayChangePerc: 3.75,
-          volume: 9500000,
-          cumulativeBuyQty: 600000,
-          cumulativeSellQty: 250000,
+          open: 300.0,
+          high: 313.0,
+          low: 299.5,
+          close: 300.5,
+          dayChange: 12.0,
+          dayChangePerc: 3.99,
+          volume: 9_500_000,
         });
       }
       return makeJson({
@@ -2782,7 +2849,7 @@ test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANK
     }
 
     if (u.includes('%5ENSEI') || u.includes('^NSEI')) {
-      const price = phase === 1 ? 24200 : 24236;
+      const price = phase === 1 ? 24200 : 24250;
       return makeJson({
         chart: {
           result: [
@@ -2799,7 +2866,7 @@ test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANK
     }
 
     if (u.includes('%5ENSEBANK') || u.includes('^NSEBANK')) {
-      const price = phase === 1 ? 52000 : 51890;
+      const price = phase === 1 ? 52000 : 51850;
       return makeJson({
         chart: {
           result: [
@@ -2830,21 +2897,31 @@ test('31. live momentum monitor detects NIFTY 100 fast movers, sudden NIFTY/BANK
   const { port } = server.address();
 
   try {
+    // Baseline warmup 6 minutes ago: no false alert yet
+    await momentumMonitor.refreshIndices({ nowMs: sixMinAgo });
+    await momentumMonitor.runSweepBatch({ nowMs: sixMinAgo, isWarmup: true });
     const snap1 = await fetch(`http://127.0.0.1:${port}/api/monitor/live`).then((r) => r.json());
-    assert.equal(snap1.activatedStocks.some((s) => s.symbol === 'BEL'), true);
-    assert.equal(snap1.alerts.some((a) => a.kind === 'FAST_MOVING_STOCK' && a.symbol === 'BEL'), true);
+    assert.equal(snap1.rules.checkIntervalSeconds, 120);
+    assert.equal(snap1.alerts.length, 0);
 
+    // Phase 2 (6 minutes later): NIFTY jumps +50 pts & BANKNIFTY drops -150 pts, BEL jumps +3.82% on high vol & >50 Cr
     phase = 2;
-    await momentumMonitor.refreshIndices({ nowMs: Date.now() + 5000 });
+    await momentumMonitor.refreshIndices({ nowMs });
+    await momentumMonitor.runSweepBatch({ nowMs, isWarmup: false });
     const snap2 = await fetch(`http://127.0.0.1:${port}/api/monitor/live`).then((r) => r.json());
+
+    // Index spike alerts are removed cleanly
     assert.equal(
-      snap2.alerts.some((a) => a.kind === 'INDEX_SPIKE' && a.symbol === 'NIFTY'),
-      true
+      snap2.alerts.some((a) => a.kind === 'INDEX_SPIKE'),
+      false
     );
-    assert.equal(
-      snap2.alerts.some((a) => a.kind === 'INDEX_SPIKE' && a.symbol === 'BANKNIFTY'),
-      true
-    );
+    // BEL >3% in 6m + >50 Cr turnover + high volume triggers popup alert
+    assert.equal(snap2.activatedStocks.some((s) => s.symbol === 'BEL'), true);
+    const belAlert = snap2.alerts.find((a) => a.kind === 'FAST_MOVING_STOCK' && a.symbol === 'BEL');
+    assert.ok(belAlert);
+    assert.ok(belAlert.shortMovePct > 3);
+    assert.ok(belAlert.turnoverCr > 50);
+    assert.equal(belAlert.windowMinutes, 6);
 
     const toggled = await fetch(`http://127.0.0.1:${port}/api/monitor/toggle`, {
       method: 'POST',
@@ -3354,6 +3431,1084 @@ test('36. HTTPS OTP relays (Google Apps Script MAIL_WEBHOOK_URL and Brevo HTTPS 
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('37. NIFTY 500 universe has 500 unique active tickers, indexGroup labels, and Groww public batch + Yahoo fallback', async () => {
+  assert.equal(NIFTY_500_SYMBOLS.length, 500);
+  assert.equal(new Set(NIFTY_500_SYMBOLS).size, 500);
+  assert.equal(NIFTY_500_SYMBOLS.includes('RELIANCE'), true);
+  assert.equal(NIFTY_500_SYMBOLS.includes('ICICILIFE'), true);
+  assert.equal(NIFTY_500_SYMBOLS.includes('DIXON'), true);
+  assert.equal(NIFTY_500_SYMBOLS.includes('360ONE'), true);
+
+  const midcapEval = evaluateStockGannEntry({
+    symbol: 'DIXON',
+    prevClose: 2445,
+    open: 2450,
+    high: 2461.45,
+    low: 2444,
+    ltp: 2452,
+  });
+  assert.equal(midcapEval.indexGroup, 'NIFTY 500');
+  assert.equal(midcapEval.signal, 'GANN SELL (RES HIGH)');
+
+  const calls = [];
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.includes('/RELIANCE/latest')) {
+      return new Response(
+        JSON.stringify({
+          symbol: 'RELIANCE',
+          ltp: 1371,
+          open: 1378,
+          high: 1388,
+          low: 1367.7,
+          close: 1383.4,
+          tsInMillis: 1796109913,
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('/DIXON/latest')) {
+      return new Response('rate limit', { status: 429 });
+    }
+    if (u.includes('DIXON.NS')) {
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: 12050, previousClose: 11980, exchangeName: 'NSE' },
+                timestamp: [1796109900],
+                indicators: { quote: [{ open: [12000], high: [12100], low: [11950], close: [12050], volume: [100] }] },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const rows = await fetchGrowwPublicBatchOhlc(['RELIANCE', 'DIXON'], fakeFetch, 50);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].symbol, 'RELIANCE');
+  assert.equal(rows[0].prevClose, 1383.4);
+  assert.equal(rows[1].symbol, 'DIXON');
+  assert.equal(rows[1].prevClose, 11980);
+  assert.equal(calls.some((c) => c.includes('DIXON.NS')), true);
+
+  const tvRows = await fetchTradingViewBatchOhlc(['M&M', 'BAJAJ-AUTO'], async (_url, init) => {
+    const reqBody = JSON.parse(init.body);
+    assert.deepEqual(reqBody.symbols.tickers, ['NSE:M&M', 'NSE:BAJAJ_AUTO']);
+    return new Response(
+      JSON.stringify({
+        data: [
+          { s: 'NSE:M&M', d: ['M&M', 3378.4, 3499.9, 3516.6, 3376, 3500] },
+          { s: 'NSE:BAJAJ_AUTO', d: ['BAJAJ_AUTO', 10332, 10401, 10470, 10291, 10550] },
+        ],
+      }),
+      { status: 200 }
+    );
+  });
+  assert.equal(tvRows.length, 2);
+  assert.equal(tvRows[0].symbol, 'M&M');
+  assert.equal(tvRows[0].prevClose, 3500);
+  assert.equal(tvRows[1].symbol, 'BAJAJ-AUTO');
+  assert.equal(tvRows[1].prevClose, 10550);
+});
+
+test('38. manual NIFTY Bias edits during in-flight /api/bias refresh are preserved cleanly and saved to dataFile-relative manual-bias.json', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-manual-bias-race-'));
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+
+  await saveManualBias({ manualSell: 0, manualBuy: 0 }, manualFile);
+
+  let releaseSlowFetch;
+  const slowGate = new Promise((resolve) => {
+    releaseSlowFetch = resolve;
+  });
+
+  const fakeFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('RELIANCE.NS')) {
+      await slowGate;
+    }
+    if (u.includes('%5ENSEI') || u.includes('^NSEI')) {
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: 24500, previousClose: 24450 },
+                timestamp: [1764215100, 1764216000],
+                indicators: {
+                  quote: [{ open: [24460, 24480], high: [24495, 24520], low: [24440, 24470], close: [24485, 24500], volume: [100, 120] }],
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 1400, previousClose: 1400 },
+              timestamp: [1764215100],
+              indicators: { quote: [{ open: [1400], high: [1402], low: [1398], close: [1400], volume: [100] }] },
+            },
+          ],
+        },
+      }),
+      { status: 200 }
+    );
+  };
+
+  try {
+    // Start slow refresh reading manual=0 initially
+    const slowRefreshPromise = getBuySellBias({
+      refresh: true,
+      force: true,
+      dataFile,
+      liveFile,
+      manualFile,
+      historyFile,
+      symbols: ['RELIANCE'],
+      fetchImpl: fakeFetch,
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    // User saves manualSell=12.5, manualBuy=7.5 mid-flight
+    await saveManualBias({ manualSell: 12.5, manualBuy: 7.5 }, manualFile);
+    releaseSlowFetch();
+
+    const refreshRes = await slowRefreshPromise;
+    assert.equal(refreshRes.weights.manual.sellPct, 12.5);
+    assert.equal(refreshRes.weights.manual.buyPct, 7.5);
+
+    const diskLive = JSON.parse(await fs.readFile(liveFile, 'utf8'));
+    assert.equal(diskLive.weights.manual.sellPct, 12.5);
+    assert.equal(diskLive.weights.manual.buyPct, 7.5);
+
+    // Also test POST /api/bias/manual when only dataFile is configured in sheetOptions
+    const store = createSessionStore();
+    const app = createApp({
+      store,
+      fetchImpl: fakeFetch,
+      sheetOptions: { dataFile },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const postRes = await fetch(`http://127.0.0.1:${port}/api/bias/manual`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manualSell: '18.25', manualBuy: '' }),
+      }).then((r) => r.json());
+      assert.equal(postRes.weights.manual.sellPct, 18.25);
+      assert.equal(postRes.weights.manual.buyPct, 0);
+
+      const savedManualFile = JSON.parse(await fs.readFile(manualFile, 'utf8'));
+      assert.equal(savedManualFile.sellPct, 18.25);
+      assert.equal(savedManualFile.buyPct, 0);
+    } finally {
+      server.close();
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('39. market-closed guard serves saved snapshots with 0 network calls unless manually forced', async () => {
+  // Check exact NSE IST market hours helper (Mon-Fri 09:00-15:35 IST)
+  assert.equal(isNseMarketOpen(new Date('2026-12-01T11:15:00+05:30')), true); // Tue 11:15 IST
+  assert.equal(isNseMarketOpen(new Date('2026-12-01T16:00:00+05:30')), false); // Tue 16:00 IST
+  assert.equal(isNseMarketOpen(new Date('2026-12-01T08:45:00+05:30')), false); // Tue 08:45 IST
+  assert.equal(isNseMarketOpen(new Date('2026-12-05T11:15:00+05:30')), false); // Sat 11:15 IST
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-market-closed-'));
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const gannFile = path.join(tmpDir, 'gann-nifty500.json');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
+  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
+
+  try {
+    await fs.writeFile(
+      liveFile,
+      JSON.stringify({
+        niftyBias: { sellPct: 10, buyPct: 40, dominant: 'BUY', leadPct: 30 },
+        weights: {
+          excel: { rawSellPct: 20, rawBuyPct: 40, sellPct: 5, buyPct: 10 },
+          indicators: { sellPct: 5, buyPct: 30, buyCount: 6, sellCount: 1, neutralCount: 3, items: [] },
+          manual: { sellPct: 0, buyPct: 0 },
+        },
+        stocks: [],
+      }),
+      'utf8'
+    );
+    await saveManualBias({ manualSell: 5, manualBuy: 0 }, manualFile);
+    await fs.writeFile(
+      gannFile,
+      JSON.stringify({ universe: 'NIFTY 500', totalTracked: 500, stocks: [{ symbol: 'RELIANCE' }] }),
+      'utf8'
+    );
+    await fs.writeFile(
+      oiFile,
+      JSON.stringify({ indices: [{ symbol: 'NIFTY', pcr: 1.1 }] }),
+      'utf8'
+    );
+    await fs.writeFile(
+      myViewFile,
+      JSON.stringify({ generatedAt: '2026-12-01T10:00:00Z', sections: { equityTips: { items: [] } } }),
+      'utf8'
+    );
+
+    let netCalls = 0;
+    const trackingFetch = async (url) => {
+      netCalls += 1;
+      const u = String(url);
+      if (u.includes('tr_live_prices/exchange/NSE/segment/CASH/')) {
+        return new Response(
+          JSON.stringify({ ltp: 1400, open: 1390, high: 1405, low: 1388, close: 1385, volume: 100000 }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: 24500, previousClose: 24450 },
+                timestamp: [1764215100],
+                indicators: { quote: [{ open: [24460], high: [24520], low: [24440], close: [24500], volume: [100] }] },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    };
+
+    const closedBias = await getBuySellBias({
+      refresh: true,
+      force: false,
+      dataFile,
+      liveFile,
+      manualFile,
+      fetchImpl: trackingFetch,
+      isMarketOpenFn: () => false,
+    });
+    assert.equal(netCalls, 0);
+    assert.equal(closedBias.marketClosed, true);
+    assert.equal(closedBias.weights.manual.sellPct, 5);
+    assert.equal(closedBias.niftyBias.sellPct, 15);
+
+    const closedGann = await scanNifty500GannEntries({
+      force: false,
+      dataFile,
+      gannFile,
+      fetchImpl: trackingFetch,
+      isMarketOpenFn: () => false,
+    });
+    assert.equal(netCalls, 0);
+    assert.equal(closedGann.marketClosed, true);
+    assert.equal(closedGann.totalTracked, 500);
+
+    const closedOi = await getIndicesOiPredictions({
+      force: false,
+      oiFile,
+      fetchImpl: trackingFetch,
+      isMarketOpenFn: () => false,
+    });
+    assert.equal(netCalls, 0);
+    assert.equal(closedOi.marketClosed, true);
+    assert.equal(closedOi.indices[0].symbol, 'NIFTY');
+
+    const closedMyView = await buildMyViewRecommendations({
+      force: false,
+      fetchImpl: trackingFetch,
+      sheetOptions: { myViewFile, gannFile, oiFile, dataFile },
+      isMarketOpenFn: () => false,
+    });
+    assert.equal(netCalls, 0);
+    assert.equal(closedMyView.marketClosed, true);
+
+    const closedMonitor = createLiveMomentumMonitor({
+      fetchImpl: trackingFetch,
+      universe: ['RELIANCE'],
+      isMarketOpenFn: () => false,
+    });
+    closedMonitor.start();
+    await new Promise((r) => setTimeout(r, 25));
+    const snapIdle = await closedMonitor.getSnapshot({ refresh: false });
+    assert.equal(netCalls, 0);
+    assert.equal(snapIdle.marketClosed, true);
+    assert.equal(snapIdle.monitorStats.marketClosedPaused, true);
+
+    // Manual trigger (refresh: true) runs on demand even after market close
+    await closedMonitor.getSnapshot({ refresh: true });
+    assert.ok(netCalls > 0);
+    closedMonitor.stop();
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('40. admin panel tracks currently active users, last login/logout timestamps, and minutes/hours login durations', async () => {
+  // Unit checks for minutes / hours formatting
+  assert.equal(formatSessionDuration(null), '—');
+  assert.equal(formatSessionDuration(30 * 1000), '< 1m');
+  assert.equal(formatSessionDuration(12 * 60 * 1000), '12m');
+  assert.equal(formatSessionDuration(95 * 60 * 1000), '1h 35m');
+  assert.equal(formatSessionDuration(120 * 60 * 1000), '2h');
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-admin-activity-'));
+  const sentEmails = [];
+  const dataFile = path.join(tmpDir, 'client-users.json');
+
+  const mockMailTransport = {
+    async verify() {
+      return true;
+    },
+    async sendMail(msg) {
+      sentEmails.push(msg);
+      return { messageId: `<act-${sentEmails.length}@mock.local>` };
+    },
+  };
+
+  const clientAuthService = createClientAuthService({
+    dataFile,
+    authSecret: 'admin-activity-secret-xyz',
+    mailConfig: {
+      gmailUser: 'muruga.zebu@gmail.com',
+      gmailAppPassword: 'mock-app-password-1234',
+      fromName: 'Ghost Trader',
+    },
+    mailTransport: mockMailTransport,
+    resendCooldownMs: 0,
+  });
+
+  const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+  const app = createApp({
+    store,
+    clientAuthService,
+    enforceClientAuth: true,
+    sheetOptions: { dataFile: path.join(tmpDir, 'sheet.json') },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Sign up and verify client -> marked Active Now immediately
+    await fetch(`${baseUrl}/api/client-auth/signup/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Karthik Trader',
+        mobile: '9876501234',
+        location: 'Coimbatore',
+        email: 'karthik@example.com',
+        tradingExperience: 'Experienced',
+        password: 'StrongPassword123',
+      }),
+    });
+    const otp = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
+    const verifyRes = await fetch(`${baseUrl}/api/client-auth/signup/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'karthik@example.com', otp }),
+    }).then((r) => r.json());
+    assert.ok(verifyRes.token);
+    assert.equal(verifyRes.user.isActive, true);
+    assert.equal(verifyRes.user.activityStatus, 'ACTIVE');
+
+    // Authenticated request refreshes lastActiveAt cleanly
+    await new Promise((r) => setTimeout(r, 15));
+    const meRes = await fetch(`${baseUrl}/api/client-auth/me`, {
+      headers: { Authorization: `Bearer ${verifyRes.token}` },
+    }).then((r) => r.json());
+    assert.equal(meRes.authenticated, true);
+    assert.ok(Date.parse(meRes.user.lastActiveAt) >= Date.parse(meRes.user.lastLoginAt));
+
+    // Admin sees 1 active client
+    const adminLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'muruga.zebu@gmail.com', password: 'Lonewolf@96' }),
+    }).then((r) => r.json());
+
+    const activeAdminView = await fetch(`${baseUrl}/api/admin/clients`, {
+      headers: { Authorization: `Bearer ${adminLogin.token}` },
+    }).then((r) => r.json());
+    assert.equal(activeAdminView.stats.activeNowCount, 1);
+    assert.equal(activeAdminView.clients[0].isActive, true);
+    assert.equal(activeAdminView.clients[0].sessionDurationLabel, '< 1m');
+
+    // Explicit logout records lastLogoutAt, completed duration, and offline status
+    const logoutRes = await fetch(`${baseUrl}/api/client-auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${verifyRes.token}` },
+    }).then((r) => r.json());
+    assert.equal(logoutRes.ok, true);
+
+    const offlineAdminView = await fetch(`${baseUrl}/api/admin/clients`, {
+      headers: { Authorization: `Bearer ${adminLogin.token}` },
+    }).then((r) => r.json());
+    assert.equal(offlineAdminView.stats.activeNowCount, 0);
+    assert.equal(offlineAdminView.stats.offlineCount, 1);
+    assert.equal(offlineAdminView.clients[0].isActive, false);
+    assert.equal(offlineAdminView.clients[0].isLoggedIn, false);
+    assert.equal(offlineAdminView.clients[0].activityStatus, 'OFFLINE');
+    assert.ok(offlineAdminView.clients[0].lastLogoutAt);
+    assert.ok(offlineAdminView.clients[0].lastSessionDurationMs >= 0);
+
+    // Multi-user hour/minute durations & active/idle/offline ranking check
+    const multiFile = path.join(tmpDir, 'multi-clients.json');
+    const now = Date.now();
+    await fs.writeFile(
+      multiFile,
+      JSON.stringify({
+        authSecret: 'multi-secret',
+        users: [
+          {
+            id: 'usr_offline_35m',
+            name: 'Offline Priya',
+            mobile: '9000000001',
+            location: 'Chennai',
+            email: 'priya@example.com',
+            tradingExperience: 'Beginner',
+            emailVerified: true,
+            createdAt: new Date(now - 5 * 60 * 60 * 1000).toISOString(),
+            lastLoginAt: new Date(now - 50 * 60 * 1000).toISOString(),
+            lastLogoutAt: new Date(now - 15 * 60 * 1000).toISOString(),
+            lastActiveAt: new Date(now - 15 * 60 * 1000).toISOString(),
+            isLoggedIn: false,
+            lastSessionDurationMs: 35 * 60 * 1000,
+            totalLoggedInMs: 35 * 60 * 1000,
+            loginCount: 1,
+          },
+          {
+            id: 'usr_idle_50m',
+            name: 'Idle Arjun',
+            mobile: '9000000002',
+            location: 'Bengaluru',
+            email: 'arjun@example.com',
+            tradingExperience: 'Experienced',
+            emailVerified: true,
+            createdAt: new Date(now - 4 * 60 * 60 * 1000).toISOString(),
+            lastLoginAt: new Date(now - 90 * 60 * 1000).toISOString(),
+            lastActiveAt: new Date(now - 40 * 60 * 1000).toISOString(),
+            isLoggedIn: true,
+            totalLoggedInMs: 0,
+            loginCount: 1,
+          },
+          {
+            id: 'usr_active_95m',
+            name: 'Active Meera',
+            mobile: '9000000003',
+            location: 'Mumbai',
+            email: 'meera@example.com',
+            tradingExperience: 'Experienced',
+            emailVerified: true,
+            createdAt: new Date(now - 3 * 60 * 60 * 1000).toISOString(),
+            lastLoginAt: new Date(now - 95 * 60 * 1000).toISOString(),
+            lastActiveAt: new Date(now - 2 * 60 * 1000).toISOString(),
+            isLoggedIn: true,
+            totalLoggedInMs: 25 * 60 * 1000,
+            loginCount: 2,
+          },
+        ],
+        pendingOtps: [],
+      }),
+      'utf8'
+    );
+
+    const multiAuth = createClientAuthService({ dataFile: multiFile, authSecret: 'multi-secret' });
+    const list = await multiAuth.listClients();
+    assert.equal(list.stats.totalClients, 3);
+    assert.equal(list.stats.activeNowCount, 1);
+    assert.equal(list.stats.idleCount, 1);
+    assert.equal(list.stats.offlineCount, 1);
+
+    // Sorted Active -> Idle -> Offline
+    assert.equal(list.clients[0].id, 'usr_active_95m');
+    assert.equal(list.clients[0].activityStatus, 'ACTIVE');
+    assert.equal(list.clients[0].sessionDurationLabel, '1h 35m');
+    assert.equal(list.clients[0].totalLoggedInLabel, '2h');
+
+    assert.equal(list.clients[1].id, 'usr_idle_50m');
+    assert.equal(list.clients[1].activityStatus, 'IDLE');
+    assert.equal(list.clients[1].sessionDurationLabel, '50m');
+
+    assert.equal(list.clients[2].id, 'usr_offline_35m');
+    assert.equal(list.clients[2].activityStatus, 'OFFLINE');
+    assert.equal(list.clients[2].sessionDurationLabel, '35m');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('41. free trading account opening callback captures Mobile, Email & Free Hours without PAN/Aadhaar, highlights Pro-free benefit & exposes management to Admin Panel', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-account-callback-'));
+  const sentEmails = [];
+  const dataFile = path.join(tmpDir, 'client-users.json');
+
+  const mockMailTransport = {
+    async verify() {
+      return true;
+    },
+    async sendMail(msg) {
+      sentEmails.push(msg);
+      return { messageId: `<cb-${sentEmails.length}@mock.local>` };
+    },
+  };
+
+  const clientAuthService = createClientAuthService({
+    dataFile,
+    authSecret: 'callback-secret-123',
+    mailConfig: {
+      gmailUser: 'muruga.zebu@gmail.com',
+      gmailAppPassword: 'mock-app-password-1234',
+      fromName: 'Ghost Trader',
+    },
+    mailTransport: mockMailTransport,
+    resendCooldownMs: 0,
+  });
+
+  const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+  const app = createApp({
+    store,
+    clientAuthService,
+    enforceClientAuth: true,
+    sheetOptions: { dataFile: path.join(tmpDir, 'sheet.json') },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Public validation checks (allowed without client login; no PAN/Aadhaar required)
+    const badMobile = await fetch(`${baseUrl}/api/account-opening/callback`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Ramesh',
+        mobile: '123',
+        email: 'ramesh@example.com',
+        freeHours: 'Evening 5 PM - 7 PM',
+      }),
+    });
+    assert.equal(badMobile.status, 400);
+    assert.equal((await badMobile.json()).code, 'INVALID_MOBILE');
+
+    const missingHours = await fetch(`${baseUrl}/api/account-opening/callback`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Ramesh',
+        mobile: '9876543210',
+        email: 'ramesh@example.com',
+        freeHours: '',
+      }),
+    });
+    assert.equal(missingHours.status, 400);
+    assert.equal((await missingHours.json()).code, 'INVALID_FREE_HOURS');
+
+    // 2. Valid public submission works without PAN/Aadhaar or login
+    const submitRes = await fetch(`${baseUrl}/api/account-opening/callback`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Ramesh Natarajan',
+        mobile: '+91 9876543210',
+        email: 'Ramesh@Example.com',
+        freeHours: 'Evening (3:30 PM - 7:00 PM)',
+        notes: 'Interested in Equity + F&O',
+      }),
+    });
+    assert.equal(submitRes.status, 201);
+    const submitJson = await submitRes.json();
+    assert.equal(submitJson.ok, true);
+    assert.equal(submitJson.adminNotified, true);
+    assert.equal(submitJson.request.mobile, '9876543210');
+    assert.equal(submitJson.request.email, 'ramesh@example.com');
+    assert.equal(submitJson.request.freeHours, 'Evening (3:30 PM - 7:00 PM)');
+    assert.equal('aadhaarNumber' in submitJson.request, false);
+    assert.equal('panNumber' in submitJson.request, false);
+    assert.ok(/pro features at free of cost/i.test(submitJson.message));
+
+    // Admin email notification captures Name, Mobile, Email & Free Hours cleanly
+    assert.equal(sentEmails.length, 1);
+    assert.ok(sentEmails[0].text.includes('9876543210'));
+    assert.ok(sentEmails[0].text.includes('ramesh@example.com'));
+    assert.ok(sentEmails[0].text.includes('Evening (3:30 PM - 7:00 PM)'));
+
+    // 3. Admin endpoints require admin login
+    const unauthAdmin = await fetch(`${baseUrl}/api/admin/account-callbacks`);
+    assert.equal(unauthAdmin.status, 401);
+
+    const adminLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'muruga.zebu@gmail.com', password: 'Lonewolf@96' }),
+    }).then((r) => r.json());
+
+    // 4. Admin can set optional partner account opening link URL
+    const saveLink = await fetch(`${baseUrl}/api/admin/account-callbacks/config`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
+      body: JSON.stringify({ openingLinkUrl: 'https://ekyc.example.com/open-free-demat' }),
+    }).then((r) => r.json());
+    assert.equal(saveLink.ok, true);
+
+    const pubConfig = await fetch(`${baseUrl}/api/account-opening/config`).then((r) => r.json());
+    assert.equal(pubConfig.openingLinkUrl, 'https://ekyc.example.com/open-free-demat');
+
+    // 5. Admin inspects lead list and marks status CALLED
+    const listRes = await fetch(`${baseUrl}/api/admin/account-callbacks`, {
+      headers: { Authorization: `Bearer ${adminLogin.token}` },
+    }).then((r) => r.json());
+    assert.equal(listRes.stats.totalRequests, 1);
+    assert.equal(listRes.stats.pendingCount, 1);
+    assert.equal(listRes.requests[0].mobile, '9876543210');
+    assert.equal(listRes.requests[0].email, 'ramesh@example.com');
+    assert.equal(listRes.requests[0].freeHours, 'Evening (3:30 PM - 7:00 PM)');
+    assert.equal('aadhaarNumber' in listRes.requests[0], false);
+    assert.equal('panNumber' in listRes.requests[0], false);
+
+    const patchRes = await fetch(`${baseUrl}/api/admin/account-callbacks/${submitJson.id}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
+      body: JSON.stringify({ status: 'CALLED', adminNotes: 'Called at 5:30 PM' }),
+    }).then((r) => r.json());
+    assert.equal(patchRes.ok, true);
+    assert.equal(patchRes.request.status, 'CALLED');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('42. Gann Sq 9 filtered stocks record exact entryTime, removedTime, targetsHit & endToEndTrack across live scan lifecycle', async () => {
+  // Part A: Unit lifecycle test with deterministic timestamps (Entry -> Target Hit -> Removed)
+  const t1 = '2026-12-02T04:00:00.000Z';
+  const t2 = '2026-12-02T04:15:00.000Z';
+  const t3 = '2026-12-02T04:40:00.000Z';
+
+  // 1) Initial SELL entry at R1 High = 2461.45, Entry LTP = 2454
+  const step1 = evaluateStockGannEntry(
+    { symbol: 'M&M', prevClose: 2445, open: 2450, low: 2444, high: 2461.45, ltp: 2454 },
+    null,
+    { nowIso: t1 }
+  );
+  assert.equal(step1.direction, 'SELL');
+  assert.equal(step1.entryTime, t1);
+  assert.equal(step1.removedTime, null);
+  assert.equal(step1.entryLtp, 2454);
+  assert.deepEqual(step1.targetsHit, []);
+
+  // 2) Subsequent scan hits T1 (sell target below entry LTP) -> preserves original entryTime
+  const target1 = step1.activeTargets[0];
+  const step2 = evaluateStockGannEntry(
+    { symbol: 'M&M', prevClose: 2445, open: 2450, low: 2435, high: 2461.45, ltp: target1 - 2 },
+    step1._nextSessionState,
+    { nowIso: t2 }
+  );
+  assert.equal(step2.isTriggered, true);
+  assert.equal(step2.entryTime, t1);
+  assert.equal(step2.removedTime, null);
+  assert.equal(step2.durationMs, 15 * 60 * 1000);
+  assert.ok(step2.targetsHit.includes('T1'));
+  assert.ok(step2.bestMovePct > 0);
+  assert.ok(step2.currentMovePct > 0);
+
+  // 3) Later high breaks upward -> removed immediately with removedTime, exitLtp & preserved T1 hit
+  const step3 = evaluateStockGannEntry(
+    { symbol: 'M&M', prevClose: 2445, open: 2450, low: 2435, high: 2464.5, ltp: 2463.2 },
+    step2._nextSessionState,
+    { nowIso: t3 }
+  );
+  assert.equal(step3.isRemoved, true);
+  assert.equal(step3.signal, 'REMOVED (CROSSED HIGH)');
+  assert.equal(step3.entryTime, t1);
+  assert.equal(step3.removedTime, t3);
+  assert.equal(step3.exitLtp, 2463.2);
+  assert.equal(step3.durationMs, 40 * 60 * 1000);
+  assert.ok(step3.targetsHit.includes('T1'));
+
+  // Part B: scanNifty500GannEntries builds endToEndTrack across scans cleanly
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-gann-e2e-'));
+  const dataFile = path.join(tmpDir, 'sheet.json');
+  const gannFile = path.join(tmpDir, 'gann-nifty500.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+
+  let phase = 1;
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    const makeChart = (prevClose, open, high, low, ltp) =>
+      new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: ltp, previousClose: prevClose, currency: 'INR', exchangeName: 'NSE' },
+                timestamp: [1764215100],
+                indicators: { quote: [{ open: [open], high: [high], low: [low], close: [ltp], volume: [1000] }] },
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    if (s.includes('M%26M.NS') || s.includes('M&M.NS')) {
+      return phase === 1
+        ? makeChart(2445, 2450, 2461.45, 2444, 2452.0)
+        : makeChart(2445, 2450, 2465.0, 2444, 2464.0);
+    }
+    if (s.includes('DMART.NS')) {
+      // Phase 1: Support Low 97.56 -> BUY @ 98.8; Phase 2: rallies above R1 (102.52) hitting BUY T1!
+      return phase === 1
+        ? makeChart(100, 99, 99.8, 97.56, 98.8)
+        : makeChart(100, 99, 103.5, 97.56, 103.2);
+    }
+    return makeChart(2445, 2444, 2456.0, 2431.0, 2443.0);
+  };
+
+  try {
+    const scan1 = await scanNifty500GannEntries({
+      symbols: ['M&M', 'DMART', 'TCS'],
+      dataFile,
+      gannFile,
+      gannStateFile,
+      fetchImpl: fakeFetch,
+      force: true,
+      isMarketOpenFn: () => true,
+    });
+    assert.equal(scan1.summary.totalFilteredToday, 2);
+    assert.equal(scan1.endToEndTrack.length, 2);
+    assert.ok(scan1.endToEndTrack.every((t) => Boolean(t.entryTime) && t.removedTime === null));
+
+    await new Promise((r) => setTimeout(r, 15));
+    phase = 2;
+    const scan2 = await scanNifty500GannEntries({
+      symbols: ['M&M', 'DMART', 'TCS'],
+      dataFile,
+      gannFile,
+      gannStateFile,
+      fetchImpl: fakeFetch,
+      force: true,
+      isMarketOpenFn: () => true,
+    });
+
+    assert.equal(scan2.summary.totalFilteredToday, 2);
+    assert.equal(scan2.summary.removedCount, 1);
+    assert.ok(scan2.summary.targetsAchievedCount >= 1);
+
+    const mmTrack = scan2.endToEndTrack.find((t) => t.symbol === 'M&M');
+    const dmartTrack = scan2.endToEndTrack.find((t) => t.symbol === 'DMART');
+    assert.ok(mmTrack);
+    assert.ok(dmartTrack);
+    assert.equal(mmTrack.status, 'REMOVED');
+    assert.ok(mmTrack.entryTime);
+    assert.ok(mmTrack.removedTime);
+    assert.ok(Date.parse(mmTrack.removedTime) >= Date.parse(mmTrack.entryTime));
+    assert.equal(dmartTrack.status, 'TARGET HIT');
+    assert.equal(dmartTrack.removedTime, null);
+    assert.ok(dmartTrack.targetsHit.includes('T1'));
+    assert.ok(dmartTrack.bestMovePct > 0);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('43. Gann Sq 9 extracts chart High/Low kept time & exact Gann entry time from intraday candles and preserves prevClose on filtered entries', async () => {
+  const dateKey = getIstClock().dateKey;
+  // Build deterministic 1m candles on today's IST date (11:40, 11:42 peak at 2461.45 closing @ 2461.45, 11:43 rejection closing @ 2454)
+  const ts1140 = Math.floor(Date.parse(`${dateKey}T11:40:00+05:30`) / 1000);
+  const ts1142 = Math.floor(Date.parse(`${dateKey}T11:42:00+05:30`) / 1000);
+  const ts1143 = Math.floor(Date.parse(`${dateKey}T11:43:00+05:30`) / 1000);
+
+  const timings = extractGannChartTimings({
+    dateKey,
+    high: 2461.45,
+    low: 2444.0,
+    matchedLevelPrice: 2461.41,
+    side: 'SELL',
+    candles: [
+      [ts1140, 2450, 2455, 2444, 2453, 500],
+      [ts1142, 2453, 2461.45, 2452, 2461.45, 1200],
+      [ts1143, 2461.4, 2461.4, 2452, 2454.0, 900],
+    ],
+  });
+  assert.ok(timings);
+  assert.equal(timings.highKeptTime, new Date(ts1142 * 1000).toISOString());
+  assert.equal(timings.lowKeptTime, new Date(ts1140 * 1000).toISOString());
+  assert.equal(timings.gannEntryTime, new Date(ts1143 * 1000).toISOString());
+
+  // Stale candles from another date must return null cleanly
+  const stale = extractGannChartTimings({
+    dateKey,
+    high: 2461.45,
+    low: 2444.0,
+    matchedLevelPrice: 2461.41,
+    side: 'SELL',
+    candles: [
+      [1700000000, 2450, 2461.45, 2444, 2454, 100],
+      [1700000060, 2454, 2460, 2445, 2452, 100],
+    ],
+  });
+  assert.equal(stale, null);
+
+  // Integration check with scanNifty500GannEntries populating prevClose, highKeptTime & gannEntryTime
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-gann-chart-time-'));
+  const dataFile = path.join(tmpDir, 'sheet.json');
+  const gannFile = path.join(tmpDir, 'gann-nifty500.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+
+  const fakeFetch = async (url) => {
+    const s = String(url);
+    if (s.includes('M%26M.NS') || s.includes('M&M.NS')) {
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: 2454, previousClose: 2445, currency: 'INR', exchangeName: 'NSE' },
+                timestamp: [ts1140, ts1142, ts1143],
+                indicators: {
+                  quote: [
+                    {
+                      open: [2450, 2453, 2461.4],
+                      high: [2455, 2461.45, 2461.4],
+                      low: [2444, 2452, 2452],
+                      close: [2453, 2461.45, 2454],
+                      volume: [500, 1200, 900],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 2443, previousClose: 2445, currency: 'INR', exchangeName: 'NSE' },
+              timestamp: [ts1140],
+              indicators: { quote: [{ open: [2444], high: [2456], low: [2431], close: [2443], volume: [100] }] },
+            },
+          ],
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+
+  try {
+    const scan = await scanNifty500GannEntries({
+      symbols: ['M&M', 'TCS'],
+      dataFile,
+      gannFile,
+      gannStateFile,
+      fetchImpl: fakeFetch,
+      force: true,
+      isMarketOpenFn: () => true,
+    });
+    assert.equal(scan.sellSuggested.length, 1);
+    const mm = scan.sellSuggested[0];
+    assert.equal(mm.prevClose, 2445);
+    assert.equal(mm.highKeptTime, new Date(ts1142 * 1000).toISOString());
+    assert.equal(mm.gannEntryTime, new Date(ts1143 * 1000).toISOString());
+    assert.equal(mm.entryTime, new Date(ts1143 * 1000).toISOString());
+
+    const mmTrack = scan.endToEndTrack.find((t) => t.symbol === 'M&M');
+    assert.ok(mmTrack);
+    assert.equal(mmTrack.prevClose, 2445);
+    assert.equal(mmTrack.highKeptTime, new Date(ts1142 * 1000).toISOString());
+    assert.equal(mmTrack.gannEntryTime, new Date(ts1143 * 1000).toISOString());
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('44. NIFTY Bias manual entry is Admin-only, hidden from client payloads, and reflected only in final Bias Meter', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-admin-manual-bias-'));
+  const sentEmails = [];
+  const authDataFile = path.join(tmpDir, 'client-users.json');
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
+  const manualFile = path.join(tmpDir, 'manual-bias.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+
+  await saveManualBias({ manualSell: 0, manualBuy: 0 }, manualFile);
+  await fs.writeFile(
+    liveFile,
+    JSON.stringify({
+      source: 'test_snapshot',
+      syncedAt: new Date().toISOString(),
+      niftyBias: { sellPct: 10, buyPct: 20, dominant: 'BUY', leadPct: 10 },
+      weights: {
+        excel: { rawSellPct: 20, rawBuyPct: 40, sellPct: 5, buyPct: 10, maxPct: 25 },
+        indicators: { sellPct: 5, buyPct: 10, sellCount: 1, buyCount: 2, neutralCount: 7, maxPct: 50, items: [] },
+        manual: { sellPct: 0, buyPct: 0, maxPct: 25, updatedAt: new Date().toISOString() },
+      },
+      breakdown: { totalStocks: 50, sellCount: 10, buyCount: 20, gapUpCount: 0, gapDownCount: 0 },
+      stocks: [],
+      growwNotice: 'Computed 25% Excel Bias + 50% 10 Indicators + 25% Manual!',
+    }),
+    'utf8'
+  );
+
+  const clientAuthService = createClientAuthService({
+    dataFile: authDataFile,
+    authSecret: 'manual-bias-admin-secret',
+    mailConfig: {
+      gmailUser: 'muruga.zebu@gmail.com',
+      gmailAppPassword: 'mock-app-password-1234',
+      fromName: 'Ghost Trader',
+    },
+    mailTransport: {
+      async verify() {
+        return true;
+      },
+      async sendMail(msg) {
+        sentEmails.push(msg);
+        return { messageId: `<mb-${sentEmails.length}@mock.local>` };
+      },
+    },
+    resendCooldownMs: 0,
+  });
+
+  const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+  const app = createApp({
+    store,
+    clientAuthService,
+    enforceClientAuth: true,
+    sheetOptions: { dataFile, liveFile, manualFile, historyFile },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Sign up & verify a normal client user
+    await fetch(`${baseUrl}/api/client-auth/signup/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Client Viewer',
+        mobile: '9876543211',
+        location: 'Chennai',
+        email: 'viewer@example.com',
+        tradingExperience: 'Beginner',
+        password: 'ClientPassword123',
+      }),
+    });
+    const otp = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
+    const clientVerify = await fetch(`${baseUrl}/api/client-auth/signup/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'viewer@example.com', otp }),
+    }).then((r) => r.json());
+    const clientToken = clientVerify.token;
+
+    // Login as Admin
+    const adminLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'muruga.zebu@gmail.com', password: 'Lonewolf@96' }),
+    }).then((r) => r.json());
+    const adminToken = adminLogin.token;
+
+    // 2. Client is blocked (403 ADMIN_REQUIRED) from saving manual entry
+    const clientPostManual = await fetch(`${baseUrl}/api/bias/manual`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${clientToken}`,
+      },
+      body: JSON.stringify({ manualSell: 20, manualBuy: 5 }),
+    });
+    assert.equal(clientPostManual.status, 403);
+    assert.equal((await clientPostManual.json()).code, 'ADMIN_REQUIRED');
+
+    // 3. Admin adds manual entry (+15 SELL, +5 BUY) -> succeeds and reflects in Bias Meter (10+15=25 SELL, 20+5=25 BUY)
+    const adminPostManual = await fetch(`${baseUrl}/api/bias/manual`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ manualSell: 15, manualBuy: 5 }),
+    });
+    assert.equal(adminPostManual.status, 200);
+    const adminManualJson = await adminPostManual.json();
+    assert.equal(adminManualJson.weights.manual.sellPct, 15);
+    assert.equal(adminManualJson.weights.manual.buyPct, 5);
+    assert.equal(adminManualJson.niftyBias.sellPct, 25);
+    assert.equal(adminManualJson.niftyBias.buyPct, 25);
+
+    // 4. Client & unauthenticated viewers see updated Bias Meter ONLY, with weights.manual completely hidden
+    const clientBias = await fetch(`${baseUrl}/api/bias?refresh=false`, {
+      headers: { Authorization: `Bearer ${clientToken}` },
+    }).then((r) => r.json());
+    assert.equal(clientBias.niftyBias.sellPct, 25);
+    assert.equal(clientBias.niftyBias.buyPct, 25);
+    assert.equal('manual' in (clientBias.weights || {}), false);
+
+    const publicBias = await fetch(`${baseUrl}/api/bias?refresh=false`).then((r) => r.json());
+    assert.equal(publicBias.niftyBias.sellPct, 25);
+    assert.equal(publicBias.niftyBias.buyPct, 25);
+    assert.equal('manual' in (publicBias.weights || {}), false);
+
+    // 5. History endpoint also hides weights.manual from non-admin clients while exposing it to Admin
+    const clientHist = await fetch(`${baseUrl}/api/history`, {
+      headers: { Authorization: `Bearer ${clientToken}` },
+    }).then((r) => r.json());
+    assert.equal(clientHist.records.length, 1);
+    assert.equal('manual' in (clientHist.records[0].weights || {}), false);
+    assert.equal(clientHist.records[0].niftyBias.sellPct, 25);
+
+    const adminBias = await fetch(`${baseUrl}/api/bias?refresh=false`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(adminBias.weights.manual.sellPct, 15);
+    assert.equal(adminBias.weights.manual.buyPct, 5);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 
