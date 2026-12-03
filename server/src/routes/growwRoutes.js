@@ -77,6 +77,7 @@ export function createGrowwRouter({
   sheetOptions = {},
   historyScheduler = null,
   momentumMonitor = null,
+  gannScheduler = null,
   clientAuthService = null,
   accountCallbackService = null,
   enforceClientAuth = false,
@@ -362,12 +363,14 @@ export function createGrowwRouter({
     const mongo = pingMongo
       ? await mongoStore.verifyConnection()
       : mongoStore.getCachedStatus();
+    const gann = gannScheduler ? await gannScheduler.getStatus().catch(() => null) : null;
     res.json({
       ok: true,
       service: 'ghost-trader-api',
       timestamp: new Date().toISOString(),
       connected: Boolean(store.getAccessToken()),
       mongo,
+      ...(gann ? { gannScheduler: gann } : {}),
     });
   });
 

@@ -57,7 +57,9 @@ import {
   calculateGannSquareOf9,
   evaluateStockGannEntry,
   extractGannChartTimings,
+  savedNeedsEodCatchup,
   scanNifty500GannEntries,
+  startGannAutoScheduler,
 } from '../src/services/gannSq9Service.js';
 import { evaluateTipLifecycle } from '../src/services/tipsTrackerService.js';
 import {
@@ -4505,6 +4507,165 @@ test('44. NIFTY Bias manual entry is Admin-only, hidden from client payloads, an
     assert.equal(adminBias.weights.manual.buyPct, 5);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('45. Gann Sq 9 persists scan snapshots via mongoStore across ephemeral disk resets and auto-schedules live/EOD catch-up', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-gann-persist-sched-'));
+  const gannFile = path.join(tmpDir, 'gann-nifty500.json');
+  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+
+  // Mock persistent Mongo state store simulating Render ephemeral disk wipe vs MongoDB durability
+  const mongoDocs = new Map();
+  const mockStore = {
+    async readJsonWithFallback(filePath, docKey) {
+      if (mongoDocs.has(docKey)) {
+        return JSON.parse(JSON.stringify(mongoDocs.get(docKey)));
+      }
+      try {
+        return JSON.parse(await fs.readFile(filePath, 'utf8'));
+      } catch {
+        return null;
+      }
+    },
+    async writeJsonAndSync(filePath, data, docKey) {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf8');
+      mongoDocs.set(docKey, JSON.parse(JSON.stringify(data)));
+    },
+  };
+
+  try {
+    // 1. Validate savedNeedsEodCatchup rules across prior-day, pre-15:35, post-15:35, and weekend clocks
+    const dec3Evening = { dateKey: '2026-12-03', weekday: 'Thu', hour: 20, minute: 50, isWeekday: true };
+    const dec2StaleSnap = {
+      dateKey: '2026-12-02',
+      fetchedAt: '2026-12-02T08:35:14.311Z', // 14:05 IST previous day
+      stocks: [{ symbol: 'RELIANCE' }],
+    };
+    const dec3PreEodSnap = {
+      dateKey: '2026-12-03',
+      fetchedAt: '2026-12-03T08:35:00.000Z', // 14:05 IST today (stopped after 2pm!)
+      stocks: [{ symbol: 'RELIANCE' }],
+    };
+    const dec3PostEodSnap = {
+      dateKey: '2026-12-03',
+      fetchedAt: '2026-12-03T10:06:00.000Z', // 15:36 IST today
+      stocks: [{ symbol: 'RELIANCE' }],
+    };
+    assert.equal(savedNeedsEodCatchup(dec2StaleSnap, dec3Evening), true);
+    assert.equal(savedNeedsEodCatchup(dec3PreEodSnap, dec3Evening), true);
+    assert.equal(savedNeedsEodCatchup(dec3PostEodSnap, dec3Evening), false);
+    assert.equal(
+      savedNeedsEodCatchup(dec3PostEodSnap, { dateKey: '2026-12-05', weekday: 'Sat', hour: 12, minute: 0, isWeekday: false }),
+      false
+    );
+
+    // 2. Stale Git file on ephemeral disk (2 Dec 2:05pm) is healed via startGannAutoScheduler & persisted to MongoDB
+    await fs.writeFile(gannFile, JSON.stringify(dec2StaleSnap), 'utf8');
+
+    const dec3Ts1 = Math.floor(Date.parse('2026-12-03T10:00:00Z') / 1000);
+    const dec3Ts2 = Math.floor(Date.parse('2026-12-03T10:01:00Z') / 1000);
+    const mockFetch = async (url) => {
+      const u = String(url);
+      if (u.includes('query1.finance.yahoo.com') || u.includes('query2.finance.yahoo.com')) {
+        return new Response(
+          JSON.stringify({
+            chart: {
+              result: [
+                {
+                  meta: { regularMarketPrice: 2440, previousClose: 2445 },
+                  timestamp: [dec3Ts1, dec3Ts2],
+                  indicators: {
+                    quote: [
+                      {
+                        open: [2442, 2450],
+                        high: [2450.25, 2450.25],
+                        low: [2440, 2439],
+                        close: [2444, 2440],
+                        volume: [1000, 1200],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    let schedulerCalls = 0;
+    const scheduler = startGannAutoScheduler({
+      gannFile,
+      gannStateFile,
+      dataFile,
+      storeImpl: mockStore,
+      symbols: ['RELIANCE'],
+      fetchImpl: mockFetch,
+      intervalMs: 0,
+      startupDelayMs: 0,
+      isMarketOpenFn: () => false,
+      getClockFn: () => dec3Evening,
+      scanFn: async (opts) => {
+        schedulerCalls += 1;
+        return scanNifty500GannEntries(opts);
+      },
+    });
+
+    const eodCatchupPayload = await scheduler.tick();
+    assert.equal(schedulerCalls, 1);
+    assert.ok(eodCatchupPayload);
+    assert.ok(mongoDocs.has('gann-nifty500'));
+    assert.ok(mongoDocs.has('gann-session-state'));
+
+    // Simulate Render sleep wiping local gannFile back to the 2 Dec stale Git commit:
+    // closed-market load reads the fresh scan from MongoDB instead of stale disk!
+    await fs.writeFile(gannFile, JSON.stringify(dec2StaleSnap), 'utf8');
+    const afterRestart = await scanNifty500GannEntries({
+      force: false,
+      symbols: ['RELIANCE'],
+      dataFile,
+      gannFile,
+      gannStateFile,
+      fetchImpl: mockFetch,
+      isMarketOpenFn: () => false,
+      storeImpl: mockStore,
+    });
+    assert.equal(afterRestart.cachedSnapshot, true);
+    assert.equal(afterRestart.marketClosed, true);
+    assert.equal(afterRestart.dateKey, eodCatchupPayload.dateKey);
+    assert.equal(afterRestart.fetchedAt, eodCatchupPayload.fetchedAt);
+
+    // 3. Subsequent closed-market tick after EOD already captured for today skips redundant scans
+    await mockStore.writeJsonAndSync(gannFile, dec3PostEodSnap, 'gann-nifty500');
+    let skipped = false;
+    const secondScheduler = startGannAutoScheduler({
+      gannFile,
+      gannStateFile,
+      dataFile,
+      storeImpl: mockStore,
+      symbols: ['RELIANCE'],
+      fetchImpl: mockFetch,
+      intervalMs: 0,
+      startupDelayMs: 0,
+      isMarketOpenFn: () => false,
+      getClockFn: () => dec3Evening,
+      scanFn: async () => {
+        skipped = true;
+        return null;
+      },
+    });
+    const secondRes = await secondScheduler.tick();
+    assert.equal(secondRes, null);
+    assert.equal(skipped, false);
+    scheduler.stop();
+    secondScheduler.stop();
+  } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

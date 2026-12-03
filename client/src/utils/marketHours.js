@@ -4,6 +4,13 @@ import { useEffect, useState } from 'react';
  * Evaluates live NSE market session hours in Asia/Kolkata (Mon–Fri, 09:00–15:35 IST).
  */
 export function getNseMarketState(date = new Date()) {
+  const dateKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+
   const weekday = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Kolkata',
     weekday: 'short',
@@ -25,13 +32,32 @@ export function getNseMarketState(date = new Date()) {
   const isOpen = Boolean(isWeekday && mins >= 9 * 60 && mins <= 15 * 60 + 35);
 
   return {
+    dateKey,
     isOpen,
     isWeekday,
     weekday,
     hour,
     minute,
+    mins,
     label: isOpen ? 'LIVE MARKET' : 'MARKET CLOSED',
   };
+}
+
+/**
+ * Returns true when it is a weekday after 15:35 IST and the cached snapshot
+ * was captured on an earlier day or before 15:35 IST today.
+ */
+export function isSnapshotMissingTodayEod(fetchedAtIso, nowDate = new Date()) {
+  const nowState = getNseMarketState(nowDate);
+  if (!nowState.isWeekday || nowState.mins < 15 * 60 + 35) {
+    return false;
+  }
+  if (!fetchedAtIso) return true;
+  const parsedMs = Date.parse(fetchedAtIso);
+  if (!Number.isFinite(parsedMs)) return true;
+  const snapState = getNseMarketState(new Date(parsedMs));
+  if (snapState.dateKey !== nowState.dateKey) return true;
+  return snapState.mins < 15 * 60 + 35;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -26,7 +26,7 @@ import {
   formatTimeOnly,
   pnlColor,
 } from '../utils/formatters.js';
-import { useNseMarketOpen } from '../utils/marketHours.js';
+import { isSnapshotMissingTodayEod, useNseMarketOpen } from '../utils/marketHours.js';
 
 function gannSignalBadge(signal, direction) {
   if (direction === 'BUY') {
@@ -80,6 +80,7 @@ export default function GannSq9Section({ onSelectSymbol = null, onScanUpdated = 
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllRows, setShowAllRows] = useState(false);
   const [error, setError] = useState('');
+  const eodCatchupTriggeredRef = useRef(false);
 
   // Initialize Gann Calculator once with manual neutral reference — never overwritten by scanned/chosen stocks
   useEffect(() => {
@@ -106,13 +107,32 @@ export default function GannSq9Section({ onSelectSymbol = null, onScanUpdated = 
         const res = await api.getGannNifty500(force);
         setScanData(res);
         onScanUpdated?.(res);
+        if (
+          !force &&
+          !marketOpen &&
+          !eodCatchupTriggeredRef.current &&
+          res?.cachedSnapshot &&
+          isSnapshotMissingTodayEod(res?.fetchedAt)
+        ) {
+          eodCatchupTriggeredRef.current = true;
+          setSyncing(true);
+          try {
+            const fresh = await api.getGannNifty500(true);
+            setScanData(fresh);
+            onScanUpdated?.(fresh);
+          } catch {
+            // keep cached snapshot visible if EOD catch-up transiently fails
+          } finally {
+            setSyncing(false);
+          }
+        }
       } catch (err) {
         setError(err.message || 'Unable to run NIFTY 500 Gann Square of 9 scan.');
       } finally {
         setLoading(false);
       }
     },
-    [onScanUpdated]
+    [marketOpen, onScanUpdated]
   );
 
   useEffect(() => {
@@ -120,6 +140,9 @@ export default function GannSq9Section({ onSelectSymbol = null, onScanUpdated = 
   }, [loadScan]);
 
   useEffect(() => {
+    if (marketOpen) {
+      eodCatchupTriggeredRef.current = false;
+    }
     if (!autoRefresh || !marketOpen) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {

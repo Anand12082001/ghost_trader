@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { config } from './config/env.js';
 import { createClientAuthService } from './services/clientAuthService.js';
 import { exchangeAccessToken } from './services/growwClient.js';
+import { startGannAutoScheduler } from './services/gannSq9Service.js';
 import { startDailyHistoryScheduler } from './services/historyService.js';
 import { createLiveMomentumMonitor } from './services/liveMomentumMonitorService.js';
 import { mongoStore } from './services/mongoStore.js';
@@ -57,11 +58,16 @@ const historyScheduler = startDailyHistoryScheduler({
 const momentumMonitor = createLiveMomentumMonitor({ store: sessionStore });
 momentumMonitor.start();
 
+const gannScheduler = startGannAutoScheduler({
+  getAccessToken: () => sessionStore.getAccessToken(),
+});
+
 const clientAuthService = createClientAuthService();
 
 const app = createApp({
   historyScheduler,
   momentumMonitor,
+  gannScheduler,
   clientAuthService,
   enforceClientAuth: true,
 });

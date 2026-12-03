@@ -8,7 +8,7 @@ import {
 } from '../config/nifty500Universe.js';
 import { fetchLtp, fetchOhlc } from './growwClient.js';
 import { getIstClock, isNseMarketOpen } from './historyService.js';
-import { mongoStore } from './mongoStore.js';
+import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import {
   fetchGrowwPublicBatchOhlc,
   fetchPublicBatchOhlc,
@@ -28,9 +28,30 @@ export const DEFAULT_GANN_STATE_FILE = path.join(
 );
 
 const GANN_CACHE_TTL_MS = 5_000;
+const GROWW_FORBIDDEN_COOLDOWN_MS = 10 * 60_000;
 const MAX_GANN_ERROR_PCT = 0.002; // Strictly <= 0.002% tolerance allowed for stock filtering
 let lastGannCache = { key: '', timestamp: 0, payload: null };
 const inFlightGannScans = new Map();
+const growwForbiddenUntilByToken = new Map();
+
+function isGrowwLiveDataBlockedError(err) {
+  const status = Number(err?.statusCode ?? 0);
+  const msg = String(err?.message || '');
+  return (
+    status === 401 ||
+    status === 403 ||
+    /access forbidden|plan excludes|live data/i.test(msg)
+  );
+}
+
+async function loadSavedGannSnapshot(gannFile, storeImpl = mongoStore) {
+  try {
+    const parsed = await storeImpl.readJsonWithFallback(gannFile, docKeyFromFile(gannFile));
+    return parsed && Array.isArray(parsed.stocks) && parsed.stocks.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 // Exact coordinate mapping for each 45-degree step (0..24) in the 7x7 Square of 9 matrix
 const RING_COORDS = [
@@ -845,9 +866,9 @@ async function fetchUniverseViaGrowwApi(accessToken, symbols, fetchImpl, savedBa
   return allStocks;
 }
 
-async function loadGannSessionState(stateFile, dateKey) {
+async function loadGannSessionState(stateFile, dateKey, storeImpl = mongoStore) {
   try {
-    const parsed = await mongoStore.readJsonWithFallback(stateFile, 'gann-session-state');
+    const parsed = await storeImpl.readJsonWithFallback(stateFile, docKeyFromFile(stateFile));
     if (parsed?.date === dateKey && parsed?.stocks) {
       return parsed.stocks;
     }
@@ -857,10 +878,13 @@ async function loadGannSessionState(stateFile, dateKey) {
   return {};
 }
 
-export async function resetGannSessionState(stateFile = DEFAULT_GANN_STATE_FILE) {
+export async function resetGannSessionState(
+  stateFile = DEFAULT_GANN_STATE_FILE,
+  storeImpl = mongoStore
+) {
   const dateKey = getIstClock().dateKey;
   const fresh = { date: dateKey, resetAt: new Date().toISOString(), stocks: {} };
-  await mongoStore.writeJsonAndSync(stateFile, fresh, 'gann-session-state');
+  await storeImpl.writeJsonAndSync(stateFile, fresh, docKeyFromFile(stateFile));
   lastGannCache = { key: '', timestamp: 0, payload: null };
   return fresh;
 }
@@ -910,19 +934,26 @@ async function runGannScan({
   fetchImpl,
   allowCache,
   cacheKey,
+  storeImpl = mongoStore,
 }) {
   const dateKey = getIstClock().dateKey;
-  const prevSessionStatesPromise = loadGannSessionState(gannStateFile, dateKey);
+  const prevSessionStatesPromise = loadGannSessionState(gannStateFile, dateKey, storeImpl);
 
   let rawStocks = [];
   let source = 'public_nse_live';
 
-  if (accessToken) {
+  const skipGrowwLive =
+    allowCache && accessToken && (growwForbiddenUntilByToken.get(accessToken) || 0) > Date.now();
+
+  if (accessToken && !skipGrowwLive) {
     try {
       const savedBackup = await loadSavedSheetData(dataFile);
       rawStocks = await fetchUniverseViaGrowwApi(accessToken, symbols, fetchImpl, savedBackup);
       source = 'groww_api';
-    } catch {
+    } catch (err) {
+      if (allowCache && isGrowwLiveDataBlockedError(err)) {
+        growwForbiddenUntilByToken.set(accessToken, Date.now() + GROWW_FORBIDDEN_COOLDOWN_MS);
+      }
       // Fall through cleanly to public market feed
     }
   }
@@ -965,13 +996,9 @@ async function runGannScan({
   }
 
   if (!rawStocks.length) {
-    try {
-      const saved = JSON.parse(await fs.readFile(gannFile, 'utf8'));
-      if (saved?.stocks?.length) {
-        return { ...saved, staleFallback: true };
-      }
-    } catch {
-      // ignore missing fallback
+    const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+    if (saved?.stocks?.length) {
+      return { ...saved, staleFallback: true };
     }
     throw new Error('Unable to fetch NIFTY 500 quotes for Gann Square of 9 scanner.');
   }
@@ -1102,11 +1129,11 @@ async function runGannScan({
     return Date.parse(b.removedTime || b.entryTime || 0) - Date.parse(a.removedTime || a.entryTime || 0);
   });
 
-  // Persist updated session H/L state immediately
-  await mongoStore.writeJsonAndSync(
+  // Persist updated session H/L state immediately (both local JSON and MongoDB when configured)
+  await storeImpl.writeJsonAndSync(
     gannStateFile,
     { date: dateKey, updatedAt: nowIso, stocks: nextSessionStates },
-    'gann-session-state'
+    docKeyFromFile(gannStateFile)
   );
 
   const sellSuggested = evaluated.filter((s) => s.isTriggered && s.direction === 'SELL');
@@ -1151,8 +1178,7 @@ async function runGannScan({
     stocks: evaluated,
   };
 
-  await fs.mkdir(path.dirname(gannFile), { recursive: true });
-  await fs.writeFile(gannFile, JSON.stringify(payload, null, 2), 'utf8');
+  await storeImpl.writeJsonAndSync(gannFile, payload, docKeyFromFile(gannFile));
 
   if (allowCache) {
     lastGannCache = { key: cacheKey, timestamp: Date.now(), payload };
@@ -1173,6 +1199,7 @@ export async function scanNifty500GannEntries({
   gannStateFile = path.join(path.dirname(gannFile), 'gann-session-state.json'),
   fetchImpl = fetch,
   isMarketOpenFn = isNseMarketOpen,
+  storeImpl = mongoStore,
 } = {}) {
   const allowCache = fetchImpl === fetch;
   const cacheKey = `${accessToken ? 'auth' : 'anon'}:${symbols.length}:${gannFile}`;
@@ -1193,14 +1220,15 @@ export async function scanNifty500GannEntries({
 
   // After market close, serve the last saved Gann scan unless user manually triggers force=true
   if (!force && !marketOpen) {
-    try {
-      const saved = JSON.parse(await fs.readFile(gannFile, 'utf8'));
-      if (saved?.stocks?.length) {
-        return { ...saved, marketClosed: true, cachedSnapshot: true };
+    const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+    if (saved?.stocks?.length) {
+      const nextPayload = { ...saved, marketClosed: true, cachedSnapshot: true };
+      if (allowCache) {
+        lastGannCache = { key: cacheKey, timestamp: Date.now(), payload: saved };
       }
-    } catch {
-      // No saved snapshot yet — proceed once to populate initial snapshot
+      return nextPayload;
     }
+    // No saved snapshot yet — proceed once to populate initial snapshot
   }
 
   if (allowCache && !force && inFlightGannScans.has(cacheKey)) {
@@ -1216,6 +1244,7 @@ export async function scanNifty500GannEntries({
     fetchImpl,
     allowCache,
     cacheKey,
+    storeImpl,
   }).finally(() => {
     inFlightGannScans.delete(cacheKey);
   });
@@ -1224,6 +1253,120 @@ export async function scanNifty500GannEntries({
     inFlightGannScans.set(cacheKey, job);
   }
   return job;
+}
+
+/**
+ * Checks whether a saved Gann snapshot is missing today's post-close EOD capture (15:35+ IST Mon-Fri).
+ */
+export function savedNeedsEodCatchup(savedSnapshot, clock = getIstClock()) {
+  if (!clock?.isWeekday) return false;
+  const pastEodTime = clock.hour > 15 || (clock.hour === 15 && clock.minute >= 35);
+  if (!pastEodTime) return false;
+  if (!savedSnapshot?.stocks?.length) return true;
+  if (savedSnapshot.dateKey !== clock.dateKey || !savedSnapshot.fetchedAt) return true;
+  const fetchedMs = Date.parse(savedSnapshot.fetchedAt);
+  if (!Number.isFinite(fetchedMs)) return true;
+  const savedClock = getIstClock(new Date(fetchedMs));
+  if (savedClock.dateKey !== clock.dateKey) return true;
+  return savedClock.hour * 60 + savedClock.minute < 15 * 60 + 35;
+}
+
+/**
+ * Background server scheduler that keeps Gann Sq 9 updated every minute during NSE live market
+ * hours and performs an automatic post-close EOD capture (15:35+ IST Mon-Fri) even when no
+ * client tab is open.
+ */
+export function startGannAutoScheduler({
+  scanFn = scanNifty500GannEntries,
+  getAccessToken = () => '',
+  gannFile = DEFAULT_GANN_FILE,
+  gannStateFile = DEFAULT_GANN_STATE_FILE,
+  dataFile = config.sheet.dataFile,
+  storeImpl = mongoStore,
+  intervalMs = 60_000,
+  startupDelayMs = 2_000,
+  isMarketOpenFn = isNseMarketOpen,
+  getClockFn = getIstClock,
+  symbols = NIFTY_500_SYMBOLS,
+  fetchImpl = fetch,
+} = {}) {
+  const state = {
+    enabled: true,
+    scheduleIst: 'Every 1m (09:00–15:35 IST Mon–Fri) + Auto-EOD (15:35+ IST)',
+    lastScanAt: null,
+    lastCaptureMode: null,
+    lastDateKey: null,
+    lastSource: null,
+    lastError: null,
+  };
+
+  let running = false;
+
+  async function tick() {
+    if (running || typeof scanFn !== 'function') return null;
+    running = true;
+    try {
+      const clock = getClockFn();
+      const marketOpen = Boolean(isMarketOpenFn());
+      const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+      const needsEod = savedNeedsEodCatchup(saved, clock);
+      const missingAny = !saved?.stocks?.length;
+
+      if (!marketOpen && !needsEod && !missingAny) {
+        return null;
+      }
+
+      const captureMode = marketOpen ? 'auto_live' : needsEod ? 'auto_eod' : 'auto_seed';
+      const payload = await scanFn({
+        accessToken: typeof getAccessToken === 'function' ? getAccessToken() : '',
+        force: true,
+        symbols,
+        dataFile,
+        gannFile,
+        gannStateFile,
+        fetchImpl,
+        isMarketOpenFn,
+        storeImpl,
+      });
+
+      state.lastScanAt = payload?.fetchedAt || new Date().toISOString();
+      state.lastCaptureMode = captureMode;
+      state.lastDateKey = payload?.dateKey || clock.dateKey;
+      state.lastSource = payload?.source || null;
+      state.lastError = null;
+      return payload;
+    } catch (err) {
+      state.lastError = err?.message || 'Scheduled Gann scan failed';
+      return null;
+    } finally {
+      running = false;
+    }
+  }
+
+  const startupTimer = startupDelayMs > 0 ? setTimeout(tick, startupDelayMs) : null;
+  startupTimer?.unref?.();
+  const intervalTimer = intervalMs > 0 ? setInterval(tick, intervalMs) : null;
+  intervalTimer?.unref?.();
+
+  return {
+    tick,
+    stop() {
+      if (startupTimer) clearTimeout(startupTimer);
+      if (intervalTimer) clearInterval(intervalTimer);
+      state.enabled = false;
+    },
+    async getStatus() {
+      const clock = getClockFn();
+      const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+      return {
+        ...state,
+        todayDate: clock.dateKey,
+        savedDateKey: saved?.dateKey || null,
+        savedFetchedAt: saved?.fetchedAt || null,
+        todayEodCaptured: Boolean(saved?.stocks?.length) && !savedNeedsEodCatchup(saved, clock),
+      };
+    },
+  };
 }
 
 // Backwards-compatible alias for existing callers/tests
