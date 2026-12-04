@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
+  ArrowUpRight,
   Award,
+  BellRing,
   CheckCircle2,
   Clock,
   Copy,
+  Database,
   Download,
   FileBarChart2,
   FileCode2,
@@ -18,14 +22,20 @@ import {
   PhoneCall,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatDuration, formatRelativeTime } from '../utils/formatters.js';
 
-export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
+export default function AdminPanelPage({
+  onOpenTab,
+  onOpenApiSettings,
+  onNotificationsUpdated = null,
+}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -54,14 +64,34 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
   const [mailTesting, setMailTesting] = useState(false);
   const [mailNotice, setMailNotice] = useState({ type: '', text: '' });
 
+  // Admin -> User Notifications Composer & History state
+  const [sentNotifications, setSentNotifications] = useState([]);
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifMessage, setNotifMessage] = useState('');
+  const [notifTone, setNotifTone] = useState('amber');
+  const [notifTarget, setNotifTarget] = useState('ALL');
+  const [notifSymbol, setNotifSymbol] = useState('');
+  const [notifTab, setNotifTab] = useState('');
+  const [notifSending, setNotifSending] = useState(false);
+  const [notifNotice, setNotifNotice] = useState({ type: '', text: '' });
+  const [activeView, setActiveView] = useState('HUB');
+
+  const openView = useCallback((nextView) => {
+    setActiveView(nextView);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
   const loadClients = useCallback(async () => {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [clientsRes, mailRes, callbacksRes] = await Promise.all([
+      const [clientsRes, mailRes, callbacksRes, notifRes] = await Promise.all([
         api.getAdminClients(),
         api.getAdminMailConfig().catch(() => null),
         api.getAdminAccountCallbacks().catch(() => null),
+        api.getAdminNotifications().catch(() => null),
       ]);
       setData(clientsRes);
       if (clientsRes?.serverNow) {
@@ -83,6 +113,9 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
       if (callbacksRes) {
         setCallbackData(callbacksRes);
         setOpeningUrlInput(callbacksRes.openingLinkUrl || '');
+      }
+      if (Array.isArray(notifRes?.items)) {
+        setSentNotifications(notifRes.items);
       }
     } catch (err) {
       setErrorMsg(err.message || 'Unable to load registered clients.');
@@ -205,6 +238,62 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
       setMailNotice({ type: 'err', text: err.message || 'Unable to clear config.' });
     } finally {
       setMailSaving(false);
+    }
+  };
+
+  const handleSendAdminNotification = async (e) => {
+    e.preventDefault();
+    setNotifSending(true);
+    setNotifNotice({ type: '', text: '' });
+    try {
+      const selectedClient =
+        notifTarget !== 'ALL' ? clients.find((c) => c.id === notifTarget) : null;
+      const res = await api.sendAdminNotification({
+        title: notifTitle,
+        message: notifMessage,
+        tone: notifTone,
+        symbol: notifSymbol,
+        targetTab: notifTab,
+        targetType: selectedClient ? 'USER' : 'ALL',
+        targetUserId: selectedClient?.id || '',
+        targetEmail: selectedClient?.email || '',
+        targetName: selectedClient?.name || '',
+      });
+      if (res?.notification) {
+        setSentNotifications((prev) => [res.notification, ...prev]);
+      }
+      setNotifTitle('');
+      setNotifMessage('');
+      setNotifSymbol('');
+      setNotifTab('');
+      setNotifNotice({
+        type: 'ok',
+        text: selectedClient
+          ? `Notification sent to ${selectedClient.name} (${selectedClient.email}).`
+          : 'Broadcast notification sent to all users.',
+      });
+      onNotificationsUpdated?.();
+    } catch (err) {
+      setNotifNotice({
+        type: 'err',
+        text: err.message || 'Failed to send notification.',
+      });
+    } finally {
+      setNotifSending(false);
+    }
+  };
+
+  const handleDeleteAdminNotification = async (id) => {
+    setNotifNotice({ type: '', text: '' });
+    try {
+      await api.deleteAdminNotification(id);
+      setSentNotifications((prev) => prev.filter((item) => item.id !== id));
+      onNotificationsUpdated?.();
+    } catch (err) {
+      setNotifNotice({
+        type: 'err',
+        text: err.message || 'Unable to delete notification.',
+      });
     }
   };
 
@@ -375,192 +464,512 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
     URL.revokeObjectURL(url);
   };
 
+  const activityModules = [
+    {
+      id: 'login-base',
+      title: 'Users Login Base',
+      badge: `${stats.activeNowCount ?? activeClients.length} Active Now · ${stats.totalClients} Verified`,
+      desc: 'Live user presence KPIs, currently active spotlight, login/logout timestamps & session duration audit.',
+      icon: Activity,
+      tone: 'border-emerald-400/35 bg-emerald-500/12 text-emerald-300',
+      badgeCls: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200',
+    },
+    {
+      id: 'gmail-otp',
+      title: 'Gmail Real OTP Delivery',
+      badge: mailStatus?.configured ? 'Live Gmail Active' : 'Setup Required',
+      desc: 'Connect Google App Password (smtp.gmail.com), inspect SMTP health & dispatch test OTP verification emails.',
+      icon: Mail,
+      tone: 'border-cyan-400/35 bg-cyan-500/12 text-cyan-300',
+      badgeCls: mailStatus?.configured
+        ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+        : 'border-amber-400/35 bg-amber-500/15 text-amber-200',
+    },
+    {
+      id: 'clients-db',
+      title: 'Registered Client Database',
+      badge: `${clients.length} Clients · CSV Export`,
+      desc: 'Full client directory with mobile numbers, emails, cities, trading experience & verification filters.',
+      icon: Database,
+      tone: 'border-blue-400/35 bg-blue-500/12 text-blue-300',
+      badgeCls: 'border-blue-400/35 bg-blue-500/15 text-cyan-200',
+    },
+    {
+      id: 'callbacks',
+      title: 'Free Trading Account Opening Callbacks',
+      badge: `${callbackStats.pendingCount} Pending · ${callbackStats.openedCount} Opened`,
+      desc: 'Manage callback requests, copy referral link, configure partner account opening URL & track lead status.',
+      icon: PhoneCall,
+      tone: 'border-emerald-400/35 bg-teal-500/12 text-teal-300',
+      badgeCls: 'border-amber-400/35 bg-amber-500/15 text-amber-200',
+    },
+    {
+      id: 'send-notifications',
+      title: 'Send Notifications to Users',
+      badge: `${sentNotifications.length} Sent`,
+      desc: 'Compose broadcast alerts or targeted direct messages pushed straight to users’ Notifications tab.',
+      icon: BellRing,
+      tone: 'border-amber-400/35 bg-amber-500/12 text-amber-300',
+      badgeCls: 'border-amber-400/35 bg-amber-500/15 text-amber-200',
+    },
+  ];
+
+  const kpiCards = [
+    {
+      label: 'Active Users Now',
+      sub: `Active in last ${data?.activeWindowMinutes || 15}m`,
+      value: stats.activeNowCount ?? activeClients.length,
+      icon: Activity,
+      tone: 'text-emerald-300 border-emerald-400/35 bg-emerald-500/15',
+      onClick: () => setStatusFilter((prev) => (prev === 'ACTIVE' ? 'ALL' : 'ACTIVE')),
+      highlighted: statusFilter === 'ACTIVE',
+      pulse: (stats.activeNowCount ?? activeClients.length) > 0,
+    },
+    {
+      label: 'Total Verified Clients',
+      sub: 'OTP-confirmed signups',
+      value: stats.totalClients,
+      icon: Users,
+      tone: 'text-cyan-300 border-cyan-400/25 bg-cyan-500/10',
+    },
+    {
+      label: 'Beginner Traders',
+      sub: 'Learning & guided tier',
+      value: stats.beginnerCount,
+      icon: Sparkles,
+      tone: 'text-amber-300 border-amber-400/25 bg-amber-500/10',
+    },
+    {
+      label: 'Experienced Traders',
+      sub: 'Active F&O & equity tier',
+      value: stats.experiencedCount,
+      icon: Award,
+      tone: 'text-emerald-300 border-emerald-400/25 bg-emerald-500/10',
+    },
+    {
+      label: 'Cities / Locations',
+      sub: 'Distinct regional hubs',
+      value: stats.uniqueLocations,
+      icon: MapPin,
+      tone: 'text-indigo-300 border-indigo-400/25 bg-indigo-500/10',
+    },
+  ];
+
+  const renderClientActivityBadge = (client) => {
+    const isActiveNow = Boolean(client.isActive || client.activityStatus === 'ACTIVE');
+    const isIdle = !isActiveNow && client.activityStatus === 'IDLE';
+    if (isActiveNow) {
+      return (
+        <div className="flex flex-col gap-0.5">
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+            </span>
+            Active Now
+          </span>
+          <span className="text-[10px] text-emerald-300/80">
+            Seen {formatRelativeTime(client.lastActiveAt || client.lastLoginAt, effectiveNowMs)}
+          </span>
+        </div>
+      );
+    }
+    if (isIdle) {
+      return (
+        <div className="flex flex-col gap-0.5">
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            Idle
+          </span>
+          <span className="text-[10px] text-slate-400">
+            Seen {formatRelativeTime(client.lastActiveAt || client.lastLoginAt, effectiveNowMs)}
+          </span>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-col gap-0.5">
+        <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
+          Offline
+        </span>
+        <span className="text-[10px] text-slate-500">
+          {client.lastLogoutAt
+            ? `Left ${formatRelativeTime(client.lastLogoutAt, effectiveNowMs)}`
+            : client.lastActiveAt
+              ? `Seen ${formatRelativeTime(client.lastActiveAt, effectiveNowMs)}`
+              : 'No activity'}
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
-      {/* Admin Command Header & Quick Module Strip */}
-      <section className="glass-panel-glow overflow-hidden rounded-3xl p-5 sm:p-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-amber-500 text-white shadow-lg">
-              <ShieldCheck className="h-6 w-6" />
+      {/* Sub-Page Top Bar when viewing an individual Admin activity page */}
+      {activeView !== 'HUB' && (
+        <section className="glass-panel-glow flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => openView('HUB')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Command Center
+            </button>
+
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-black/35 p-1">
+              {activityModules.map((mod) => {
+                const Icon = mod.icon;
+                const active = activeView === mod.id;
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    onClick={() => openView(mod.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      active
+                        ? 'btn-electric text-white'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{mod.title}</span>
+                  </button>
+                );
+              })}
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full border border-amber-400/40 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-amber-200 uppercase">
-                  Administrator Command Center
-                </span>
-                <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-                  {data?.adminEmail || 'muruga.zebu@gmail.com'}
-                </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={loadClients}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </section>
+      )}
+
+      {/* HUB VIEW: Administrator Command Center Dashboard */}
+      {activeView === 'HUB' && (
+        <>
+          <section className="glass-panel-glow overflow-hidden rounded-3xl p-5 sm:p-6">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-amber-500 text-white shadow-lg">
+                  <ShieldCheck className="h-6 w-6" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-amber-400/40 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-amber-200 uppercase">
+                      Administrator Command Center
+                    </span>
+                    <span className="rounded-full border border-white/10 bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+                      {data?.adminEmail || 'muruga.zebu@gmail.com'}
+                    </span>
+                  </div>
+                  <h2 className="mt-1.5 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                    Command Center Dashboard
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-300">
+                    Launch any administrative workspace below — click a card to open its dedicated management page.
+                  </p>
+                </div>
               </div>
-              <h2 className="mt-1.5 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
-                Admin Panel · Client Database &amp; Platform Controls
-              </h2>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-300">
-                Manage verified client signups (Name, Mobile, Email ID, Location &amp; Trading Experience), configure live Gmail OTP delivery, and access broker &amp; reporting modules.
-              </p>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
-            {onOpenApiSettings && (
-              <button
-                type="button"
-                onClick={onOpenApiSettings}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/35 hover:bg-white/10"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-amber-300" />
-                MONEY API Settings
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={filteredClients.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={loadClients}
-              disabled={loading}
-              className="btn-electric inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh Data
-            </button>
-          </div>
-        </div>
-
-        {/* Aligned Admin Quick Navigation Cards */}
-        {onOpenTab && (
-          <div className="mt-5 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
-            {[
-              {
-                id: 'eod',
-                title: 'EOD Report',
-                desc: 'Daily AI tips accuracy & end-of-day performance ledger',
-                icon: FileBarChart2,
-                tone: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300',
-              },
-              {
-                id: 'history',
-                title: 'Orderbook & History',
-                desc: 'Track historical broker orders, trades & execution logs',
-                icon: History,
-                tone: 'border-cyan-400/25 bg-cyan-500/10 text-cyan-300',
-              },
-              {
-                id: 'raw',
-                title: 'API Inspector',
-                desc: 'Inspect live MONEY broker payload & diagnostics JSON',
-                icon: FileCode2,
-                tone: 'border-amber-400/25 bg-amber-500/10 text-amber-300',
-              },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
+              <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
+                {onOpenApiSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenApiSettings}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/35 hover:bg-white/10"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                    MONEY API Settings
+                  </button>
+                )}
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => onOpenTab(item.id)}
-                  className="flex items-start gap-3 rounded-2xl border border-white/10 bg-black/30 p-3.5 text-left transition hover:border-white/25 hover:bg-white/[0.04]"
+                  onClick={loadClients}
+                  disabled={loading}
+                  className="btn-electric inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
                 >
-                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${item.tone}`}>
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-white">{item.title}</div>
-                    <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{item.desc}</p>
-                  </div>
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  Refresh Data
                 </button>
+              </div>
+            </div>
+
+            {/* Command Center Activity Links Grid */}
+            <div className="mt-6 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+              {activityModules.map((mod) => {
+                const Icon = mod.icon;
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    onClick={() => openView(mod.id)}
+                    className="group flex flex-col justify-between rounded-2xl border border-white/12 bg-black/35 p-4 text-left transition hover:-translate-y-0.5 hover:border-cyan-400/45 hover:bg-white/[0.05] hover:shadow-[0_12px_30px_-14px_rgba(34,211,238,0.35)]"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${mod.tone}`}>
+                          <Icon className="h-5 w-5" />
+                        </div>
+                        <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold tabular-nums ${mod.badgeCls}`}>
+                          {mod.badge}
+                        </span>
+                      </div>
+                      <h3 className="mt-3 text-sm font-extrabold text-white group-hover:text-cyan-200">
+                        {mod.title}
+                      </h3>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{mod.desc}</p>
+                    </div>
+
+                    <div className="mt-3.5 inline-flex items-center gap-1 text-[11px] font-bold text-cyan-300 group-hover:text-cyan-200">
+                      <span>Open Page</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* External Console Reports & Diagnostics Strip */}
+            {onOpenTab && (
+              <div className="mt-5 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
+                {[
+                  {
+                    id: 'eod',
+                    title: 'EOD Report',
+                    desc: 'Daily AI tips accuracy, date archive & cleanup tools',
+                    icon: FileBarChart2,
+                    tone: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300',
+                  },
+                  {
+                    id: 'history',
+                    title: 'Orderbook & History',
+                    desc: 'Daily NIFTY Bias snapshots, CSV export & history cleanup',
+                    icon: History,
+                    tone: 'border-cyan-400/25 bg-cyan-500/10 text-cyan-300',
+                  },
+                  {
+                    id: 'raw',
+                    title: 'API Inspector',
+                    desc: 'Inspect live MONEY broker payload & diagnostics JSON',
+                    icon: FileCode2,
+                    tone: 'border-amber-400/25 bg-amber-500/10 text-amber-300',
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onOpenTab(item.id)}
+                      className="flex items-start justify-between gap-3 rounded-2xl border border-white/10 bg-black/30 p-3.5 text-left transition hover:border-white/25 hover:bg-white/[0.04]"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${item.tone}`}>
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-white">{item.title}</div>
+                          <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{item.desc}</p>
+                        </div>
+                      </div>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Compact System Glance KPIs */}
+          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            {kpiCards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.label}
+                  className="glass-panel flex flex-col justify-between rounded-2xl p-4 text-left sm:p-5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                      {card.pulse && (
+                        <span className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                        </span>
+                      )}
+                      {card.label}
+                    </span>
+                    <span className={`rounded-xl border p-2 ${card.tone}`}>
+                      <Icon className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-baseline justify-between gap-2">
+                    <div className="text-3xl font-extrabold text-white tabular-nums">
+                      {card.value}
+                    </div>
+                    <span className="text-[11px] text-slate-400">{card.sub}</span>
+                  </div>
+                </div>
               );
             })}
-          </div>
-        )}
-      </section>
+          </section>
+        </>
+      )}
 
-      {/* Summary KPI Stats */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        {[
-          {
-            label: 'Active Users Now',
-            sub: `Active in last ${data?.activeWindowMinutes || 15}m`,
-            value: stats.activeNowCount ?? activeClients.length,
-            icon: Activity,
-            tone: 'text-emerald-300 border-emerald-400/35 bg-emerald-500/15',
-            onClick: () => setStatusFilter((prev) => (prev === 'ACTIVE' ? 'ALL' : 'ACTIVE')),
-            highlighted: statusFilter === 'ACTIVE',
-            pulse: (stats.activeNowCount ?? activeClients.length) > 0,
-          },
-          {
-            label: 'Total Verified Clients',
-            sub: 'OTP-confirmed signups',
-            value: stats.totalClients,
-            icon: Users,
-            tone: 'text-cyan-300 border-cyan-400/25 bg-cyan-500/10',
-          },
-          {
-            label: 'Beginner Traders',
-            sub: 'Learning & guided tier',
-            value: stats.beginnerCount,
-            icon: Sparkles,
-            tone: 'text-amber-300 border-amber-400/25 bg-amber-500/10',
-          },
-          {
-            label: 'Experienced Traders',
-            sub: 'Active F&O & equity tier',
-            value: stats.experiencedCount,
-            icon: Award,
-            tone: 'text-emerald-300 border-emerald-400/25 bg-emerald-500/10',
-          },
-          {
-            label: 'Cities / Locations',
-            sub: 'Distinct regional hubs',
-            value: stats.uniqueLocations,
-            icon: MapPin,
-            tone: 'text-indigo-300 border-indigo-400/25 bg-indigo-500/10',
-          },
-        ].map((card) => {
-          const Icon = card.icon;
-          const Tag = card.onClick ? 'button' : 'div';
-          return (
-            <Tag
-              key={card.label}
-              type={card.onClick ? 'button' : undefined}
-              onClick={card.onClick}
-              className={`glass-panel flex flex-col justify-between rounded-2xl p-4 text-left sm:p-5 ${
-                card.onClick ? 'cursor-pointer transition hover:border-emerald-400/45' : ''
-              } ${card.highlighted ? 'ring-1 ring-emerald-400/60 bg-emerald-500/[0.06]' : ''}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
-                  {card.pulse && (
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+      {/* PAGE 1: Users Login Base */}
+      {activeView === 'login-base' && (
+        <div className="space-y-6">
+          <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            {kpiCards.map((card) => {
+              const Icon = card.icon;
+              const Tag = card.onClick ? 'button' : 'div';
+              return (
+                <Tag
+                  key={card.label}
+                  type={card.onClick ? 'button' : undefined}
+                  onClick={card.onClick}
+                  className={`glass-panel flex flex-col justify-between rounded-2xl p-4 text-left sm:p-5 ${
+                    card.onClick ? 'cursor-pointer transition hover:border-emerald-400/45' : ''
+                  } ${card.highlighted ? 'ring-1 ring-emerald-400/60 bg-emerald-500/[0.06]' : ''}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                      {card.pulse && (
+                        <span className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                        </span>
+                      )}
+                      {card.label}
                     </span>
-                  )}
-                  {card.label}
-                </span>
-                <span className={`rounded-xl border p-2 ${card.tone}`}>
-                  <Icon className="h-4 w-4" />
-                </span>
-              </div>
-              <div className="mt-3 flex items-baseline justify-between gap-2">
-                <div className="text-3xl font-extrabold text-white tabular-nums">
-                  {card.value}
-                </div>
-                <span className="text-[11px] text-slate-400">{card.sub}</span>
-              </div>
-            </Tag>
-          );
-        })}
-      </section>
+                    <span className={`rounded-xl border p-2 ${card.tone}`}>
+                      <Icon className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <div className="mt-3 flex items-baseline justify-between gap-2">
+                    <div className="text-3xl font-extrabold text-white tabular-nums">
+                      {card.value}
+                    </div>
+                    <span className="text-[11px] text-slate-400">{card.sub}</span>
+                  </div>
+                </Tag>
+              );
+            })}
+          </section>
 
-      {/* Google Mail (Gmail) Live OTP Configuration Section */}
+          <section className="glass-panel overflow-hidden rounded-3xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  Users Login Base &amp; Live Session Activity ({filteredClients.length})
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Real-time active status, login/logout timestamps, login counts &amp; duration tracking
+                </p>
+              </div>
+              <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/30 p-1 text-[11px]">
+                {[
+                  { id: 'ALL', label: 'All Status' },
+                  { id: 'ACTIVE', label: `Active (${activeClients.length})` },
+                  { id: 'OFFLINE', label: 'Offline' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.id)}
+                    className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                      statusFilter === opt.id
+                        ? 'border border-cyan-400/40 bg-cyan-500/20 text-cyan-200'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-black/25 px-5 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-slate-300">
+                <Activity className={`h-3.5 w-3.5 ${activeClients.length > 0 ? 'text-emerald-400' : 'text-slate-500'}`} />
+                Currently Active:
+              </span>
+              {activeClients.length === 0 ? (
+                <span className="text-slate-400">
+                  No client users currently active in the last {data?.activeWindowMinutes || 15} minutes.
+                </span>
+              ) : (
+                activeClients.map((c) => (
+                  <span
+                    key={`lb-active-${c.id}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>{c.name}</span>
+                    <span className="text-emerald-300/80">· {getLiveDurationLabel(c)}</span>
+                  </span>
+                ))
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-xs">
+                <thead className="border-b border-white/10 bg-black/35 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                  <tr>
+                    <th className="px-5 py-3.5">#</th>
+                    <th className="px-4 py-3.5">Status</th>
+                    <th className="px-4 py-3.5">User</th>
+                    <th className="px-4 py-3.5">Email</th>
+                    <th className="px-4 py-3.5">Last Login</th>
+                    <th className="px-4 py-3.5">Session Duration</th>
+                    <th className="px-4 py-3.5">Total Logged In</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {filteredClients.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-5 py-10 text-center text-slate-400">
+                        No users match the selected login filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredClients.map((client, idx) => (
+                      <tr key={`lb-row-${client.id}`} className="transition hover:bg-white/[0.03]">
+                        <td className="px-5 py-3.5 font-mono text-slate-400">{idx + 1}</td>
+                        <td className="px-4 py-3.5">{renderClientActivityBadge(client)}</td>
+                        <td className="px-4 py-3.5 font-bold text-white">{client.name}</td>
+                        <td className="px-4 py-3.5 text-cyan-200">{client.email}</td>
+                        <td className="px-4 py-3.5 text-[11px] text-slate-300">
+                          {client.lastLoginAt ? formatDateTime(client.lastLoginAt) : '—'}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono font-bold text-emerald-200">
+                          {getLiveDurationLabel(client)}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-300">
+                          {getTotalDurationLabel(client)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* PAGE 2: Google Mail (Gmail) Real OTP Delivery */}
+      {activeView === 'gmail-otp' && (
       <section className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex items-start gap-3">
@@ -733,8 +1142,10 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
           </div>
         </div>
       </section>
+      )}
 
-      {/* Client Records Section */}
+      {/* PAGE 3: Registered Client Database */}
+      {activeView === 'clients-db' && (
       <section className="glass-panel overflow-hidden rounded-3xl">
         <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
@@ -747,6 +1158,15 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredClients.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
             <div className="relative min-w-[220px] flex-1 sm:flex-initial">
               <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-slate-500" />
               <input
@@ -1006,8 +1426,10 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
           </table>
         </div>
       </section>
+      )}
 
-      {/* Free Trading Account Opening · Callback Requests Section */}
+      {/* PAGE 4: Free Trading Account Opening Callbacks */}
+      {activeView === 'callbacks' && (
       <section className="glass-panel overflow-hidden rounded-3xl">
         <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
@@ -1200,6 +1622,240 @@ export default function AdminPanelPage({ onOpenTab, onOpenApiSettings }) {
           </table>
         </div>
       </section>
+      )}
+
+      {/* PAGE 5: Send Notifications to Users */}
+      {activeView === 'send-notifications' && (
+      <section className="glass-panel-glow rounded-3xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
+              <BellRing className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-extrabold text-white">
+                Send Notifications to Users
+              </h3>
+              <p className="text-xs text-slate-400">
+                Broadcast market announcements or send direct alerts to any verified client&apos;s Notifications tab
+              </p>
+            </div>
+          </div>
+
+          <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-semibold text-slate-300 tabular-nums">
+            {sentNotifications.length} Sent
+          </span>
+        </div>
+
+        <div className="mt-5 grid gap-5 lg:grid-cols-12">
+          {/* Compose Form */}
+          <form onSubmit={handleSendAdminNotification} className="space-y-3 lg:col-span-6">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                  Target Audience
+                </label>
+                <select
+                  value={notifTarget}
+                  onChange={(e) => setNotifTarget(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                >
+                  <option value="ALL" className="bg-slate-900 text-white">
+                    All Registered Users (Broadcast)
+                  </option>
+                  {clients
+                    .filter((c) => c.role !== 'admin')
+                    .map((c) => (
+                      <option key={c.id} value={c.id} className="bg-slate-900 text-white">
+                        {c.name} ({c.email})
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                  Alert Type / Color
+                </label>
+                <select
+                  value={notifTone}
+                  onChange={(e) => setNotifTone(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                >
+                  <option value="amber" className="bg-slate-900 text-amber-200">
+                    Announcement (Amber)
+                  </option>
+                  <option value="emerald" className="bg-slate-900 text-emerald-200">
+                    Bullish / Opportunity (Green)
+                  </option>
+                  <option value="rose" className="bg-slate-900 text-rose-200">
+                    Warning / Risk Alert (Red)
+                  </option>
+                  <option value="info" className="bg-slate-900 text-cyan-200">
+                    Info / Platform Update (Blue)
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                Notification Title
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="e.g. NIFTY 25,800 Breakout Alert or Market Update"
+                className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                Message
+              </label>
+              <textarea
+                required
+                rows={3}
+                maxLength={800}
+                value={notifMessage}
+                onChange={(e) => setNotifMessage(e.target.value)}
+                placeholder="Write clear trade instructions, announcement details, or important updates..."
+                className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                  Stock / Index Tag (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={notifSymbol}
+                  onChange={(e) => setNotifSymbol(e.target.value.toUpperCase())}
+                  placeholder="e.g. NIFTY, RELIANCE"
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 font-mono text-xs text-white placeholder:font-sans placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold text-slate-300">
+                  Link Button Tab (Optional)
+                </label>
+                <select
+                  value={notifTab}
+                  onChange={(e) => setNotifTab(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                >
+                  <option value="" className="bg-slate-900 text-slate-300">
+                    None
+                  </option>
+                  <option value="gann" className="bg-slate-900 text-white">
+                    Gann Sq 9
+                  </option>
+                  <option value="oi" className="bg-slate-900 text-white">
+                    OI Levels
+                  </option>
+                  <option value="bias" className="bg-slate-900 text-white">
+                    NIFTY Bias
+                  </option>
+                  <option value="builder" className="bg-slate-900 text-white">
+                    Strategy Builder
+                  </option>
+                  <option value="market" className="bg-slate-900 text-white">
+                    Watchlist
+                  </option>
+                  <option value="myview" className="bg-slate-900 text-white">
+                    My View
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            {notifNotice.text && (
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
+                  notifNotice.type === 'ok'
+                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                    : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{notifNotice.text}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={notifSending}
+              className="btn-electric inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {notifSending ? 'Sending...' : 'Send Notification'}
+            </button>
+          </form>
+
+          {/* Sent Notifications History */}
+          <div className="rounded-2xl border border-white/10 bg-black/30 p-4 lg:col-span-6">
+            <div className="mb-3 flex items-center justify-between text-xs font-bold text-slate-200">
+              <span>Sent Notifications History</span>
+              <span className="text-[11px] font-normal text-slate-400">
+                Visible immediately in users&apos; Notifications tab
+              </span>
+            </div>
+
+            {sentNotifications.length === 0 ? (
+              <div className="flex min-h-[220px] items-center justify-center rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-slate-400">
+                No admin notifications sent yet. Compose a broadcast or user alert on the left.
+              </div>
+            ) : (
+              <div className="max-h-[340px] space-y-2.5 overflow-y-auto pr-1">
+                {sentNotifications.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start justify-between gap-2.5 rounded-xl border border-white/10 bg-slate-950/70 p-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200">
+                          {item.targetType === 'USER'
+                            ? `To: ${item.targetName || item.targetEmail}`
+                            : 'All Users'}
+                        </span>
+                        {item.symbol && (
+                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-cyan-200">
+                            {item.symbol}
+                          </span>
+                        )}
+                        <span className="text-[10px] text-slate-500">
+                          {item.createdAt ? formatDateTime(item.createdAt) : ''}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-bold text-white">{item.title}</div>
+                      <p className="mt-0.5 text-[11px] leading-snug text-slate-300">
+                        {item.message}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAdminNotification(item.id)}
+                      title="Delete notification"
+                      className="shrink-0 rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+      )}
     </div>
   );
 }

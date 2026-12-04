@@ -592,3 +592,44 @@ export async function getDailyTipsReport({
   };
 }
 
+export async function deleteTipsReportByDate(
+  dateKey,
+  { reportFile = DEFAULT_TIPS_REPORT_FILE, oiFile = DEFAULT_OI_FILE, now = new Date() } = {}
+) {
+  const cleanDate = String(dateKey || '').trim();
+  const store = await readTrackerStore(reportFile);
+  if (cleanDate && store.days && Object.prototype.hasOwnProperty.call(store.days, cleanDate)) {
+    delete store.days[cleanDate];
+    await writeTrackerStore(reportFile, store);
+  }
+  const report = await getDailyTipsReport({
+    refresh: false,
+    oiFile,
+    now,
+    reportFile,
+  });
+  return {
+    ok: true,
+    deletedDate: cleanDate,
+    report,
+  };
+}
+
+export async function deleteAllTipsReports({
+  reportFile = DEFAULT_TIPS_REPORT_FILE,
+  oiFile = DEFAULT_OI_FILE,
+  now = new Date(),
+} = {}) {
+  await writeTrackerStore(reportFile, { days: {} });
+  const report = await getDailyTipsReport({
+    refresh: false,
+    oiFile,
+    now,
+    reportFile,
+  });
+  return {
+    ok: true,
+    report,
+  };
+}
+

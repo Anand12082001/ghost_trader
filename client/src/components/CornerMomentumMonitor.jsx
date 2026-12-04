@@ -58,7 +58,11 @@ function formatInr(value) {
   return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 }
 
-export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
+export default function CornerMomentumMonitor({
+  onSelectSymbol,
+  onAskAi,
+  onSnapshotUpdated = null,
+}) {
   const [snapshot, setSnapshot] = useState(null);
   const [visiblePopups, setVisiblePopups] = useState([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -134,6 +138,7 @@ export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
   const ingestSnapshot = useCallback((data) => {
     if (!data) return;
     setSnapshot(data);
+    onSnapshotUpdated?.(data);
     const incomingAlerts = Array.isArray(data.alerts)
       ? data.alerts.filter((a) => a && a.kind !== 'INDEX_SPIKE')
       : [];
@@ -183,7 +188,7 @@ export default function CornerMomentumMonitor({ onSelectSymbol, onAskAi }) {
         if (forceRefresh) setScanning(false);
       }
     },
-    [ingestSnapshot]
+    [ingestSnapshot, onSnapshotUpdated]
   );
 
   useEffect(() => {

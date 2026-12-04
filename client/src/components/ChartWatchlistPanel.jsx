@@ -12,6 +12,18 @@ import {
 import { api } from '../services/api.js';
 import { formatINR, formatNumber, formatPct, pnlColor } from '../utils/formatters.js';
 
+const WATCHLIST_FONT_KEY = 'gt_watchlist_font_size_v1';
+
+function loadWatchlistFontPx() {
+  try {
+    const raw = Number(localStorage.getItem(WATCHLIST_FONT_KEY));
+    if (Number.isFinite(raw) && raw >= 10 && raw <= 22) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 12;
+}
+
 function formatCompactVolume(vol) {
   const n = Number(vol);
   if (!Number.isFinite(n) || n <= 0) return '—';
@@ -47,8 +59,19 @@ export default function ChartWatchlistPanel({
   const [suggestions, setSuggestions] = useState([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [sortMode, setSortMode] = useState('DEFAULT');
+  const [fontPx, setFontPx] = useState(loadWatchlistFontPx);
   const [flashMap, setFlashMap] = useState({});
   const prevPricesRef = useRef({});
+
+  const updateFontPx = (nextPx) => {
+    const clamped = Math.min(22, Math.max(10, Number(nextPx) || 12));
+    setFontPx(clamped);
+    try {
+      localStorage.setItem(WATCHLIST_FONT_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Track individual price ticks for emerald/rose row price flash
   useEffect(() => {
@@ -328,6 +351,43 @@ export default function ChartWatchlistPanel({
             ))}
           </div>
 
+          {/* Watchlist Font Size Controls */}
+          <div
+            className="flex items-center gap-0.5 rounded-xl border border-blue-400/15 bg-[#050a1c] p-1"
+            role="group"
+            aria-label="Watchlist font size"
+          >
+            <button
+              type="button"
+              onClick={() => updateFontPx(fontPx - 2)}
+              disabled={fontPx <= 10}
+              title="Decrease Watchlist font size"
+              aria-label="Decrease Watchlist font size"
+              className="rounded-lg px-2 py-0.5 text-[11px] font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              onClick={() => updateFontPx(12)}
+              title="Reset Watchlist font size (12px)"
+              aria-label={`Watchlist font size ${fontPx}px, click to reset`}
+              className="rounded-lg bg-blue-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-cyan-200 tabular-nums transition hover:bg-blue-500/30"
+            >
+              {fontPx}px
+            </button>
+            <button
+              type="button"
+              onClick={() => updateFontPx(fontPx + 2)}
+              disabled={fontPx >= 22}
+              title="Increase Watchlist font size"
+              aria-label="Increase Watchlist font size"
+              className="rounded-lg px-2 py-0.5 text-[11px] font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            >
+              A+
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onRefresh}
@@ -354,23 +414,26 @@ export default function ChartWatchlistPanel({
             Your watchlist is empty. Search and add any NSE/BSE stock above to watch live prices.
           </div>
         ) : (
-          <table className="w-full min-w-[880px] border-collapse text-left tabular-nums">
-            <thead className="sticky top-0 z-10 h-8 bg-[#08102b] text-[10px] font-bold uppercase tracking-wider text-slate-400 shadow-[0_1px_0_rgba(96,165,250,0.18)]">
+          <table
+            className="w-full min-w-[880px] border-collapse text-left tabular-nums"
+            style={{ fontSize: `${fontPx}px` }}
+          >
+            <thead className="sticky top-0 z-10 bg-[#08102b] text-[0.83em] font-bold uppercase tracking-wider text-slate-400 shadow-[0_1px_0_rgba(96,165,250,0.18)]">
               <tr>
-                <th className="w-9 px-3 py-1.5 text-center">#</th>
-                <th className="px-3 py-1.5">Stock</th>
-                <th className="px-3 py-1.5 text-right">Live LTP</th>
-                <th className="px-3 py-1.5 text-right">Day Change</th>
-                <th className="px-3 py-1.5 text-right">Open</th>
-                <th className="px-3 py-1.5 text-right">Day High</th>
-                <th className="px-3 py-1.5 text-right">Day Low</th>
-                <th className="px-3 py-1.5 text-right">Prev Close</th>
-                <th className="px-3 py-1.5 text-right">Volume</th>
-                <th className="px-3 py-1.5 text-right">Time (IST)</th>
-                <th className="px-3 py-1.5 text-right">Actions</th>
+                <th className="w-9 px-[0.75em] py-[0.55em] text-center">#</th>
+                <th className="px-[0.75em] py-[0.55em]">Stock</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Live LTP</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Day Change</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Open</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Day High</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Day Low</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Prev Close</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Volume</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Time (IST)</th>
+                <th className="px-[0.75em] py-[0.55em] text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5 text-xs">
+            <tbody className="divide-y divide-white/5 text-[1em]">
               {orderedRows.map((row, idx) => {
                 const rowTradingSym = row.tradingSymbol || row.symbol;
                 const rowExch = row.exchange || (row.symbol === 'SENSEX' ? 'BSE' : 'NSE');
@@ -392,20 +455,20 @@ export default function ChartWatchlistPanel({
                         : 'hover:bg-white/[0.04]'
                     }`}
                   >
-                    <td className="px-3 py-1.5 text-center font-mono text-[11px] text-slate-500">
+                    <td className="px-[0.75em] py-[0.45em] text-center font-mono text-[0.9em] text-slate-500">
                       {idx + 1}
                     </td>
 
-                    <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-extrabold text-white">
+                    <td className="px-[0.75em] py-[0.45em]">
+                      <div className="flex items-center gap-[0.45em]">
+                        <span className="font-mono text-[1em] font-extrabold text-white">
                           {rowTradingSym}
                         </span>
-                        <span className="rounded bg-white/5 px-1.5 py-0.5 text-[9px] font-bold leading-none text-slate-400">
+                        <span className="rounded bg-white/5 px-[0.4em] py-[0.15em] text-[0.75em] font-bold leading-none text-slate-400">
                           {rowExch}
                         </span>
                         {isActive && (
-                          <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-bold leading-none text-cyan-200">
+                          <span className="rounded bg-cyan-500/20 px-[0.4em] py-[0.15em] text-[0.75em] font-bold leading-none text-cyan-200">
                             ACTIVE
                           </span>
                         )}
@@ -413,7 +476,7 @@ export default function ChartWatchlistPanel({
                     </td>
 
                     <td
-                      className={`px-3 py-1.5 text-right font-mono text-xs font-extrabold transition-colors duration-300 ${
+                      className={`px-[0.75em] py-[0.45em] text-right font-mono text-[1em] font-extrabold transition-colors duration-300 ${
                         flash === 'up'
                           ? 'text-emerald-300'
                           : flash === 'down'
@@ -425,7 +488,7 @@ export default function ChartWatchlistPanel({
                     </td>
 
                     <td
-                      className={`px-3 py-1.5 text-right font-mono text-[11px] font-bold ${
+                      className={`px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] font-bold ${
                         hasChg ? pnlColor(row.day_change) : 'text-slate-500'
                       }`}
                     >
@@ -439,27 +502,27 @@ export default function ChartWatchlistPanel({
                       )}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right font-mono text-[11px] text-slate-200">
+                    <td className="px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] text-slate-200">
                       {row.open != null ? formatINR(row.open) : '—'}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right font-mono text-[11px] font-semibold text-emerald-300">
+                    <td className="px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] font-semibold text-emerald-300">
                       {row.high != null ? formatINR(row.high) : '—'}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right font-mono text-[11px] font-semibold text-rose-300">
+                    <td className="px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] font-semibold text-rose-300">
                       {row.low != null ? formatINR(row.low) : '—'}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right font-mono text-[11px] text-cyan-200">
+                    <td className="px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] text-cyan-200">
                       {row.prev_close != null ? formatINR(row.prev_close) : '—'}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right font-mono text-[11px] text-slate-300">
+                    <td className="px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] text-slate-300">
                       {formatCompactVolume(row.volume)}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right font-mono text-[11px] text-slate-400">
+                    <td className="px-[0.75em] py-[0.45em] text-right font-mono text-[0.92em] text-slate-400">
                       {row.market_time
                         ? new Date(Number(row.market_time) * 1000).toLocaleTimeString('en-IN', {
                             hour12: false,
@@ -470,7 +533,7 @@ export default function ChartWatchlistPanel({
                         : '—'}
                     </td>
 
-                    <td className="px-3 py-1.5 text-right">
+                    <td className="px-[0.75em] py-[0.45em] text-right">
                       <div className="inline-flex items-center justify-end gap-1">
                         <button
                           type="button"
@@ -483,10 +546,10 @@ export default function ChartWatchlistPanel({
                             }
                           }}
                           title={`Jump to ${rowTradingSym} Live Chart`}
-                          className="inline-flex items-center gap-0.5 rounded-md border border-blue-400/20 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200 transition hover:border-cyan-400/45 hover:bg-blue-500/20"
+                          className="inline-flex items-center gap-0.5 rounded-md border border-blue-400/20 bg-blue-500/10 px-[0.45em] py-[0.2em] text-[0.83em] font-semibold text-cyan-200 transition hover:border-cyan-400/45 hover:bg-blue-500/20"
                         >
                           Chart
-                          <ArrowDownRight className="h-2.5 w-2.5" />
+                          <ArrowDownRight className="h-[0.85em] w-[0.85em]" />
                         </button>
                         <button
                           type="button"
@@ -495,9 +558,9 @@ export default function ChartWatchlistPanel({
                             onRemoveSymbol?.(row.symbol);
                           }}
                           title={`Remove ${rowTradingSym} from watchlist`}
-                          className="rounded-md p-1 text-slate-500 opacity-75 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
+                          className="rounded-md p-[0.25em] text-slate-500 opacity-75 transition hover:bg-rose-500/15 hover:text-rose-300 group-hover:opacity-100"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-[1em] w-[1em]" />
                         </button>
                       </div>
                     </td>

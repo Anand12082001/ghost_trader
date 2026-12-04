@@ -124,6 +124,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getUserNotifications: () => apiFetch(`/api/notifications?_=${Date.now()}`),
+  getAdminNotifications: () => apiFetch(`/api/admin/notifications?_=${Date.now()}`),
+  sendAdminNotification: (payload) =>
+    apiFetch('/api/admin/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAdminNotification: (id) =>
+    apiFetch(`/api/admin/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   getAuthStatus: () => apiFetch('/api/auth/status'),
   connectGroww: (payload) =>
     apiFetch('/api/auth/connect', {
@@ -229,6 +240,10 @@ export const api = {
     apiFetch(`/api/history/${encodeURIComponent(date)}`, {
       method: 'DELETE',
     }),
+  deleteAllHistory: () =>
+    apiFetch('/api/history', {
+      method: 'DELETE',
+    }),
   getOiPredictions: (force = false) =>
     apiFetch(`/api/oi/predictions?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
   getGannNifty500: async (force = false) => {
@@ -267,6 +282,14 @@ export const api = {
     if (date) params.set('date', date);
     return apiFetch(`/api/my-view/report?${params.toString()}`);
   },
+  deleteTipsReportByDate: (date) =>
+    apiFetch(`/api/my-view/report/${encodeURIComponent(date)}`, {
+      method: 'DELETE',
+    }),
+  deleteAllTipsReports: () =>
+    apiFetch('/api/my-view/report', {
+      method: 'DELETE',
+    }),
   askAnalyst: ({ message, contextSymbol = '', indicatorInterval = 15, history = [] }) =>
     apiFetch('/api/chat/analyze', {
       method: 'POST',

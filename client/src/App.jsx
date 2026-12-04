@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  Bell,
   Bot,
   CandlestickChart,
-  ClipboardCheck,
-  Code2,
+  ChevronDown,
   Compass,
   Grid3x3,
-  History,
   KeyRound,
+  Layers,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -25,6 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import AccessibilityMenu from './components/AccessibilityMenu.jsx';
 import AdminPanelPage from './components/AdminPanelPage.jsx';
 import AuthPanel from './components/AuthPanel.jsx';
 import BuySellBiasSection from './components/BuySellBiasSection.jsx';
@@ -42,6 +43,7 @@ import MarketBackground3D, {
 import MarketChatbot from './components/MarketChatbot.jsx';
 import MarketExplorer from './components/MarketExplorer.jsx';
 import MyViewPage from './components/MyViewPage.jsx';
+import NotificationsPage, { buildAllNotifications } from './components/NotificationsPage.jsx';
 import OiPredictionSection from './components/OiPredictionSection.jsx';
 import RawJsonInspector from './components/RawJsonInspector.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
@@ -84,8 +86,21 @@ export default function App() {
   const [dashboard, setDashboard] = useState(null);
   const [watchlist, setWatchlist] = useState([]);
   const [niftyBias, setNiftyBias] = useState(null);
-  const [gannEntryCount, setGannEntryCount] = useState(0);
-  const [gannIndexEntryCount, setGannIndexEntryCount] = useState(0);
+  const [gannNifty500Data, setGannNifty500Data] = useState(null);
+  const [gannIndexData, setGannIndexData] = useState(null);
+  const [momentumSnapshot, setMomentumSnapshot] = useState(null);
+  const [adminNotifications, setAdminNotifications] = useState([]);
+  const [notificationsRefreshing, setNotificationsRefreshing] = useState(false);
+  const [notificationsSyncedAt, setNotificationsSyncedAt] = useState(null);
+  const [readNotificationIds, setReadNotificationIds] = useState(() => {
+    try {
+      const raw = localStorage.getItem('gt_notifications_read_ids_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(-200) : [];
+    } catch {
+      return [];
+    }
+  });
   const [activeTab, setActiveTab] = useState(() => {
     if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#gann-index-options') {
       return 'gann';
@@ -105,6 +120,26 @@ export default function App() {
     );
   });
   const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [showProductsMenu, setShowProductsMenu] = useState(false);
+  const productsMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!showProductsMenu) return undefined;
+    const onDocClick = (e) => {
+      if (productsMenuRef.current && !productsMenuRef.current.contains(e.target)) {
+        setShowProductsMenu(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowProductsMenu(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showProductsMenu]);
 
   const openFreeAccountModal = useCallback(() => {
     setShowFreeAccountModal(true);
@@ -157,31 +192,27 @@ export default function App() {
       if (!verifiedUser) {
         setDashboard(null);
         setIsSamplePreview(false);
-        setGannEntryCount(0);
-        setGannIndexEntryCount(0);
+        setGannNifty500Data(null);
+        setGannIndexData(null);
+        setMomentumSnapshot(null);
+        setAdminNotifications([]);
         setActiveTab('overview');
       } else {
-        api
-          .getGannNifty500(false)
-          .then((gannRes) => {
-            const count = Number(
-              gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
-            );
-            setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+        Promise.all([
+          api.getGannNifty500(false).catch(() => null),
+          api.getGannIndexOptions(false).catch(() => null),
+          api.getLiveMomentumMonitor(false).catch(() => null),
+          api.getUserNotifications().catch(() => null),
+        ])
+          .then(([gannRes, idxRes, momRes, admNotifRes]) => {
+            if (gannRes) setGannNifty500Data(gannRes);
+            if (idxRes) setGannIndexData(idxRes);
+            if (momRes) setMomentumSnapshot(momRes);
+            if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
+            setNotificationsSyncedAt(new Date().toISOString());
           })
           .catch(() => {
-            // Non-blocking notification count load
-          });
-        api
-          .getGannIndexOptions(false)
-          .then((idxRes) => {
-            const count = Number(
-              idxRes?.summary?.accurateEntryCount ?? idxRes?.suggestedStocks?.length ?? 0
-            );
-            setGannIndexEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
-          })
-          .catch(() => {
-            // Non-blocking index options notification count load
+            // Non-blocking notification feeds load
           });
 
         if (forceSample) {
@@ -213,7 +244,10 @@ export default function App() {
     const onAuthRequired = () => {
       setClientUser(null);
       setDashboard(null);
-      setGannEntryCount(0);
+      setGannNifty500Data(null);
+      setGannIndexData(null);
+      setMomentumSnapshot(null);
+      setAdminNotifications([]);
       setShowAiDrawer(false);
       setActiveTab('overview');
       openClientAuth('login', {
@@ -254,39 +288,98 @@ export default function App() {
     };
   }, [marketOpen, isSamplePreview, activeTab, clientUser]);
 
-  // Refresh Gann Sq 9 menu notification count every 30s while market is open on other tabs
+  // Refresh Admin notifications (and Gann snapshots while market is open) every 30s
   useEffect(() => {
-    if (!marketOpen || !clientUser || activeTab === 'gann') return undefined;
+    if (!clientUser) return undefined;
     let cancelled = false;
-    const refreshGannCount = async () => {
+    const refreshBackgroundNotifications = async () => {
       if (document.visibilityState === 'hidden') return;
       try {
-        const [gannRes, idxRes] = await Promise.all([
-          api.getGannNifty500(false).catch(() => null),
-          api.getGannIndexOptions(false).catch(() => null),
+        const shouldPollMarketGann = marketOpen && activeTab !== 'gann';
+        const [admNotifRes, gannRes, idxRes] = await Promise.all([
+          api.getUserNotifications().catch(() => null),
+          shouldPollMarketGann ? api.getGannNifty500(false).catch(() => null) : Promise.resolve(null),
+          shouldPollMarketGann ? api.getGannIndexOptions(false).catch(() => null) : Promise.resolve(null),
         ]);
-        if (!cancelled && gannRes) {
-          const count = Number(
-            gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
-          );
-          setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+        if (!cancelled && Array.isArray(admNotifRes?.items)) {
+          setAdminNotifications(admNotifRes.items);
         }
-        if (!cancelled && idxRes) {
-          const idxCount = Number(
-            idxRes?.summary?.accurateEntryCount ?? idxRes?.suggestedStocks?.length ?? 0
-          );
-          setGannIndexEntryCount(Number.isFinite(idxCount) && idxCount > 0 ? idxCount : 0);
-        }
+        if (!cancelled && gannRes) setGannNifty500Data(gannRes);
+        if (!cancelled && idxRes) setGannIndexData(idxRes);
+        if (!cancelled) setNotificationsSyncedAt(new Date().toISOString());
       } catch {
-        // Non-blocking badge refresh
+        // Non-blocking notification refresh
       }
     };
-    const timerId = window.setInterval(refreshGannCount, 30_000);
+    const timerId = window.setInterval(refreshBackgroundNotifications, 30_000);
     return () => {
       cancelled = true;
       window.clearInterval(timerId);
     };
   }, [marketOpen, clientUser, activeTab]);
+
+  const notificationFeed = useMemo(
+    () =>
+      buildAllNotifications({
+        gannNifty500Data,
+        gannIndexData,
+        momentumSnapshot,
+        adminNotifications,
+      }),
+    [gannNifty500Data, gannIndexData, momentumSnapshot, adminNotifications]
+  );
+
+  const unreadNotificationCount = useMemo(() => {
+    const readSet = new Set(readNotificationIds);
+    return notificationFeed.actionableItems.filter((n) => !readSet.has(n.id)).length;
+  }, [notificationFeed, readNotificationIds]);
+
+  const markNotificationRead = useCallback((id) => {
+    if (!id) return;
+    setReadNotificationIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id].slice(-200);
+      try {
+        localStorage.setItem('gt_notifications_read_ids_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    const allIds = notificationFeed.actionableItems.map((n) => n.id);
+    setReadNotificationIds((prev) => {
+      const next = Array.from(new Set([...prev, ...allIds])).slice(-200);
+      try {
+        localStorage.setItem('gt_notifications_read_ids_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, [notificationFeed]);
+
+  const refreshAllNotifications = useCallback(async () => {
+    if (!clientUser) return;
+    setNotificationsRefreshing(true);
+    try {
+      const [gannRes, idxRes, momRes, admNotifRes] = await Promise.all([
+        api.getGannNifty500(marketOpen).catch(() => null),
+        api.getGannIndexOptions(marketOpen).catch(() => null),
+        api.getLiveMomentumMonitor(marketOpen).catch(() => null),
+        api.getUserNotifications().catch(() => null),
+      ]);
+      if (gannRes) setGannNifty500Data(gannRes);
+      if (idxRes) setGannIndexData(idxRes);
+      if (momRes) setMomentumSnapshot(momRes);
+      if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
+      setNotificationsSyncedAt(new Date().toISOString());
+    } finally {
+      setNotificationsRefreshing(false);
+    }
+  }, [clientUser, marketOpen]);
 
   const requireClientAccess = (targetTab, reason) => {
     if (!clientUser) {
@@ -300,6 +393,7 @@ export default function App() {
   };
 
   const handleTabSelect = (tabId) => {
+    setShowProductsMenu(false);
     if (tabId !== 'overview' && !clientUser) {
       openClientAuth('login', {
         nextTab: tabId,
@@ -369,34 +463,43 @@ export default function App() {
     setClientToken('');
     setClientUser(null);
     setDashboard(null);
-    setGannEntryCount(0);
-    setGannIndexEntryCount(0);
+    setGannNifty500Data(null);
+    setGannIndexData(null);
+    setMomentumSnapshot(null);
+    setAdminNotifications([]);
     setIsSamplePreview(false);
     setShowAuthModal(false);
     setShowAiDrawer(false);
     setActiveTab('overview');
   };
 
-  const clientTabs = [
-    { id: 'overview', label: 'Home', icon: LayoutDashboard },
-    { id: 'bias', label: 'NIFTY Bias', icon: Scale },
-    { id: 'gann', label: 'Gann Sq 9', icon: Grid3x3 },
-    { id: 'oi', label: 'OI & Levels', icon: Target },
-    { id: 'market', label: 'Watchlist', icon: CandlestickChart },
-    { id: 'builder', label: 'Strategy Builder', icon: ShieldCheck },
-    { id: 'myview', label: 'My View', icon: Compass },
-    { id: 'ai', label: 'OK JAANU', icon: Bot },
+  const productItems = [
+    {
+      id: 'bias',
+      label: 'NIFTY Bias',
+      subtitle: '10-indicator weighted sentiment',
+      icon: Scale,
+    },
+    {
+      id: 'gann',
+      label: 'Gann Sq 9',
+      subtitle: 'NIFTY 500 & Index Options scanner',
+      icon: Grid3x3,
+    },
+    {
+      id: 'oi',
+      label: 'OI Levels',
+      subtitle: 'Call/Put OI walls, PCR & Max Pain',
+      icon: Target,
+    },
+    {
+      id: 'builder',
+      label: 'Strategy Builder',
+      subtitle: '12 option strategies & payoff curve',
+      icon: ShieldCheck,
+    },
   ];
-
-  const tabs = isAdmin
-    ? [
-        ...clientTabs,
-        { id: 'admin', label: 'Admin Panel', icon: Users },
-        { id: 'eod', label: 'EOD Report', icon: ClipboardCheck },
-        { id: 'history', label: 'History', icon: History },
-        { id: 'raw', label: 'API Inspector', icon: Code2 },
-      ]
-    : clientTabs;
+  const isProductActive = productItems.some((p) => p.id === activeTab);
 
   const statusPill = authStatus?.connected
     ? {
@@ -419,6 +522,14 @@ export default function App() {
         theme={bgTheme}
         biasMood={niftyBias?.dominantSide || niftyBias?.verdict || 'NEUTRAL'}
       />
+
+      {/* Skip to main content link for keyboard & screen reader users */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[10000] focus:rounded-xl focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-xs focus:font-bold focus:text-white focus:shadow-xl"
+      >
+        Skip to main content
+      </a>
 
       {/* Sticky 2-Tier Header: Top Utility Bar + Aligned Horizontal Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-black/55 backdrop-blur-xl">
@@ -462,6 +573,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowThemeMenu((v) => !v)}
+                aria-expanded={showThemeMenu}
+                aria-haspopup="menu"
                 title="Switch 3D Theme"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-white/30 hover:bg-white/10"
               >
@@ -629,60 +742,135 @@ export default function App() {
                 </button>
               </div>
             )}
+
+            {/* Top-Right Corner Accessibility Menu */}
+            <AccessibilityMenu />
           </div>
         </div>
 
-        {/* Row 2: Dedicated Aligned Horizontal Navigation Strip */}
+        {/* Row 2: Dedicated Aligned Horizontal Navigation Strip (Home, Products, Watchlist, My View) */}
         <div className="border-t border-white/10 bg-black/30">
-          <nav className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-2 sm:px-6">
-            {tabs.map((t, idx) => {
-              const Icon = t.icon;
-              const active = activeTab === t.id;
-              const locked = t.id !== 'overview' && !clientUser;
-              const isAdminTab = ['admin', 'eod', 'history', 'raw'].includes(t.id);
-              const prevIsClient = idx === 8 && isAdmin;
-              return (
-                <div key={t.id} className="flex shrink-0 items-center gap-1">
-                  {prevIsClient && (
-                    <span className="mx-1.5 hidden h-4 w-px bg-white/15 sm:inline-block" />
-                  )}
+          <nav
+            aria-label="Main Navigation"
+            className="mx-auto flex max-w-7xl flex-wrap items-center gap-1.5 px-4 py-2 sm:px-6"
+          >
+            {(() => {
+              const renderNavTab = (tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                const locked = tab.id !== 'overview' && !clientUser;
+                return (
                   <button
+                    key={tab.id}
                     type="button"
-                    onClick={() => handleTabSelect(t.id)}
-                    title={locked ? 'Sign in required to unlock' : t.label}
+                    onClick={() => handleTabSelect(tab.id)}
+                    aria-current={active ? 'page' : undefined}
+                    title={locked ? 'Sign in required to unlock' : tab.label}
                     className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                       active
-                        ? isAdminTab
-                          ? 'border border-amber-400/50 bg-amber-500/20 text-amber-100 shadow-sm'
-                          : 'border border-emerald-400/40 bg-emerald-500/18 text-white shadow-sm'
+                        ? 'border border-emerald-400/40 bg-emerald-500/18 text-white shadow-sm'
                         : locked
                           ? 'border border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                          : isAdminTab
-                            ? 'border border-transparent text-amber-200/80 hover:bg-amber-500/10 hover:text-amber-100'
-                            : 'border border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+                          : 'border border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
-                    <span>{t.label}</span>
-                    {!locked && t.id === 'gann' && gannEntryCount + gannIndexEntryCount > 0 && (
-                      <span
-                        title={`${gannEntryCount} stocks + ${gannIndexEntryCount} index/futures kept accurate in Gann Sq 9`}
-                        className="inline-flex h-4.5 min-w-[1.15rem] items-center justify-center rounded-full bg-amber-400 px-1.5 text-[10px] font-black leading-none text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.55)] tabular-nums"
-                      >
-                        {gannEntryCount + gannIndexEntryCount}
+                    <span>{tab.label}</span>
+                    {!locked && Number(tab.badge) > 0 && (
+                      <span className="inline-flex h-4 min-w-[1.1rem] items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-black leading-none text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.55)] tabular-nums">
+                        {tab.badge}
                       </span>
                     )}
                     {locked && <Lock className="h-2.5 w-2.5 text-amber-400/80" />}
                   </button>
-                </div>
+                );
+              };
+
+              return (
+                <>
+                  {renderNavTab({ id: 'overview', label: 'Home', icon: LayoutDashboard })}
+
+                  {/* Products Dropdown (NIFTY Bias, Gann Sq 9, OI Levels, Strategy Builder) */}
+                  <div ref={productsMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowProductsMenu((v) => !v)}
+                      aria-expanded={showProductsMenu}
+                      aria-haspopup="menu"
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                        isProductActive
+                          ? 'border border-emerald-400/40 bg-emerald-500/18 text-white shadow-sm'
+                          : !clientUser
+                            ? 'border border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                            : 'border border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      <span>Products</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                          showProductsMenu ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {showProductsMenu && (
+                      <div
+                        role="menu"
+                        aria-label="Products Menu"
+                        className="glass-panel-glow absolute top-full left-0 z-50 mt-2 w-64 rounded-2xl p-1.5 shadow-2xl"
+                      >
+                        {productItems.map((item) => {
+                          const Icon = item.icon;
+                          const active = activeTab === item.id;
+                          const locked = !clientUser;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => handleTabSelect(item.id)}
+                              aria-current={active ? 'page' : undefined}
+                              className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition ${
+                                active
+                                  ? 'border border-emerald-400/40 bg-emerald-500/18 text-white'
+                                  : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                              }`}
+                            >
+                              <Icon className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2 font-bold">
+                                  <span>{item.label}</span>
+                                  {locked && <Lock className="h-2.5 w-2.5 text-amber-400/80" />}
+                                </div>
+                                <div className="truncate text-[10px] text-slate-400">
+                                  {item.subtitle}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {renderNavTab({ id: 'market', label: 'Watchlist', icon: CandlestickChart })}
+                  {renderNavTab({ id: 'myview', label: 'My View', icon: Compass })}
+                  {renderNavTab({
+                    id: 'notifications',
+                    label: 'Notifications',
+                    icon: Bell,
+                    badge: unreadNotificationCount,
+                  })}
+                </>
               );
-            })}
+            })()}
           </nav>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 mx-auto w-full max-w-7xl flex-1 space-y-8 px-4 py-6 sm:px-6 sm:py-8">
+      <main id="main-content" tabIndex={-1} className="relative z-10 mx-auto w-full max-w-7xl flex-1 space-y-8 px-4 py-6 outline-none sm:px-6 sm:py-8">
         {isSamplePreview && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
             <div className="flex items-center gap-2">
@@ -802,16 +990,10 @@ export default function App() {
           <GannSq9Section
             onSelectSymbol={handleSelectSymbol}
             onScanUpdated={(gannRes) => {
-              const count = Number(
-                gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
-              );
-              setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+              if (gannRes) setGannNifty500Data(gannRes);
             }}
             onIndexScanUpdated={(idxRes) => {
-              const count = Number(
-                idxRes?.summary?.accurateEntryCount ?? idxRes?.suggestedStocks?.length ?? 0
-              );
-              setGannIndexEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+              if (idxRes) setGannIndexData(idxRes);
             }}
           />
         )}
@@ -821,9 +1003,25 @@ export default function App() {
         {clientUser && activeTab === 'builder' && <StrategyBuilderPage />}
 
         {clientUser && activeTab === 'myview' && (
-          <MyViewPage
+          <MyViewPage onSelectSymbol={handleSelectSymbol} />
+        )}
+
+        {clientUser && activeTab === 'notifications' && (
+          <NotificationsPage
+            gannItems={notificationFeed.gannItems}
+            otherItems={notificationFeed.otherItems}
+            readIds={readNotificationIds}
+            refreshing={notificationsRefreshing}
+            lastSyncedAt={notificationsSyncedAt}
+            niftyBias={niftyBias}
+            authStatus={authStatus}
+            marketOpen={marketOpen}
+            isAdmin={isAdmin}
+            onRefresh={refreshAllNotifications}
+            onMarkRead={markNotificationRead}
+            onMarkAllRead={markAllNotificationsRead}
             onSelectSymbol={handleSelectSymbol}
-            onOpenReport={isAdmin ? () => handleTabSelect('eod') : undefined}
+            onOpenTab={handleTabSelect}
           />
         )}
 
@@ -846,6 +1044,7 @@ export default function App() {
           <AdminPanelPage
             onOpenTab={handleTabSelect}
             onOpenApiSettings={() => setShowAuthModal(true)}
+            onNotificationsUpdated={refreshAllNotifications}
           />
         )}
 
@@ -882,6 +1081,7 @@ export default function App() {
         <CornerMomentumMonitor
           onSelectSymbol={handleSelectSymbol}
           onAskAi={handleAskAiSymbol}
+          onSnapshotUpdated={setMomentumSnapshot}
         />
       )}
 

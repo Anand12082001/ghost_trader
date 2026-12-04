@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export const DEFAULT_BG_THEME = 'royal-violet';
 
@@ -88,6 +88,18 @@ export default function MarketBackground3D({
   const moodRef = useRef(biasMood);
   themeRef.current = theme;
   moodRef.current = biasMood;
+  const [reduceMotionOverride, setReduceMotionOverride] = useState(() =>
+    typeof document !== 'undefined' &&
+    document.documentElement.classList.contains('a11y-reduce-motion')
+  );
+
+  useEffect(() => {
+    const onA11yChange = (e) => {
+      setReduceMotionOverride(Boolean(e?.detail?.reduceMotion));
+    };
+    window.addEventListener('gt:a11y-change', onA11yChange);
+    return () => window.removeEventListener('gt:a11y-change', onA11yChange);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -96,8 +108,9 @@ export default function MarketBackground3D({
     if (!ctx) return undefined;
 
     const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      reduceMotionOverride ||
+      (typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -552,7 +565,7 @@ export default function MarketBackground3D({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('scroll', onScroll);
     };
-  }, [theme]);
+  }, [theme, reduceMotionOverride]);
 
   const activePreset =
     THEME_PRESETS.find((t) => t.id === theme) || THEME_PRESETS[0];
@@ -567,6 +580,7 @@ export default function MarketBackground3D({
   return (
     <div
       aria-hidden="true"
+      data-decorative-bg="true"
       className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-700 ${activePreset.baseBg}`}
     >
       <div

@@ -161,6 +161,10 @@ export async function deleteBiasHistoryRecord(dateKey, historyFile = DEFAULT_HIS
   return writeBiasHistory(filtered, historyFile);
 }
 
+export async function deleteAllBiasHistory(historyFile = DEFAULT_HISTORY_FILE) {
+  return writeBiasHistory([], historyFile);
+}
+
 export function startDailyHistoryScheduler({
   captureFn,
   historyFile = DEFAULT_HISTORY_FILE,

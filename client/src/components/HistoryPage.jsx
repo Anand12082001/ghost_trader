@@ -34,6 +34,8 @@ export default function HistoryPage() {
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [loading, setLoading] = useState(true);
   const [capturing, setCapturing] = useState(false);
+  const [confirmMode, setConfirmMode] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadHistory = useCallback(async () => {
@@ -79,16 +81,36 @@ export default function HistoryPage() {
   };
 
   const handleDelete = async (dateKey, e) => {
-    e.stopPropagation();
+    e?.stopPropagation?.();
+    setDeleting(true);
+    setErrorMsg('');
     try {
       const res = await api.deleteHistory(dateKey);
       const list = res?.records || [];
       setRecords(list);
+      setConfirmMode('');
       if (selectedRecord?.date === dateKey) {
         setSelectedRecord(list[0] || null);
       }
     } catch (err) {
       setErrorMsg(err.message || 'Delete failed.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteAllHistory = async () => {
+    setDeleting(true);
+    setErrorMsg('');
+    try {
+      const res = await api.deleteAllHistory();
+      setRecords(res?.records || []);
+      setSelectedRecord(null);
+      setConfirmMode('');
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to delete all history.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -202,6 +224,69 @@ export default function HistoryPage() {
             <Save className={`h-3.5 w-3.5 ${capturing ? 'animate-pulse' : ''}`} />
             {capturing ? 'Capturing Today...' : 'Save Today Snapshot Now'}
           </button>
+
+          {records.length > 0 && selectedRecord?.date && (
+            confirmMode === 'DATE' ? (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-500/15 px-2.5 py-1.5 text-xs">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => handleDelete(selectedRecord.date)}
+                  className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {deleting ? 'Deleting...' : `Confirm Delete ${selectedRecord.date}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmMode('')}
+                  className="rounded-lg px-2 py-1 text-slate-300 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmMode('DATE')}
+                title={`Delete selected date (${selectedRecord.date})`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete {selectedRecord.date}
+              </button>
+            )
+          )}
+
+          {records.length > 0 && (
+            confirmMode === 'ALL' ? (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-500/15 px-2.5 py-1.5 text-xs">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleDeleteAllHistory}
+                  className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {deleting ? 'Clearing...' : `Confirm Delete All (${records.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmMode('')}
+                  className="rounded-lg px-2 py-1 text-slate-300 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmMode('ALL')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete All History
+              </button>
+            )
+          )}
         </div>
       </div>
 

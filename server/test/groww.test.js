@@ -49,6 +49,7 @@ import {
   evaluateFastMovingStocks,
 } from '../src/services/liveMomentumMonitorService.js';
 import {
+  ADMIN_CREDENTIALS,
   createClientAuthService,
   formatSessionDuration,
   setClientSessionCookie,
@@ -4975,6 +4976,341 @@ test('47. Live Chart Watchlist supports NSE/BSE symbols, full OHLCV live prices,
       await new Promise((resolve) => server.close(resolve));
     }
   } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('48. Admin can send broadcast and user-targeted notifications, enforcing role checks & audience isolation', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-admin-notif-'));
+  const authDataFile = path.join(tmpDir, 'client-users.json');
+  const notificationsFile = path.join(tmpDir, 'notifications.json');
+  const sentEmails = [];
+
+  const clientAuthService = createClientAuthService({
+    dataFile: authDataFile,
+    authSecret: 'admin-notif-test-secret',
+    mailConfig: {
+      gmailUser: 'muruga.zebu@gmail.com',
+      gmailAppPassword: 'mock-app-password-1234',
+      fromName: 'Ghost Trader',
+    },
+    mailTransport: {
+      async verify() {
+        return true;
+      },
+      async sendMail(msg) {
+        sentEmails.push(msg);
+        return { messageId: `<ntf-${sentEmails.length}@mock.local>` };
+      },
+    },
+    resendCooldownMs: 0,
+  });
+
+  const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+  const app = createApp({
+    store,
+    clientAuthService,
+    enforceClientAuth: true,
+    sheetOptions: { notificationsFile },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const registerClient = async (name, mobile, email) => {
+    await fetch(`${baseUrl}/api/client-auth/signup/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        mobile,
+        location: 'Chennai',
+        email,
+        tradingExperience: 'Beginner',
+        password: 'ClientPass123',
+      }),
+    });
+    const lastMail = sentEmails[sentEmails.length - 1];
+    const otp = lastMail.text.match(/\b(\d{6})\b/)[1];
+    return fetch(`${baseUrl}/api/client-auth/signup/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, otp }),
+    }).then((r) => r.json());
+  };
+
+  try {
+    const clientA = await registerClient('Alice Trader', '9876543001', 'alice@example.com');
+    const clientB = await registerClient('Bob Trader', '9876543002', 'bob@example.com');
+
+    const adminLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        identifier: ADMIN_CREDENTIALS.email,
+        password: ADMIN_CREDENTIALS.password,
+      }),
+    }).then((r) => r.json());
+    const adminToken = adminLogin.token;
+
+    // 1. Non-admin client cannot send or delete admin notifications
+    const forbiddenSend = await fetch(`${baseUrl}/api/admin/notifications`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${clientA.token}`,
+      },
+      body: JSON.stringify({ title: 'Hack Alert', message: 'Unauthorized test' }),
+    });
+    assert.equal(forbiddenSend.status, 403);
+    assert.equal((await forbiddenSend.json()).code, 'ADMIN_REQUIRED');
+
+    // 2. Admin sends broadcast ALL notification + direct notification for Alice
+    const broadcastRes = await fetch(`${baseUrl}/api/admin/notifications`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        title: 'Market Open Update',
+        message: 'Watch NIFTY 25,800 levels cleanly today.',
+        tone: 'amber',
+        symbol: 'NIFTY',
+        targetTab: 'gann',
+        targetType: 'ALL',
+      }),
+    });
+    assert.equal(broadcastRes.status, 201);
+    const broadcastJson = await broadcastRes.json();
+    assert.equal(broadcastJson.ok, true);
+    assert.equal(broadcastJson.notification.targetType, 'ALL');
+
+    const directRes = await fetch(`${baseUrl}/api/admin/notifications`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        title: 'Direct Setup For Alice',
+        message: 'Check RELIANCE Gann support level.',
+        tone: 'emerald',
+        symbol: 'RELIANCE',
+        targetTab: 'market',
+        targetType: 'USER',
+        targetUserId: clientA.user.id,
+        targetEmail: clientA.user.email,
+        targetName: clientA.user.name,
+      }),
+    }).then((r) => r.json());
+    assert.equal(directRes.ok, true);
+
+    // 3. Alice receives both broadcast + direct; Bob receives only broadcast
+    const aliceList = await fetch(`${baseUrl}/api/notifications`, {
+      headers: { Authorization: `Bearer ${clientA.token}` },
+    }).then((r) => r.json());
+    assert.equal(aliceList.items.length, 2);
+    assert.equal(aliceList.items[0].title, 'Direct Setup For Alice');
+    assert.equal(aliceList.items[1].title, 'Market Open Update');
+
+    const bobList = await fetch(`${baseUrl}/api/notifications`, {
+      headers: { Authorization: `Bearer ${clientB.token}` },
+    }).then((r) => r.json());
+    assert.equal(bobList.items.length, 1);
+    assert.equal(bobList.items[0].title, 'Market Open Update');
+
+    // 4. Admin lists all and deletes direct notification; Alice now sees only broadcast
+    const adminList = await fetch(`${baseUrl}/api/admin/notifications`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(adminList.items.length, 2);
+
+    const delRes = await fetch(`${baseUrl}/api/admin/notifications/${directRes.notification.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(delRes.ok, true);
+
+    const aliceAfterDelete = await fetch(`${baseUrl}/api/notifications`, {
+      headers: { Authorization: `Bearer ${clientA.token}` },
+    }).then((r) => r.json());
+    assert.equal(aliceAfterDelete.items.length, 1);
+    assert.equal(aliceAfterDelete.items[0].title, 'Market Open Update');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('49. Admin can delete History and EOD Reports by single date or delete all, blocking non-admin clients', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-del-hist-eod-'));
+  const authDataFile = path.join(tmpDir, 'client-users.json');
+  const historyFile = path.join(tmpDir, 'bias-history.json');
+  const tipsReportFile = path.join(tmpDir, 'tips-eod-report.json');
+  const sentEmails = [];
+
+  await fs.writeFile(
+    historyFile,
+    JSON.stringify([
+      { date: '2026-12-03', niftyCmp: 25600, niftyBias: { sellPct: 30, buyPct: 70 } },
+      { date: '2026-12-04', niftyCmp: 25750, niftyBias: { sellPct: 40, buyPct: 60 } },
+    ]),
+    'utf8'
+  );
+
+  await fs.writeFile(
+    tipsReportFile,
+    JSON.stringify({
+      days: {
+        '2026-12-03': {
+          date: '2026-12-03',
+          updatedAt: '2026-12-03T10:00:00.000Z',
+          items: [
+            {
+              callKey: 'K1',
+              origin: 'NIFTY_BIAS_INDICATORS',
+              symbol: 'RELIANCE',
+              direction: 'BUY',
+              generatedAt: '2026-12-03T04:00:00.000Z',
+              status: 'ACTIVE',
+            },
+          ],
+        },
+        '2026-12-04': {
+          date: '2026-12-04',
+          updatedAt: '2026-12-04T05:00:00.000Z',
+          items: [
+            {
+              callKey: 'K2',
+              origin: 'NIFTY_BIAS_INDICATORS',
+              symbol: 'TCS',
+              direction: 'BUY',
+              generatedAt: '2026-12-04T04:00:00.000Z',
+              status: 'ACTIVE',
+            },
+          ],
+        },
+      },
+    }),
+    'utf8'
+  );
+
+  const clientAuthService = createClientAuthService({
+    dataFile: authDataFile,
+    authSecret: 'del-hist-eod-secret',
+    mailConfig: {
+      gmailUser: 'muruga.zebu@gmail.com',
+      gmailAppPassword: 'mock-app-password-1234',
+      fromName: 'Ghost Trader',
+    },
+    mailTransport: {
+      async verify() {
+        return true;
+      },
+      async sendMail(msg) {
+        sentEmails.push(msg);
+        return { messageId: `<del-${sentEmails.length}@mock.local>` };
+      },
+    },
+    resendCooldownMs: 0,
+  });
+
+  const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+  const app = createApp({
+    store,
+    clientAuthService,
+    enforceClientAuth: true,
+    sheetOptions: { historyFile, tipsReportFile },
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Sign up non-admin client
+    await fetch(`${baseUrl}/api/client-auth/signup/send-otp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Regular Client',
+        mobile: '9876543222',
+        location: 'Chennai',
+        email: 'reg@example.com',
+        tradingExperience: 'Beginner',
+        password: 'ClientPass123',
+      }),
+    });
+    const otp = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
+    const clientVerify = await fetch(`${baseUrl}/api/client-auth/signup/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'reg@example.com', otp }),
+    }).then((r) => r.json());
+
+    const adminLogin = await fetch(`${baseUrl}/api/client-auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        identifier: ADMIN_CREDENTIALS.email,
+        password: ADMIN_CREDENTIALS.password,
+      }),
+    }).then((r) => r.json());
+    const adminToken = adminLogin.token;
+
+    // 1. Non-admin client blocked from deleting History or EOD Report
+    const clientDelHist = await fetch(`${baseUrl}/api/history`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${clientVerify.token}` },
+    });
+    assert.equal(clientDelHist.status, 403);
+    assert.equal((await clientDelHist.json()).code, 'ADMIN_REQUIRED');
+
+    const clientDelEod = await fetch(`${baseUrl}/api/my-view/report`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${clientVerify.token}` },
+    });
+    assert.equal(clientDelEod.status, 403);
+    assert.equal((await clientDelEod.json()).code, 'ADMIN_REQUIRED');
+
+    // 2. Admin deletes single History date then deletes all remaining History
+    const delOneHist = await fetch(`${baseUrl}/api/history/2026-12-03`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(delOneHist.ok, true);
+    assert.deepEqual(
+      delOneHist.records.map((r) => r.date),
+      ['2026-12-04']
+    );
+
+    const delAllHist = await fetch(`${baseUrl}/api/history`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(delAllHist.ok, true);
+    assert.equal(delAllHist.records.length, 0);
+
+    // 3. Admin deletes single EOD Report date then deletes all remaining EOD Reports
+    const delOneEod = await fetch(`${baseUrl}/api/my-view/report/2026-12-03`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(delOneEod.ok, true);
+    assert.equal(delOneEod.deletedDate, '2026-12-03');
+    assert.deepEqual(delOneEod.report.availableDates, ['2026-12-04']);
+    assert.equal(delOneEod.report.summary.totalTips, 1);
+
+    const delAllEod = await fetch(`${baseUrl}/api/my-view/report`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }).then((r) => r.json());
+    assert.equal(delAllEod.ok, true);
+    assert.equal(delAllEod.report.summary.totalTips, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

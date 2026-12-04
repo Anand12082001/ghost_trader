@@ -22,6 +22,7 @@ import {
 } from '../services/publicMarketFeed.js';
 import {
   DEFAULT_HISTORY_FILE,
+  deleteAllBiasHistory,
   deleteBiasHistoryRecord,
   getIstClock,
   readBiasHistory,
@@ -35,6 +36,8 @@ import { analyzeChatQuery } from '../services/marketChatbotService.js';
 import { buildMyViewRecommendations } from '../services/myViewService.js';
 import {
   DEFAULT_TIPS_REPORT_FILE,
+  deleteAllTipsReports,
+  deleteTipsReportByDate,
   getDailyTipsReport,
 } from '../services/tipsTrackerService.js';
 import { getNiftyHedgingSuggestion } from '../services/niftyHedgeService.js';
@@ -77,6 +80,10 @@ import {
   DEFAULT_ACCOUNT_CALLBACKS_FILE,
   createAccountCallbackService,
 } from '../services/accountCallbackService.js';
+import {
+  DEFAULT_NOTIFICATIONS_FILE,
+  createAdminNotificationService,
+} from '../services/adminNotificationService.js';
 import { docKeyFromFile, mongoStore } from '../services/mongoStore.js';
 
 export function createGrowwRouter({
@@ -88,6 +95,7 @@ export function createGrowwRouter({
   gannScheduler = null,
   clientAuthService = null,
   accountCallbackService = null,
+  adminNotificationService = null,
   enforceClientAuth = false,
 } = {}) {
   const router = express.Router();
@@ -103,6 +111,16 @@ export function createGrowwRouter({
     createAccountCallbackService({
       dataFile: derivedCallbackFile,
       clientAuthService: clientAuth,
+    });
+  const derivedNotificationsFile =
+    sheetOptions.notificationsFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'notifications.json')
+      : DEFAULT_NOTIFICATIONS_FILE);
+  const adminNotifications =
+    adminNotificationService ||
+    createAdminNotificationService({
+      dataFile: derivedNotificationsFile,
     });
 
   router.use(async (req, _res, next) => {
@@ -345,6 +363,47 @@ export function createGrowwRouter({
   router.post('/admin/account-callbacks/config', requireAdmin, async (req, res, next) => {
     try {
       const result = await accountCallbacks.updatePublicConfig(req.body || {});
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // User & Admin Notification Messaging Endpoints
+  router.get('/notifications', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const viewer =
+        req.clientUser || (enforceClientAuth ? null : { id: 'default', email: '', role: 'user' });
+      const result = await adminNotifications.listNotificationsForUser(viewer);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/admin/notifications', requireAdmin, async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const result = await adminNotifications.listAllAdminNotifications();
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/admin/notifications', requireAdmin, async (req, res, next) => {
+    try {
+      const result = await adminNotifications.createNotification(req.body || {}, req.clientUser);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/admin/notifications/:id', requireAdmin, async (req, res, next) => {
+    try {
+      const result = await adminNotifications.deleteNotification(req.params.id);
       res.json(result);
     } catch (err) {
       next(err);
@@ -1247,30 +1306,65 @@ export function createGrowwRouter({
     }
   });
 
+  const guardAdminDelete = (req, res, next) =>
+    enforceClientAuth ? requireAdmin(req, res, next) : next();
+
+  const resolveHistoryFile = () =>
+    sheetOptions.historyFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'bias-history.json')
+      : DEFAULT_HISTORY_FILE);
+
+  const resolveReportFile = () =>
+    sheetOptions.tipsReportFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'tips-eod-report.json')
+      : DEFAULT_TIPS_REPORT_FILE);
+
+  const resolveOiFile = () =>
+    sheetOptions.oiFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'oi-predictions.json')
+      : DEFAULT_OI_FILE);
+
   router.get('/my-view/report', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const refresh = req.query.refresh === 'true' || req.query.force === 'true';
       const date = String(req.query.date || '').trim();
-      const reportFile =
-        sheetOptions.tipsReportFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'tips-eod-report.json')
-          : DEFAULT_TIPS_REPORT_FILE);
-      const oiFile =
-        sheetOptions.oiFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'oi-predictions.json')
-          : DEFAULT_OI_FILE);
       const report = await getDailyTipsReport({
         date,
         refresh,
         accessToken: store.getAccessToken(),
-        oiFile,
+        oiFile: resolveOiFile(),
         fetchImpl,
-        reportFile,
+        reportFile: resolveReportFile(),
       });
       res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/my-view/report', guardAdminDelete, async (_req, res, next) => {
+    try {
+      const result = await deleteAllTipsReports({
+        reportFile: resolveReportFile(),
+        oiFile: resolveOiFile(),
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/my-view/report/:date', guardAdminDelete, async (req, res, next) => {
+    try {
+      const result = await deleteTipsReportByDate(req.params.date, {
+        reportFile: resolveReportFile(),
+        oiFile: resolveOiFile(),
+      });
+      res.json(result);
     } catch (err) {
       next(err);
     }
@@ -1304,14 +1398,18 @@ export function createGrowwRouter({
     }
   });
 
-  router.delete('/history/:date', async (req, res, next) => {
+  router.delete('/history', guardAdminDelete, async (_req, res, next) => {
     try {
-      const historyFilePath =
-        sheetOptions.historyFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'bias-history.json')
-          : DEFAULT_HISTORY_FILE);
-      const records = await deleteBiasHistoryRecord(req.params.date, historyFilePath);
+      const records = await deleteAllBiasHistory(resolveHistoryFile());
+      res.json({ ok: true, records });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/history/:date', guardAdminDelete, async (req, res, next) => {
+    try {
+      const records = await deleteBiasHistoryRecord(req.params.date, resolveHistoryFile());
       res.json({ ok: true, records });
     } catch (err) {
       next(err);

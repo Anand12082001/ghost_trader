@@ -10,6 +10,7 @@ import {
   Download,
   RefreshCw,
   ShieldAlert,
+  Trash2,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -62,6 +63,8 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [confirmMode, setConfirmMode] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
 
   const loadReport = useCallback(async ({ date = '', refresh = false } = {}) => {
@@ -90,6 +93,47 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
       await loadReport({ date: selectedDate, refresh: true });
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const activeDateKey = selectedDate || report?.selectedDate || '';
+  const hasDeletableReport =
+    summary.totalTips > 0 ||
+    Boolean(report?.updatedAt) ||
+    (report?.availableDates?.length || 0) > 1;
+
+  const handleDeleteDate = async () => {
+    if (!activeDateKey) return;
+    setDeleting(true);
+    setError('');
+    try {
+      const res = await api.deleteTipsReportByDate(activeDateKey);
+      if (res?.report) {
+        setReport(res.report);
+        setSelectedDate(res.report.selectedDate || '');
+      }
+      setConfirmMode('');
+    } catch (err) {
+      setError(err.message || `Failed to delete EOD report for ${activeDateKey}.`);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    setDeleting(true);
+    setError('');
+    try {
+      const res = await api.deleteAllTipsReports();
+      if (res?.report) {
+        setReport(res.report);
+        setSelectedDate(res.report.selectedDate || '');
+      }
+      setConfirmMode('');
+    } catch (err) {
+      setError(err.message || 'Failed to delete all EOD reports.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -233,6 +277,70 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               {refreshing ? 'Following Live...' : 'Follow & Refresh Status'}
             </button>
+
+            {activeDateKey && (
+              confirmMode === 'DATE' ? (
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-500/15 px-2.5 py-1.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDeleteDate}
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    {deleting ? 'Deleting...' : `Confirm Delete ${activeDateKey}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmMode('')}
+                    className="rounded-lg px-2 py-1 text-slate-300 hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmMode('DATE')}
+                  disabled={!hasDeletableReport}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete {activeDateKey}
+                </button>
+              )
+            )}
+
+            {(report?.availableDates?.length > 0 || summary.totalTips > 0) && (
+              confirmMode === 'ALL' ? (
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-500/15 px-2.5 py-1.5 text-xs">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDeleteAll}
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    {deleting ? 'Clearing...' : 'Confirm Delete All EOD'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmMode('')}
+                    className="rounded-lg px-2 py-1 text-slate-300 hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmMode('ALL')}
+                  disabled={!hasDeletableReport}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete All EOD
+                </button>
+              )
+            )}
           </div>
         </div>
 

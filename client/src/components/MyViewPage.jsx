@@ -7,7 +7,6 @@ import {
   Bot,
   CandlestickChart,
   CheckCircle2,
-  ClipboardCheck,
   Clock,
   Compass,
   Grid3x3,
@@ -180,7 +179,7 @@ function OriginSectionHeader({ originNumber, originTag, title, subtitle, countBa
   );
 }
 
-export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null }) {
+export default function MyViewPage({ onSelectSymbol = null }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -309,22 +308,6 @@ export default function MyViewPage({ onSelectSymbol = null, onOpenReport = null 
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               {syncing ? 'Analysing Live...' : 'Refresh My View'}
             </button>
-
-            {onOpenReport && (
-              <button
-                type="button"
-                onClick={onOpenReport}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
-              >
-                <ClipboardCheck className="h-3.5 w-3.5" />
-                EOD Report
-                {data?.reportSummary && (
-                  <span className="rounded-md bg-emerald-400/20 px-1.5 py-0.5 text-[10px] tabular-nums">
-                    {data.reportSummary.totalTips}
-                  </span>
-                )}
-              </button>
-            )}
           </div>
         </div>
 

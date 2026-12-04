@@ -20,6 +20,7 @@ export function createApp({
   gannScheduler = null,
   clientAuthService = null,
   accountCallbackService = null,
+  adminNotificationService = null,
   enforceClientAuth = false,
 } = {}) {
   const app = express();
@@ -58,6 +59,7 @@ export function createApp({
       gannScheduler,
       clientAuthService,
       accountCallbackService,
+      adminNotificationService,
       enforceClientAuth,
     })
   );
