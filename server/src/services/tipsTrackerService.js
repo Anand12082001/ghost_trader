@@ -16,16 +16,18 @@ function round2(n) {
   return Number.isFinite(Number(n)) ? Number(Number(n).toFixed(2)) : 0;
 }
 
+const IST_TIME_12_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
 export function formatIstTimeLabel(dateInput = new Date()) {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(d.getTime())) return '—';
-  return `${new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  }).format(d)} IST`;
+  return `${IST_TIME_12_FMT.format(d)} IST`;
 }
 
 function isBearishDirection(direction) {

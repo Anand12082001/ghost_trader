@@ -93,7 +93,7 @@ function extractCandlesFromYahooResult(result) {
   return dedupeAndSortCandles(raw);
 }
 
-async function fetchYahooChartRaw(yahooSymbol, interval, range, fetchImpl = fetch) {
+async function fetchYahooChartRaw(yahooSymbol, interval, range, fetchImpl = fetch, timeoutMs = 8000) {
   let lastError = null;
 
   for (const host of YAHOO_HOSTS) {
@@ -109,7 +109,7 @@ async function fetchYahooChartRaw(yahooSymbol, interval, range, fetchImpl = fetc
           'Cache-Control': 'no-cache',
         },
         cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
 
       if (!res.ok) {
@@ -291,10 +291,11 @@ export async function fetchPublicTick(
 export async function fetchPublicIntradayCandles(
   tradingSymbol,
   fetchImpl = fetch,
-  exchange = 'NSE'
+  exchange = 'NSE',
+  timeoutMs = 4000
 ) {
   const yahooSymbol = toYahooSymbol(tradingSymbol, exchange);
-  const intradayRes = await fetchYahooChartRaw(yahooSymbol, '1m', '1d', fetchImpl);
+  const intradayRes = await fetchYahooChartRaw(yahooSymbol, '1m', '1d', fetchImpl, timeoutMs);
   return extractCandlesFromYahooResult(intradayRes);
 }
 
@@ -606,6 +607,13 @@ export async function fetchIndiaVix(fetchImpl = fetch) {
   };
 }
 
+const IST_DATE_KEY_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 /**
  * Searches Groww F&O directory for the active nearest-expiry Future contract of a stock or index.
  */
@@ -627,12 +635,7 @@ export async function searchGrowwNearFuture(underlying, fetchImpl = fetch) {
   const contents = Array.isArray(json?.data?.content) ? json.data.content : [];
   const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const strictContractRe = new RegExp(`^${escapedPrefix}\\d[A-Z0-9]*FUT$`, 'i');
-  const todayIst = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  const todayIst = IST_DATE_KEY_FMT.format(new Date());
 
   const allMatches = contents
     .filter((c) => {

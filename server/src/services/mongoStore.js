@@ -232,7 +232,11 @@ export function createMongoStore({
 
   async function writeJsonAndSync(filePath, data, docKey = docKeyFromFile(filePath)) {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf8');
+    // Store large multi-hundred-KB Gann payloads compactly so disk & serialization stay lean
+    const serialized = String(docKey || '').startsWith('gann-')
+      ? JSON.stringify(data)
+      : JSON.stringify(data, null, 2);
+    await fs.writeFile(filePath, serialized, 'utf8');
 
     if (isConfigured() && isDefaultStoragePath(filePath, dataDir)) {
       try {

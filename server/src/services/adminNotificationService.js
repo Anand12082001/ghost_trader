@@ -61,7 +61,7 @@ export function createAdminNotificationService({
       items: Array.isArray(state?.items) ? state.items.slice(0, MAX_STORED_NOTIFICATIONS) : [],
     };
     if (canUseMongo) {
-      await activeMongo.writeJsonAndSync(dataFile, mongoDocKey, payload);
+      await activeMongo.writeJsonAndSync(dataFile, payload, mongoDocKey);
       return;
     }
     await fs.mkdir(path.dirname(dataFile), { recursive: true });

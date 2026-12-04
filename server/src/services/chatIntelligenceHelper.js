@@ -12,23 +12,26 @@ function fmtInr(n) {
   });
 }
 
+const IST_FULL_DATE_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  weekday: 'long',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+});
+
+const IST_TIME_12_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
 export function getDetailedIstStatus(now = new Date()) {
   const clock = getIstClock(now);
-  const fullDate = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(now);
-
-  const time12 = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  }).format(now);
+  const fullDate = IST_FULL_DATE_FMT.format(now);
+  const time12 = IST_TIME_12_FMT.format(now);
 
   const totalMins = clock.hour * 60 + clock.minute;
   let marketSession = 'CLOSED (Weekend)';

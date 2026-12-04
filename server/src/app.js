@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
-import { config } from './config/env.js';
+import { config, isOriginAllowed } from './config/env.js';
 import { createGrowwRouter } from './routes/growwRoutes.js';
 import { GrowwApiError } from './services/growwClient.js';
 import { sessionStore } from './services/sessionStore.js';
@@ -33,9 +33,7 @@ export function createApp({
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin) return callback(null, true);
-        const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
-        if (allowedOrigins.includes('*') || allowedOrigins.includes(normalizedOrigin)) {
+        if (isOriginAllowed(origin, allowedOrigins)) {
           return callback(null, true);
         }
         const corsErr = new Error(`Origin ${origin} not allowed by CORS`);

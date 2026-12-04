@@ -1,10 +1,12 @@
+const IST_DATE_KEY_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 function toIstDateKey(tsSeconds) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(Number(tsSeconds) * 1000));
+  return IST_DATE_KEY_FMT.format(new Date(Number(tsSeconds) * 1000));
 }
 
 export function calcSmaSeries(values, period) {

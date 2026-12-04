@@ -5315,6 +5315,89 @@ test('49. Admin can delete History and EOD Reports by single date or delete all,
   }
 });
 
+test('50. CORS allows Netlify preview permalinks, Admin login bypasses full client-list I/O, and Admin notifications sync to MongoDB with right argument order', async () => {
+  const { isOriginAllowed } = await import('../src/config/env.js');
+  const { createClientAuthService, ADMIN_CREDENTIALS } = await import(
+    '../src/services/clientAuthService.js'
+  );
+  const { createAdminNotificationService } = await import(
+    '../src/services/adminNotificationService.js'
+  );
+
+  const allowed = ['https://ghost-trader-console.netlify.app', 'http://localhost:5173'];
+  assert.equal(isOriginAllowed('https://ghost-trader-console.netlify.app', allowed), true);
+  assert.equal(
+    isOriginAllowed('https://6b126df31ba327155f294fd3--ghost-trader-console.netlify.app', allowed),
+    true
+  );
+  assert.equal(isOriginAllowed('http://ghost-trader-console.netlify.app', allowed), true);
+  assert.equal(isOriginAllowed('http://127.0.0.1:5173', allowed), true);
+  assert.equal(isOriginAllowed('https://evil-ghost-trader-console.netlify.app', allowed), false);
+  assert.equal(isOriginAllowed('https://attacker.example.com', allowed), false);
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-login-resilience-'));
+  try {
+    const authService = createClientAuthService({
+      dataFile: path.join(tmpDir, 'client-users.json'),
+      authSecret: 'fixed-fast-admin-secret',
+      mongoStore: {
+        isConfigured: () => true,
+        async listClients() {
+          throw new Error('listClients should not block Admin login');
+        },
+        async readStateDoc() {
+          return null;
+        },
+        async saveClients() {},
+        async writeStateDoc() {},
+      },
+    });
+
+    const loginRes = await authService.login({
+      identifier: ADMIN_CREDENTIALS.email,
+      password: ADMIN_CREDENTIALS.password,
+    });
+    assert.equal(loginRes.ok, true);
+    assert.equal(loginRes.user.role, 'admin');
+    assert.ok(loginRes.token);
+
+    const verifiedAdmin = await authService.authenticateToken(loginRes.token);
+    assert.equal(verifiedAdmin?.role, 'admin');
+    assert.equal(verifiedAdmin?.email, ADMIN_CREDENTIALS.email);
+
+    let capturedWrite = null;
+    const notifService = createAdminNotificationService({
+      dataFile: path.join(tmpDir, 'notifications.json'),
+      mongoStore: {
+        isConfigured: () => true,
+        async readJsonWithFallback() {
+          return { items: [] };
+        },
+        async writeJsonAndSync(filePath, data, docKey) {
+          capturedWrite = { filePath, data, docKey };
+        },
+      },
+    });
+
+    const created = await notifService.createNotification(
+      {
+        title: 'Server Healthy',
+        message: 'Login and notifications synced cleanly.',
+        tone: 'emerald',
+        targetType: 'ALL',
+      },
+      verifiedAdmin
+    );
+    assert.equal(created?.ok, true);
+    assert.ok(created?.notification?.id);
+    assert.equal(capturedWrite?.docKey, 'notifications');
+    assert.equal(Array.isArray(capturedWrite?.data?.items), true);
+    assert.equal(capturedWrite.data.items.length, 1);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

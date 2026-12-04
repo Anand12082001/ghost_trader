@@ -22,6 +22,57 @@ export function parseAllowedOrigins(rawOrigin = 'http://localhost:5173', extraOr
   return [...new Set(combined)];
 }
 
+/**
+ * Matches exact configured origins as well as Netlify deploy-preview/permalink subdomains
+ * and localhost/127.0.0.1 variants when a matching host is configured.
+ */
+export function isOriginAllowed(origin, allowedOrigins = []) {
+  if (!origin) return true;
+  const normalizedOrigin = String(origin).trim().replace(/\/+$/, '');
+  if (!normalizedOrigin) return false;
+  if (allowedOrigins.includes('*') || allowedOrigins.includes(normalizedOrigin)) {
+    return true;
+  }
+
+  let reqUrl;
+  try {
+    reqUrl = new URL(normalizedOrigin);
+  } catch {
+    return false;
+  }
+
+  for (const allowed of allowedOrigins) {
+    if (!allowed || allowed === '*') continue;
+    let allowedUrl;
+    try {
+      allowedUrl = new URL(allowed);
+    } catch {
+      continue;
+    }
+
+    const reqHost = reqUrl.hostname.toLowerCase();
+    const allowedHost = allowedUrl.hostname.toLowerCase();
+
+    // Allow http:// or https:// and preview/permalink subdomains (--site.netlify.app) for Netlify sites
+    if (
+      allowedHost.endsWith('.netlify.app') &&
+      (reqHost === allowedHost || reqHost.endsWith(`--${allowedHost}`))
+    ) {
+      return true;
+    }
+
+    // Allow localhost / 127.0.0.1 interchangeably across dev ports when a local origin is configured
+    if (
+      (allowedHost === 'localhost' || allowedHost === '127.0.0.1') &&
+      (reqHost === 'localhost' || reqHost === '127.0.0.1')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 const rawClientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
 const clientOrigins = parseAllowedOrigins(rawClientOrigin, [process.env.RENDER_EXTERNAL_URL]);
 

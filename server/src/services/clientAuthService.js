@@ -394,7 +394,11 @@ export function createClientAuthService({
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
         return {
-          authSecret: parsed.authSecret || authSecret || crypto.randomBytes(32).toString('hex'),
+          authSecret:
+            parsed.authSecret ||
+            authSecret ||
+            cachedMetaSecret ||
+            crypto.randomBytes(32).toString('hex'),
           users: Array.isArray(parsed.users) ? parsed.users : [],
           pendingOtps: Array.isArray(parsed.pendingOtps) ? parsed.pendingOtps : [],
           mailSettings: parsed.mailSettings || null,
@@ -405,7 +409,7 @@ export function createClientAuthService({
       // Fresh store initialized below
     }
     return {
-      authSecret: authSecret || crypto.randomBytes(32).toString('hex'),
+      authSecret: authSecret || cachedMetaSecret || crypto.randomBytes(32).toString('hex'),
       users: [],
       pendingOtps: [],
       mailSettings: null,
@@ -491,8 +495,36 @@ export function createClientAuthService({
     }
   }
 
+  let cachedMetaSecret = authSecret || '';
+
   function resolveEffectiveSecret(storeState) {
-    return authSecret || storeState.authSecret;
+    const resolved = authSecret || storeState?.authSecret || cachedMetaSecret;
+    if (resolved) cachedMetaSecret = resolved;
+    return resolved;
+  }
+
+  /**
+   * Resolves the HMAC token signing secret without fetching the full client roster,
+   * keeping Admin sign-in and token checks instant even under heavy background load.
+   */
+  async function resolveAuthSecretFast() {
+    if (authSecret) return authSecret;
+    if (cachedMetaSecret) return cachedMetaSecret;
+
+    const localState = await readLocalStore();
+    if (canUseMongo) {
+      try {
+        const meta = await activeMongo.readStateDoc('client_auth_meta');
+        if (meta?.authSecret) {
+          cachedMetaSecret = meta.authSecret;
+          return cachedMetaSecret;
+        }
+      } catch {
+        // Fall back to local store secret cleanly
+      }
+    }
+    cachedMetaSecret = localState.authSecret;
+    return cachedMetaSecret;
   }
 
   function resolveEffectiveMailConfig(storeState) {
@@ -1123,38 +1155,39 @@ export function createClientAuthService({
         });
       }
 
+      // Fixed Admin Panel Login (muruga.zebu@gmail.com) — verify fast without waiting on full client list I/O
+      if (rawId.toLowerCase() === ADMIN_CREDENTIALS.email) {
+        if (pass !== ADMIN_CREDENTIALS.password) {
+          throw new ClientAuthError('Invalid admin password.', {
+            statusCode: 401,
+            code: 'INVALID_CREDENTIALS',
+          });
+        }
+        const secret = await resolveAuthSecretFast();
+        const adminUser = {
+          id: ADMIN_CREDENTIALS.id,
+          name: ADMIN_CREDENTIALS.name,
+          mobile: '—',
+          location: ADMIN_CREDENTIALS.location,
+          email: ADMIN_CREDENTIALS.email,
+          role: 'admin',
+          tradingExperience: 'Admin',
+          emailVerified: true,
+          createdAt: 'System Admin',
+          lastLoginAt: new Date().toISOString(),
+        };
+        const token = signClientToken(adminUser, secret);
+        return {
+          ok: true,
+          message: 'Signed in to Ghost Trader Admin Panel.',
+          user: adminUser,
+          token,
+        };
+      }
+
       return enqueue(async () => {
         const state = await readStore();
         const secret = resolveEffectiveSecret(state);
-
-        // Fixed Admin Panel Login (muruga.zebu@gmail.com)
-        if (rawId.toLowerCase() === ADMIN_CREDENTIALS.email) {
-          if (pass !== ADMIN_CREDENTIALS.password) {
-            throw new ClientAuthError('Invalid admin password.', {
-              statusCode: 401,
-              code: 'INVALID_CREDENTIALS',
-            });
-          }
-          const adminUser = {
-            id: ADMIN_CREDENTIALS.id,
-            name: ADMIN_CREDENTIALS.name,
-            mobile: '—',
-            location: ADMIN_CREDENTIALS.location,
-            email: ADMIN_CREDENTIALS.email,
-            role: 'admin',
-            tradingExperience: 'Admin',
-            emailVerified: true,
-            createdAt: 'System Admin',
-            lastLoginAt: new Date().toISOString(),
-          };
-          const token = signClientToken(adminUser, secret);
-          return {
-            ok: true,
-            message: 'Signed in to Ghost Trader Admin Panel.',
-            user: adminUser,
-            token,
-          };
-        }
 
         const isEmail = rawId.includes('@');
         const user = state.users.find((u) => {
@@ -1343,8 +1376,7 @@ export function createClientAuthService({
 
     async authenticateToken(token) {
       if (!token) return null;
-      const state = await readStore();
-      const secret = resolveEffectiveSecret(state);
+      const secret = await resolveAuthSecretFast();
       const decoded = verifyClientToken(token, secret);
       if (!decoded?.sub) return null;
       if (decoded.sub === ADMIN_CREDENTIALS.id && decoded.role === 'admin') {
@@ -1361,6 +1393,7 @@ export function createClientAuthService({
           lastLoginAt: new Date(decoded.iat || Date.now()).toISOString(),
         };
       }
+      const state = await readStore();
       const user = state.users.find((u) => u.id === decoded.sub);
       if (!user) return null;
 

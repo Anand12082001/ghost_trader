@@ -42,14 +42,16 @@ function roundPrice(v) {
   return Number(n.toFixed(2));
 }
 
+const IST_TIME_12_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
 export function formatIstTimestamp(date = new Date()) {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  }).format(date);
+  return IST_TIME_12_FMT.format(date);
 }
 
 export function getMarketSessionInfo(date = new Date()) {
@@ -627,6 +629,8 @@ export function createLiveMomentumMonitor({
   fetchImpl = fetch,
   universe = NIFTY_100_SYMBOLS,
   checkIntervalMs = MOMENTUM_POPUP_RULES.checkIntervalMs, // 2-minute check interval
+  startupDelayMs = 0,
+  fetchConcurrency = 20,
   minTurnoverCr = MOMENTUM_POPUP_RULES.minTurnoverCr, // > 50 Cr turnover
   minShortMovePct = MOMENTUM_POPUP_RULES.minShortMovePct, // > 3% move in 5-10 min
   minVolume = MOMENTUM_POPUP_RULES.minVolume,
@@ -634,6 +638,7 @@ export function createLiveMomentumMonitor({
 } = {}) {
   let paused = false;
   let started = false;
+  let startupTimer = null;
   let checkTimer = null;
   let inFlightIndex = false;
   let inFlightSweep = false;
@@ -702,7 +707,7 @@ export function createLiveMomentumMonitor({
       const fetched = await fetchStockQuoteBatch(universe, {
         accessToken,
         fetchImpl,
-        concurrency: 20,
+        concurrency: fetchConcurrency,
       });
 
       const cutoffMs = nowMs - MOMENTUM_POPUP_RULES.maxShortWindowMs;
@@ -780,14 +785,17 @@ export function createLiveMomentumMonitor({
     if (started) return;
     started = true;
 
-    // Warm up immediately ONLY during live NSE market hours; stay idle after close unless manually triggered
-    if (isMarketOpenFn()) {
-      void (async () => {
-        await Promise.allSettled([
-          refreshIndices(),
-          runSweepBatch({ isWarmup: true }),
-        ]);
-      })();
+    const triggerWarmup = () => {
+      if (paused || !isMarketOpenFn()) return;
+      void Promise.allSettled([refreshIndices(), runSweepBatch({ isWarmup: true })]);
+    };
+
+    // Warm up ONLY during live NSE market hours (staggered if startupDelayMs is configured)
+    if (startupDelayMs > 0) {
+      startupTimer = setTimeout(triggerWarmup, startupDelayMs);
+      startupTimer.unref?.();
+    } else if (isMarketOpenFn()) {
+      triggerWarmup();
     }
 
     checkTimer = setInterval(() => {
@@ -798,6 +806,10 @@ export function createLiveMomentumMonitor({
   }
 
   function stop() {
+    if (startupTimer) {
+      clearTimeout(startupTimer);
+      startupTimer = null;
+    }
     if (checkTimer) {
       clearInterval(checkTimer);
       checkTimer = null;

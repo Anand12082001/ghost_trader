@@ -446,13 +446,15 @@ async function fetchSingleIndexOi(cfg, { accessToken, fetchImpl }) {
   };
 }
 
+const IST_DATE_KEY_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 function getTodayIstDateKey() {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+  return IST_DATE_KEY_FMT.format(new Date());
 }
 
 /**

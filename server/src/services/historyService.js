@@ -7,27 +7,29 @@ export const DEFAULT_HISTORY_FILE = path.join(
   'bias-history.json'
 );
 
+const IST_DATE_KEY_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const IST_WEEKDAY_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Kolkata',
+  weekday: 'short',
+});
+
+const IST_TIME_HM_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function getIstClock(date = new Date()) {
-  const dateKey = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    weekday: 'short',
-  }).format(date);
-
-  const timeParts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-    .format(date)
-    .split(':');
+  const dateKey = IST_DATE_KEY_FMT.format(date);
+  const weekday = IST_WEEKDAY_FMT.format(date);
+  const timeParts = IST_TIME_HM_FMT.format(date).split(':');
 
   return {
     dateKey,
@@ -169,6 +171,7 @@ export function startDailyHistoryScheduler({
   captureFn,
   historyFile = DEFAULT_HISTORY_FILE,
   intervalMs = 60_000,
+  startupDelayMs = 2_000,
 } = {}) {
   const state = {
     enabled: true,
@@ -206,7 +209,7 @@ export function startDailyHistoryScheduler({
     }
   }
 
-  const startupTimer = setTimeout(tick, 2000);
+  const startupTimer = setTimeout(tick, startupDelayMs);
   startupTimer.unref?.();
   const intervalTimer = setInterval(tick, intervalMs);
   intervalTimer.unref?.();

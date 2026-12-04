@@ -32,16 +32,39 @@ export function setClientToken(token) {
 
 async function apiFetch(url, options = {}) {
   const token = getClientToken();
-  const res = await fetch(resolveApiUrl(url), {
+  const targetUrl = resolveApiUrl(url);
+  const fetchOptions = {
     cache: 'no-store',
     credentials: 'include',
+    ...options,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
-    ...options,
-  });
+  };
+
+  let res;
+  const maxAttempts = options.retryOnNetworkError === false ? 1 : 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      res = await fetch(targetUrl, fetchOptions);
+      break;
+    } catch (networkErr) {
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      const hostHint =
+        API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : 'backend');
+      const err = new Error(
+        `Unable to reach Ghost Trader server (${hostHint}). The backend may be restarting or waking up — please retry in a few seconds.`
+      );
+      err.cause = networkErr;
+      err.code = 'NETWORK_UNREACHABLE';
+      throw err;
+    }
+  }
 
   const data = await res.json().catch(() => null);
   if (!res.ok) {

@@ -53,13 +53,21 @@ const historyScheduler = startDailyHistoryScheduler({
       force: true,
       accessToken: sessionStore.getAccessToken(),
     }),
+  startupDelayMs: 5_000,
+  intervalMs: 120_000,
 });
 
-const momentumMonitor = createLiveMomentumMonitor({ store: sessionStore });
+const momentumMonitor = createLiveMomentumMonitor({
+  store: sessionStore,
+  startupDelayMs: 25_000,
+  fetchConcurrency: 6,
+});
 momentumMonitor.start();
 
 const gannScheduler = startGannAutoScheduler({
   getAccessToken: () => sessionStore.getAccessToken(),
+  startupDelayMs: 12_000,
+  intervalMs: 120_000,
 });
 
 const clientAuthService = createClientAuthService();

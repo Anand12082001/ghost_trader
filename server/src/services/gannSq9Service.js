@@ -148,7 +148,7 @@ function sqAtRoot(root) {
  * - Buy Recommendation: buyAbove + buyTargets (R1..R4 * 0.9995) + buyStoploss (sellBelow)
  * - Sell Recommendation: sellBelow + sellTargets (S1..S4 * 1.0005) + sellStoploss (buyAbove)
  */
-export function calculateGannSquareOf9(priceInput) {
+export function calculateGannSquareOf9(priceInput, { includeGrid = true } = {}) {
   const price = Number(priceInput);
   if (!Number.isFinite(price) || price <= 0) {
     throw new Error('Price must be a positive number for Gann Square of 9 calculation.');
@@ -175,66 +175,69 @@ export function calculateGannSquareOf9(priceInput) {
     round2(sqAtRoot(Math.max(0.125, (sellStepIdx - k) * 0.125)) * 1.0005)
   );
 
-  // Construct 7x7 visual matrix centered at floor(sqrt(price)) - 1
+  // Construct 7x7 visual matrix centered at floor(sqrt(price)) - 1 only when requested
   const baseRoot = Math.max(0, Math.floor(sr) - 1);
-  const grid = Array.from({ length: 7 }, (_, r) =>
-    Array.from({ length: 7 }, (__, c) => {
-      const isDiag = r === c || r + c === 6;
-      const isCardinal = r === 3 || c === 3;
-      let kind = 'empty';
-      if (r === 3 && c === 3) kind = 'center';
-      else if (isDiag) kind = 'diagonal';
-      else if (isCardinal) kind = 'cardinal';
-      return {
-        row: r,
-        col: c,
-        value: null,
-        kind,
-        isLtpMarker: false,
-        isBuyEntry: false,
-        isSellEntry: false,
-      };
-    })
-  );
+  let grid = [];
+  if (includeGrid) {
+    grid = Array.from({ length: 7 }, (_, r) =>
+      Array.from({ length: 7 }, (__, c) => {
+        const isDiag = r === c || r + c === 6;
+        const isCardinal = r === 3 || c === 3;
+        let kind = 'empty';
+        if (r === 3 && c === 3) kind = 'center';
+        else if (isDiag) kind = 'diagonal';
+        else if (isCardinal) kind = 'cardinal';
+        return {
+          row: r,
+          col: c,
+          value: null,
+          kind,
+          isLtpMarker: false,
+          isBuyEntry: false,
+          isSellEntry: false,
+        };
+      })
+    );
 
-  for (let step = 0; step < RING_COORDS.length; step++) {
-    const [r, c] = RING_COORDS[step];
-    const val = round2(sqAtRoot(baseRoot + step * 0.125));
-    grid[r][c].value = val;
-    if (Math.abs(val - buyEntry) < 0.02) grid[r][c].isBuyEntry = true;
-    if (Math.abs(val - sellEntry) < 0.02) grid[r][c].isSellEntry = true;
-  }
-
-  // Place yellow reference LTP marker cleanly between/beside sellEntry and buyEntry cells
-  const baseStep = Math.round(baseRoot / 0.125);
-  const sellLocal = sellStepIdx - baseStep;
-  const buyLocal = buyStepIdx - baseStep;
-  if (sellLocal >= 0 && buyLocal < RING_COORDS.length) {
-    const [r1, c1] = RING_COORDS[sellLocal] || [1, 3];
-    const [r2, c2] = RING_COORDS[buyLocal] || [1, 5];
-    const mr = Math.round((r1 + r2) / 2);
-    const mc = Math.round((c1 + c2) / 2);
-    if (r1 === r2 || c1 === c2) {
-      if (grid[mr]?.[mc] && grid[mr][mc].value === null) {
-        grid[mr][mc].value = round2(price);
-        grid[mr][mc].kind = 'ltp';
-        grid[mr][mc].isLtpMarker = true;
-      }
+    for (let step = 0; step < RING_COORDS.length; step++) {
+      const [r, c] = RING_COORDS[step];
+      const val = round2(sqAtRoot(baseRoot + step * 0.125));
+      grid[r][c].value = val;
+      if (Math.abs(val - buyEntry) < 0.02) grid[r][c].isBuyEntry = true;
+      if (Math.abs(val - sellEntry) < 0.02) grid[r][c].isSellEntry = true;
     }
-    if (!grid.flat().some((cell) => cell.isLtpMarker)) {
-      const neighbors = [
-        [r1, c2],
-        [r2, c1],
-        [r2, Math.max(0, c2 - 1)],
-        [Math.max(0, r2 - 1), c2],
-        [r1, Math.min(6, c1 + 1)],
-      ];
-      for (const [nr, nc] of neighbors) {
-        if (grid[nr]?.[nc] && grid[nr][nc].value === null) {
-          grid[nr][nc].value = round2(price);
-          grid[nr][nc].kind = 'ltp';
-          grid[nr][nc].isLtpMarker = true;
-          break;
+
+    // Place yellow reference LTP marker cleanly between/beside sellEntry and buyEntry cells
+    const baseStep = Math.round(baseRoot / 0.125);
+    const sellLocal = sellStepIdx - baseStep;
+    const buyLocal = buyStepIdx - baseStep;
+    if (sellLocal >= 0 && buyLocal < RING_COORDS.length) {
+      const [r1, c1] = RING_COORDS[sellLocal] || [1, 3];
+      const [r2, c2] = RING_COORDS[buyLocal] || [1, 5];
+      const mr = Math.round((r1 + r2) / 2);
+      const mc = Math.round((c1 + c2) / 2);
+      if (r1 === r2 || c1 === c2) {
+        if (grid[mr]?.[mc] && grid[mr][mc].value === null) {
+          grid[mr][mc].value = round2(price);
+          grid[mr][mc].kind = 'ltp';
+          grid[mr][mc].isLtpMarker = true;
+        }
+      }
+      if (!grid.flat().some((cell) => cell.isLtpMarker)) {
+        const neighbors = [
+          [r1, c2],
+          [r2, c1],
+          [r2, Math.max(0, c2 - 1)],
+          [Math.max(0, r2 - 1), c2],
+          [r1, Math.min(6, c1 + 1)],
+        ];
+        for (const [nr, nc] of neighbors) {
+          if (grid[nr]?.[nc] && grid[nr][nc].value === null) {
+            grid[nr][nc].value = round2(price);
+            grid[nr][nc].kind = 'ltp';
+            grid[nr][nc].isLtpMarker = true;
+            break;
+          }
         }
       }
     }
@@ -505,7 +508,7 @@ export function evaluateStockGannEntry(stock, prevState = null, { nowIso = new D
     return null;
   }
 
-  const gann = calculateGannSquareOf9(prevClose);
+  const gann = calculateGannSquareOf9(prevClose, { includeGrid: false });
   const { buyEntry, sellEntry, buyTargets, sellTargets, buyStopLoss, sellStopLoss } = gann;
 
   // All Recommendation Levels calculated from Prev Day Close
@@ -982,7 +985,7 @@ function collectLiveRefinementCandidates(symbols = [], baseRows = [], prevSessio
     const high = Number(row.high);
     const low = Number(row.low);
     if (!(prevClose > 0) || !(high > 0) || !(low > 0)) continue;
-    const g = calculateGannSquareOf9(prevClose);
+    const g = calculateGannSquareOf9(prevClose, { includeGrid: false });
     const resLvls = [g.buyEntry, ...g.buyTargets];
     const supLvls = [g.sellEntry, ...g.sellTargets];
     const nearRes = resLvls.some((lv) => lv > 0 && (Math.abs(high - lv) / lv) * 100 <= 0.02);
@@ -1134,81 +1137,99 @@ async function finalizeAndPersistGannScan({
   const timingNeedsFetch = timingTargets.filter((row) => {
     const st = nextSessionStates[row.symbol];
     if (!st) return false;
-    return st.chartSyncedHigh !== row.high || st.chartSyncedLow !== row.low || !st.chartTimingResolved;
+    const needsRefresh =
+      st.chartSyncedHigh !== row.high || st.chartSyncedLow !== row.low || !st.chartTimingResolved;
+    if (!needsRefresh) return false;
+    // Avoid stalling every 1-2m scan if Yahoo chart lookup already failed recently
+    const lastTriedMs = Number(st.chartSyncTriedAt || 0);
+    if (lastTriedMs > 0 && nowMs - lastTriedMs < 5 * 60_000 && !st.chartTimingResolved) {
+      return false;
+    }
+    return true;
   });
 
   if (timingNeedsFetch.length > 0) {
-    await Promise.allSettled(
-      timingNeedsFetch.map(async (row) => {
-        try {
-          const candles = await fetchPublicIntradayCandles(row.symbol, fetchImpl, row.exchange || 'NSE');
+    const timingConcurrency = 4;
+    for (let i = 0; i < timingNeedsFetch.length; i += timingConcurrency) {
+      const batch = timingNeedsFetch.slice(i, i + timingConcurrency);
+      await Promise.allSettled(
+        batch.map(async (row) => {
           const st = nextSessionStates[row.symbol];
           if (!st) return;
-          const activeSide =
-            row.direction === 'SELL' || row.direction === 'BUY'
-              ? row.direction
-              : st.sellBrokenForDay || st.sellEnteredAt
-                ? 'SELL'
-                : 'BUY';
-          const timings = extractGannChartTimings({
-            candles,
-            dateKey,
-            high: row.high,
-            low: row.low,
-            matchedLevelPrice:
-              row.matchedLevel?.price ||
-              (activeSide === 'SELL' ? st.sellMatchedPrice : st.buyMatchedPrice),
-            side: activeSide,
-          });
-          if (!timings) return;
+          st.chartSyncTriedAt = nowMs;
+          try {
+            const candles = await fetchPublicIntradayCandles(
+              row.symbol,
+              fetchImpl,
+              row.exchange || 'NSE',
+              4000
+            );
+            const activeSide =
+              row.direction === 'SELL' || row.direction === 'BUY'
+                ? row.direction
+                : st.sellBrokenForDay || st.sellEnteredAt
+                  ? 'SELL'
+                  : 'BUY';
+            const timings = extractGannChartTimings({
+              candles,
+              dateKey,
+              high: row.high,
+              low: row.low,
+              matchedLevelPrice:
+                row.matchedLevel?.price ||
+                (activeSide === 'SELL' ? st.sellMatchedPrice : st.buyMatchedPrice),
+              side: activeSide,
+            });
+            if (!timings) return;
 
-          st.chartTimingResolved = true;
-          st.chartSyncedHigh = row.high;
-          st.chartSyncedLow = row.low;
-          if (timings.highKeptTime) {
-            st.highKeptTime = timings.highKeptTime;
-            row.highKeptTime = timings.highKeptTime;
-          }
-          if (timings.lowKeptTime) {
-            st.lowKeptTime = timings.lowKeptTime;
-            row.lowKeptTime = timings.lowKeptTime;
-          }
-          if (st.sellEnteredAt) {
-            if (timings.highKeptTime) st.sellHighKeptTime = timings.highKeptTime;
-            if (timings.lowKeptTime) st.sellLowKeptTime = timings.lowKeptTime;
-            if (activeSide === 'SELL' && timings.gannEntryTime) {
-              st.sellGannEntryTime = timings.gannEntryTime;
+            st.chartTimingResolved = true;
+            st.chartSyncedHigh = row.high;
+            st.chartSyncedLow = row.low;
+            if (timings.highKeptTime) {
+              st.highKeptTime = timings.highKeptTime;
+              row.highKeptTime = timings.highKeptTime;
             }
-          }
-          if (st.buyEnteredAt) {
-            if (timings.highKeptTime) st.buyHighKeptTime = timings.highKeptTime;
-            if (timings.lowKeptTime) st.buyLowKeptTime = timings.lowKeptTime;
-            if (activeSide === 'BUY' && timings.gannEntryTime) {
-              st.buyGannEntryTime = timings.gannEntryTime;
+            if (timings.lowKeptTime) {
+              st.lowKeptTime = timings.lowKeptTime;
+              row.lowKeptTime = timings.lowKeptTime;
             }
-          }
+            if (st.sellEnteredAt) {
+              if (timings.highKeptTime) st.sellHighKeptTime = timings.highKeptTime;
+              if (timings.lowKeptTime) st.sellLowKeptTime = timings.lowKeptTime;
+              if (activeSide === 'SELL' && timings.gannEntryTime) {
+                st.sellGannEntryTime = timings.gannEntryTime;
+              }
+            }
+            if (st.buyEnteredAt) {
+              if (timings.highKeptTime) st.buyHighKeptTime = timings.highKeptTime;
+              if (timings.lowKeptTime) st.buyLowKeptTime = timings.lowKeptTime;
+              if (activeSide === 'BUY' && timings.gannEntryTime) {
+                st.buyGannEntryTime = timings.gannEntryTime;
+              }
+            }
 
-          if (activeSide === 'SELL' && (st.sellGannEntryTime || st.sellEnteredAt)) {
-            row.gannEntryTime = st.sellGannEntryTime || st.sellEnteredAt;
-            row.entryTime = row.gannEntryTime;
-            row.extremeKeptTime = st.sellHighKeptTime || st.highKeptTime || null;
-          } else if (activeSide === 'BUY' && (st.buyGannEntryTime || st.buyEnteredAt)) {
-            row.gannEntryTime = st.buyGannEntryTime || st.buyEnteredAt;
-            row.entryTime = row.gannEntryTime;
-            row.extremeKeptTime = st.buyLowKeptTime || st.lowKeptTime || null;
-          }
-          if (row.entryTime) {
-            const eMs = Date.parse(row.entryTime);
-            const endMs = row.removedTime ? Date.parse(row.removedTime) : nowMs;
-            if (Number.isFinite(eMs) && Number.isFinite(endMs)) {
-              row.durationMs = Math.max(0, endMs - eMs);
+            if (activeSide === 'SELL' && (st.sellGannEntryTime || st.sellEnteredAt)) {
+              row.gannEntryTime = st.sellGannEntryTime || st.sellEnteredAt;
+              row.entryTime = row.gannEntryTime;
+              row.extremeKeptTime = st.sellHighKeptTime || st.highKeptTime || null;
+            } else if (activeSide === 'BUY' && (st.buyGannEntryTime || st.buyEnteredAt)) {
+              row.gannEntryTime = st.buyGannEntryTime || st.buyEnteredAt;
+              row.entryTime = row.gannEntryTime;
+              row.extremeKeptTime = st.buyLowKeptTime || st.lowKeptTime || null;
             }
+            if (row.entryTime) {
+              const eMs = Date.parse(row.entryTime);
+              const endMs = row.removedTime ? Date.parse(row.removedTime) : nowMs;
+              if (Number.isFinite(eMs) && Number.isFinite(endMs)) {
+                row.durationMs = Math.max(0, endMs - eMs);
+              }
+            }
+          } catch {
+            // Graceful fallback to session scan timestamps if intraday chart endpoint is unavailable
           }
-        } catch {
-          // Graceful fallback to session scan timestamps if intraday chart endpoint is unavailable
-        }
-      })
-    );
+        })
+      );
+    }
   }
 
   // Build complete end-to-end session track ledger across all filtered & removed entries
@@ -1811,6 +1832,11 @@ export function startGannAutoScheduler(options = {}) {
         state.lastDateKey = primaryPayload?.dateKey || clock.dateKey;
         state.lastSource = primaryPayload?.source || null;
         state.lastError = null;
+      }
+
+      if (needsStocksScan && needsIndexScan) {
+        // Yield briefly between heavy 500-stock scan and Index Options scan so HTTP requests stay responsive
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
       if (needsIndexScan) {
