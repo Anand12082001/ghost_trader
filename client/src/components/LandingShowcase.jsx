@@ -83,10 +83,10 @@ export default function LandingShowcase({
       num: '05',
       tabId: 'market',
       icon: CandlestickChart,
-      badge: '1m to 1D Candles',
-      title: 'Live Charts',
-      summary: 'Interactive zoomable candlesticks & volume bars with auto-updating live ticks & market depth.',
-      highlight: 'Inspect any NSE/BSE equity or index cleanly.',
+      badge: 'Live Watchlist + Charts',
+      title: 'Watchlist',
+      summary: 'Full-width live NSE/BSE watchlist with OHLCV streaming alongside interactive zoomable candlestick charts.',
+      highlight: 'Watch 15+ stocks live on screen & inspect any chart cleanly.',
     },
     {
       num: '06',
@@ -226,7 +226,7 @@ export default function LandingShowcase({
                   className="btn-electric inline-flex items-center gap-2 rounded-xl px-6 py-3 text-xs font-bold text-white transition sm:text-sm"
                 >
                   <CandlestickChart className="h-4 w-4" />
-                  Open Live Charts
+                  Open Watchlist
                 </button>
 
                 <button
@@ -519,7 +519,7 @@ export default function LandingShowcase({
                 </span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                Once signed in, Ghost Trader continuously tracks all 100 NIFTY stocks plus NIFTY (`±22 pts`) &amp; BANKNIFTY (`±60 pts`) — popping instant corner alerts with Entry Zone, Stop Loss, Target 1, Target 2, and 1-click jump to Live Charts or OK JAANU AI.
+                Once signed in, Ghost Trader continuously tracks all 100 NIFTY stocks plus NIFTY (`±22 pts`) &amp; BANKNIFTY (`±60 pts`) — popping instant corner alerts with Entry Zone, Stop Loss, Target 1, Target 2, and 1-click jump to Watchlist or OK JAANU AI.
               </p>
             </div>
           </div>

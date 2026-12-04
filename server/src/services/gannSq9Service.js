@@ -10,10 +10,14 @@ import { fetchLtp, fetchOhlc } from './growwClient.js';
 import { getIstClock, isNseMarketOpen } from './historyService.js';
 import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import {
+  fetchGrowwFnoLiveQuote,
   fetchGrowwPublicBatchOhlc,
   fetchPublicBatchOhlc,
   fetchPublicIntradayCandles,
+  fetchPublicTick,
   fetchTradingViewBatchOhlc,
+  fetchTradingViewTickers,
+  searchGrowwNearFuture,
 } from './publicMarketFeed.js';
 import { loadSavedSheetData } from './sheetBiasService.js';
 
@@ -27,12 +31,77 @@ export const DEFAULT_GANN_STATE_FILE = path.join(
   'gann-session-state.json'
 );
 
+export const DEFAULT_GANN_INDEX_FILE = path.join(
+  path.dirname(config.sheet.dataFile),
+  'gann-index-options.json'
+);
+
+export const DEFAULT_GANN_INDEX_STATE_FILE = path.join(
+  path.dirname(config.sheet.dataFile),
+  'gann-index-options-state.json'
+);
+
+export const INDEX_OPTIONS_SCRIPTS = [
+  {
+    symbol: 'NIFTY',
+    displayName: 'NIFTY Index',
+    scriptType: 'INDEX',
+    indexGroup: 'INDEX SPOT',
+    exchange: 'NSE',
+    tvTicker: 'NSE:NIFTY',
+  },
+  {
+    symbol: 'NIFTY FUT',
+    displayName: 'NIFTY Future',
+    scriptType: 'FUTURE',
+    indexGroup: 'INDEX FUTURE',
+    exchange: 'NSE',
+    underlying: 'NIFTY',
+  },
+  {
+    symbol: 'SENSEX',
+    displayName: 'SENSEX Index',
+    scriptType: 'INDEX',
+    indexGroup: 'INDEX SPOT',
+    exchange: 'BSE',
+    tvTicker: 'BSE:SENSEX',
+  },
+  {
+    symbol: 'SENSEX FUT',
+    displayName: 'SENSEX Future',
+    scriptType: 'FUTURE',
+    indexGroup: 'INDEX FUTURE',
+    exchange: 'BSE',
+    underlying: 'SENSEX',
+  },
+  {
+    symbol: 'BANKNIFTY',
+    displayName: 'BANKNIFTY Index',
+    scriptType: 'INDEX',
+    indexGroup: 'INDEX SPOT',
+    exchange: 'NSE',
+    tvTicker: 'NSE:BANKNIFTY',
+  },
+  {
+    symbol: 'BANKNIFTY FUT',
+    displayName: 'BANKNIFTY Future',
+    scriptType: 'FUTURE',
+    indexGroup: 'INDEX FUTURE',
+    exchange: 'NSE',
+    underlying: 'BANKNIFTY',
+  },
+];
+
 const GANN_CACHE_TTL_MS = 5_000;
+const NEAR_FUTURE_CONTRACT_TTL_MS = 15 * 60_000;
 const GROWW_FORBIDDEN_COOLDOWN_MS = 10 * 60_000;
 const MAX_GANN_ERROR_PCT = 0.002; // Strictly <= 0.002% tolerance allowed for stock filtering
 let lastGannCache = { key: '', timestamp: 0, payload: null };
+let lastIndexGannCache = { key: '', timestamp: 0, payload: null };
 const inFlightGannScans = new Map();
+const inFlightIndexGannScans = new Map();
 const growwForbiddenUntilByToken = new Map();
+const nearFutureContractCache = new Map();
 
 function isGrowwLiveDataBlockedError(err) {
   const status = Number(err?.statusCode ?? 0);
@@ -886,6 +955,7 @@ export async function resetGannSessionState(
   const fresh = { date: dateKey, resetAt: new Date().toISOString(), stocks: {} };
   await storeImpl.writeJsonAndSync(stateFile, fresh, docKeyFromFile(stateFile));
   lastGannCache = { key: '', timestamp: 0, payload: null };
+  lastIndexGannCache = { key: '', timestamp: 0, payload: null };
   return fresh;
 }
 
@@ -923,6 +993,316 @@ function collectLiveRefinementCandidates(symbols = [], baseRows = [], prevSessio
   }
 
   return Array.from(candidates).slice(0, 25);
+}
+
+function computeNearestLevelWatch(row) {
+  if (!row || !(row.prevClose > 0)) return null;
+  const resLevels = [
+    { name: 'R0 (Buy Above)', price: row.buyEntry },
+    ...(row.buyTargets || []).map((price, idx) => ({ name: `R${idx + 1}`, price })),
+  ];
+  const supLevels = [
+    { name: 'S0 (Sell Below)', price: row.sellEntry },
+    ...(row.sellTargets || []).map((price, idx) => ({ name: `S${idx + 1}`, price })),
+  ];
+
+  const findClosestAny = (extremePrice, lvls) => {
+    let best = null;
+    for (const lv of lvls) {
+      if (!(lv.price > 0) || !(extremePrice > 0)) continue;
+      const errPct = round4((Math.abs(extremePrice - lv.price) / lv.price) * 100);
+      if (!best || errPct < best.errPct) {
+        best = { name: lv.name, price: lv.price, errPct };
+      }
+    }
+    return best;
+  };
+
+  return {
+    closestRes: findClosestAny(row.high, resLevels),
+    closestSup: findClosestAny(row.low, supLevels),
+  };
+}
+
+function buildIntimationsFeed(endToEndTrack = [], metaBySymbol = new Map()) {
+  return endToEndTrack.map((track) => {
+    const meta = metaBySymbol.get(track.symbol) || {};
+    const displayName = meta.displayName || track.symbol;
+    const labelWithContract = meta.contractSymbol
+      ? `${displayName} (${meta.contractSymbol})`
+      : displayName;
+    const isRemoved = track.status === 'REMOVED';
+    const hasTargetsHit = (track.targetsHit?.length || 0) > 0;
+    const eventType = isRemoved ? 'REMOVED' : hasTargetsHit ? 'TARGET_HIT' : 'KEPT_ACCURATE';
+    const extremeLabel = track.side === 'SELL' ? 'High Kept' : 'Low Kept';
+    const hitSuffix = hasTargetsHit ? ` · Targets Hit: ${track.targetsHit.join(', ')}` : '';
+    const errPart = track.errPct != null ? ` (${Number(track.errPct).toFixed(4)}% err)` : '';
+    const message = isRemoved
+      ? track.removalReason || `${labelWithContract} removed from ${track.side}`
+      : `${labelWithContract} kept accurate ${track.side} at ${track.matchedLevelName} ${
+          track.matchedLevelPrice ? `₹${Number(track.matchedLevelPrice).toLocaleString('en-IN')}` : ''
+        }${errPart} · ${extremeLabel} ₹${Number(track.entryPrice || 0).toLocaleString('en-IN')}${hitSuffix}`;
+
+    return {
+      id: `${track.id}:${eventType}:${(track.targetsHit || []).join(',')}`,
+      trackId: track.id,
+      symbol: track.symbol,
+      displayName,
+      scriptType: meta.scriptType || 'EQUITY',
+      exchange: meta.exchange || 'NSE',
+      contractSymbol: meta.contractSymbol || null,
+      expiry: meta.expiry || null,
+      side: track.side,
+      status: track.status,
+      eventType,
+      matchedLevelName: track.matchedLevelName,
+      matchedLevelPrice: track.matchedLevelPrice,
+      errPct: track.errPct,
+      entryPrice: track.entryPrice,
+      entryLtp: track.entryLtp,
+      currentLtp: track.currentLtp,
+      prevClose: track.prevClose,
+      stopLoss: track.stopLoss,
+      targets: track.targets || [],
+      targetsHit: track.targetsHit || [],
+      entryTime: track.gannEntryTime || track.entryTime || null,
+      highKeptTime: track.highKeptTime || null,
+      lowKeptTime: track.lowKeptTime || null,
+      removedTime: track.removedTime || null,
+      eventTime: track.removedTime || track.gannEntryTime || track.entryTime || null,
+      message,
+    };
+  });
+}
+
+async function finalizeAndPersistGannScan({
+  rawStocks,
+  prevSessionStates,
+  dateKey,
+  source,
+  universe,
+  savedFileLabel,
+  gannFile,
+  gannStateFile,
+  fetchImpl,
+  storeImpl = mongoStore,
+  metaBySymbol = new Map(),
+  canResolveChartFn = null,
+}) {
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
+  const nextSessionStates = { ...prevSessionStates };
+
+  const evaluated = rawStocks
+    .map((raw) => {
+      const symKey = String(raw.symbol || '').trim().toUpperCase();
+      const res = evaluateStockGannEntry(raw, prevSessionStates[symKey] || null, { nowIso });
+      if (res) {
+        nextSessionStates[res.symbol] = res._nextSessionState;
+        const { _nextSessionState, ...baseRow } = res;
+        const meta = metaBySymbol.get(res.symbol) || {};
+        const nearestWatch = computeNearestLevelWatch(baseRow);
+        return {
+          ...baseRow,
+          ...(meta.displayName ? { displayName: meta.displayName } : {}),
+          ...(meta.scriptType ? { scriptType: meta.scriptType } : {}),
+          ...(meta.exchange ? { exchange: meta.exchange } : {}),
+          ...(meta.indexGroup ? { indexGroup: meta.indexGroup } : {}),
+          ...(meta.contractSymbol ? { contractSymbol: meta.contractSymbol } : {}),
+          ...(meta.expiry ? { expiry: meta.expiry } : {}),
+          ...(raw.openInterest != null ? { openInterest: raw.openInterest } : {}),
+          ...(nearestWatch ? { nearestWatch } : {}),
+        };
+      }
+      return null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.priorityScore - a.priorityScore || Math.abs(b.pctChange) - Math.abs(a.pctChange));
+
+  // Enrich filtered/removed Gann scripts with true intraday chart High Kept / Low Kept / Gann Entry timestamps
+  const timingTargets = evaluated
+    .filter(
+      (row) =>
+        (row.isTriggered ||
+          row.isRemoved ||
+          Boolean(nextSessionStates[row.symbol]?.sellEnteredAt) ||
+          Boolean(nextSessionStates[row.symbol]?.buyEnteredAt)) &&
+        (!canResolveChartFn || canResolveChartFn(row))
+    )
+    .slice(0, 25);
+
+  const timingNeedsFetch = timingTargets.filter((row) => {
+    const st = nextSessionStates[row.symbol];
+    if (!st) return false;
+    return st.chartSyncedHigh !== row.high || st.chartSyncedLow !== row.low || !st.chartTimingResolved;
+  });
+
+  if (timingNeedsFetch.length > 0) {
+    await Promise.allSettled(
+      timingNeedsFetch.map(async (row) => {
+        try {
+          const candles = await fetchPublicIntradayCandles(row.symbol, fetchImpl, row.exchange || 'NSE');
+          const st = nextSessionStates[row.symbol];
+          if (!st) return;
+          const activeSide =
+            row.direction === 'SELL' || row.direction === 'BUY'
+              ? row.direction
+              : st.sellBrokenForDay || st.sellEnteredAt
+                ? 'SELL'
+                : 'BUY';
+          const timings = extractGannChartTimings({
+            candles,
+            dateKey,
+            high: row.high,
+            low: row.low,
+            matchedLevelPrice:
+              row.matchedLevel?.price ||
+              (activeSide === 'SELL' ? st.sellMatchedPrice : st.buyMatchedPrice),
+            side: activeSide,
+          });
+          if (!timings) return;
+
+          st.chartTimingResolved = true;
+          st.chartSyncedHigh = row.high;
+          st.chartSyncedLow = row.low;
+          if (timings.highKeptTime) {
+            st.highKeptTime = timings.highKeptTime;
+            row.highKeptTime = timings.highKeptTime;
+          }
+          if (timings.lowKeptTime) {
+            st.lowKeptTime = timings.lowKeptTime;
+            row.lowKeptTime = timings.lowKeptTime;
+          }
+          if (st.sellEnteredAt) {
+            if (timings.highKeptTime) st.sellHighKeptTime = timings.highKeptTime;
+            if (timings.lowKeptTime) st.sellLowKeptTime = timings.lowKeptTime;
+            if (activeSide === 'SELL' && timings.gannEntryTime) {
+              st.sellGannEntryTime = timings.gannEntryTime;
+            }
+          }
+          if (st.buyEnteredAt) {
+            if (timings.highKeptTime) st.buyHighKeptTime = timings.highKeptTime;
+            if (timings.lowKeptTime) st.buyLowKeptTime = timings.lowKeptTime;
+            if (activeSide === 'BUY' && timings.gannEntryTime) {
+              st.buyGannEntryTime = timings.gannEntryTime;
+            }
+          }
+
+          if (activeSide === 'SELL' && (st.sellGannEntryTime || st.sellEnteredAt)) {
+            row.gannEntryTime = st.sellGannEntryTime || st.sellEnteredAt;
+            row.entryTime = row.gannEntryTime;
+            row.extremeKeptTime = st.sellHighKeptTime || st.highKeptTime || null;
+          } else if (activeSide === 'BUY' && (st.buyGannEntryTime || st.buyEnteredAt)) {
+            row.gannEntryTime = st.buyGannEntryTime || st.buyEnteredAt;
+            row.entryTime = row.gannEntryTime;
+            row.extremeKeptTime = st.buyLowKeptTime || st.lowKeptTime || null;
+          }
+          if (row.entryTime) {
+            const eMs = Date.parse(row.entryTime);
+            const endMs = row.removedTime ? Date.parse(row.removedTime) : nowMs;
+            if (Number.isFinite(eMs) && Number.isFinite(endMs)) {
+              row.durationMs = Math.max(0, endMs - eMs);
+            }
+          }
+        } catch {
+          // Graceful fallback to session scan timestamps if intraday chart endpoint is unavailable
+        }
+      })
+    );
+  }
+
+  // Build complete end-to-end session track ledger across all filtered & removed entries
+  const liveBySymbol = new Map(evaluated.map((row) => [row.symbol, row]));
+  const endToEndTrack = [];
+  for (const [sym, st] of Object.entries(nextSessionStates)) {
+    if (!st) continue;
+    const liveRow = liveBySymbol.get(sym) || null;
+    const meta = metaBySymbol.get(sym) || {};
+    const indexGroup = liveRow?.indexGroup || meta.indexGroup;
+    if (st.sellEnteredAt) {
+      const rec = buildSideTrackRecord({ symbol: sym, indexGroup, side: 'SELL', state: st, liveRow, nowMs });
+      if (rec) {
+        endToEndTrack.push({
+          ...rec,
+          ...(meta.displayName ? { displayName: meta.displayName } : {}),
+          ...(meta.contractSymbol ? { contractSymbol: meta.contractSymbol } : {}),
+          ...(meta.scriptType ? { scriptType: meta.scriptType } : {}),
+        });
+      }
+    }
+    if (st.buyEnteredAt) {
+      const rec = buildSideTrackRecord({ symbol: sym, indexGroup, side: 'BUY', state: st, liveRow, nowMs });
+      if (rec) {
+        endToEndTrack.push({
+          ...rec,
+          ...(meta.displayName ? { displayName: meta.displayName } : {}),
+          ...(meta.contractSymbol ? { contractSymbol: meta.contractSymbol } : {}),
+          ...(meta.scriptType ? { scriptType: meta.scriptType } : {}),
+        });
+      }
+    }
+  }
+  endToEndTrack.sort((a, b) => {
+    const activeRank = (r) => (r.status === 'REMOVED' ? 0 : 1);
+    const diff = activeRank(b) - activeRank(a);
+    if (diff !== 0) return diff;
+    return Date.parse(b.removedTime || b.entryTime || 0) - Date.parse(a.removedTime || a.entryTime || 0);
+  });
+
+  // Persist updated session H/L state immediately (both local JSON and MongoDB when configured)
+  await storeImpl.writeJsonAndSync(
+    gannStateFile,
+    { date: dateKey, updatedAt: nowIso, stocks: nextSessionStates },
+    docKeyFromFile(gannStateFile)
+  );
+
+  const sellSuggested = evaluated.filter((s) => s.isTriggered && s.direction === 'SELL');
+  const buySuggested = evaluated.filter((s) => s.isTriggered && s.direction === 'BUY');
+  const removedStocks = evaluated.filter((s) => s.isRemoved);
+  const suggestedStocks = [...sellSuggested, ...buySuggested].sort(
+    (a, b) => b.priorityScore - a.priorityScore
+  );
+
+  const featuredSymbol = suggestedStocks[0] || evaluated[0];
+  const defaultCalculator = featuredSymbol
+    ? {
+        symbol: featuredSymbol.symbol,
+        prevClose: featuredSymbol.prevClose,
+        ltp: featuredSymbol.ltp,
+        ...calculateGannSquareOf9(featuredSymbol.prevClose),
+      }
+    : calculateGannSquareOf9(2445);
+
+  const intimations = buildIntimationsFeed(endToEndTrack, metaBySymbol);
+
+  const payload = {
+    fetchedAt: nowIso,
+    dateKey,
+    universe,
+    source,
+    savedFile: savedFileLabel,
+    totalTracked: evaluated.length,
+    maxAllowedErrorPct: MAX_GANN_ERROR_PCT,
+    summary: {
+      accurateEntryCount: suggestedStocks.length,
+      buyTriggeredCount: buySuggested.length,
+      sellTriggeredCount: sellSuggested.length,
+      removedCount: removedStocks.length,
+      totalFilteredToday: endToEndTrack.length,
+      targetsAchievedCount: endToEndTrack.filter((t) => (t.targetsHit?.length || 0) > 0).length,
+    },
+    sellSuggested,
+    buySuggested,
+    removedStocks,
+    suggestedStocks,
+    endToEndTrack,
+    intimations,
+    defaultCalculator,
+    stocks: evaluated,
+  };
+
+  await storeImpl.writeJsonAndSync(gannFile, payload, docKeyFromFile(gannFile));
+  return payload;
 }
 
 async function runGannScan({
@@ -1003,182 +1383,18 @@ async function runGannScan({
     throw new Error('Unable to fetch NIFTY 500 quotes for Gann Square of 9 scanner.');
   }
 
-  const nowIso = new Date().toISOString();
-  const nowMs = Date.parse(nowIso);
-  const nextSessionStates = { ...prevSessionStates };
-
-  const evaluated = rawStocks
-    .map((raw) => {
-      const symKey = String(raw.symbol || '').trim().toUpperCase();
-      const res = evaluateStockGannEntry(raw, prevSessionStates[symKey] || null, { nowIso });
-      if (res) {
-        nextSessionStates[res.symbol] = res._nextSessionState;
-        const { _nextSessionState, ...publicRow } = res;
-        return publicRow;
-      }
-      return null;
-    })
-    .filter(Boolean)
-    .sort((a, b) => b.priorityScore - a.priorityScore || Math.abs(b.pctChange) - Math.abs(a.pctChange));
-
-  // Enrich filtered/removed Gann stocks with true intraday chart High Kept / Low Kept / Gann Entry timestamps
-  const timingTargets = evaluated
-    .filter((row) => row.isTriggered || row.isRemoved || Boolean(nextSessionStates[row.symbol]?.sellEnteredAt) || Boolean(nextSessionStates[row.symbol]?.buyEnteredAt))
-    .slice(0, 25);
-
-  const timingNeedsFetch = timingTargets.filter((row) => {
-    const st = nextSessionStates[row.symbol];
-    if (!st) return false;
-    return st.chartSyncedHigh !== row.high || st.chartSyncedLow !== row.low || !st.chartTimingResolved;
-  });
-
-  if (timingNeedsFetch.length > 0) {
-    await Promise.allSettled(
-      timingNeedsFetch.map(async (row) => {
-        try {
-          const candles = await fetchPublicIntradayCandles(row.symbol, fetchImpl, 'NSE');
-          const st = nextSessionStates[row.symbol];
-          if (!st) return;
-          const activeSide =
-            row.direction === 'SELL' || row.direction === 'BUY'
-              ? row.direction
-              : st.sellBrokenForDay || st.sellEnteredAt
-                ? 'SELL'
-                : 'BUY';
-          const timings = extractGannChartTimings({
-            candles,
-            dateKey,
-            high: row.high,
-            low: row.low,
-            matchedLevelPrice:
-              row.matchedLevel?.price ||
-              (activeSide === 'SELL' ? st.sellMatchedPrice : st.buyMatchedPrice),
-            side: activeSide,
-          });
-          if (!timings) return;
-
-          st.chartTimingResolved = true;
-          st.chartSyncedHigh = row.high;
-          st.chartSyncedLow = row.low;
-          if (timings.highKeptTime) {
-            st.highKeptTime = timings.highKeptTime;
-            row.highKeptTime = timings.highKeptTime;
-          }
-          if (timings.lowKeptTime) {
-            st.lowKeptTime = timings.lowKeptTime;
-            row.lowKeptTime = timings.lowKeptTime;
-          }
-          if (st.sellEnteredAt) {
-            if (timings.highKeptTime) st.sellHighKeptTime = timings.highKeptTime;
-            if (timings.lowKeptTime) st.sellLowKeptTime = timings.lowKeptTime;
-            if (activeSide === 'SELL' && timings.gannEntryTime) {
-              st.sellGannEntryTime = timings.gannEntryTime;
-            }
-          }
-          if (st.buyEnteredAt) {
-            if (timings.highKeptTime) st.buyHighKeptTime = timings.highKeptTime;
-            if (timings.lowKeptTime) st.buyLowKeptTime = timings.lowKeptTime;
-            if (activeSide === 'BUY' && timings.gannEntryTime) {
-              st.buyGannEntryTime = timings.gannEntryTime;
-            }
-          }
-
-          if (activeSide === 'SELL' && (st.sellGannEntryTime || st.sellEnteredAt)) {
-            row.gannEntryTime = st.sellGannEntryTime || st.sellEnteredAt;
-            row.entryTime = row.gannEntryTime;
-            row.extremeKeptTime = st.sellHighKeptTime || st.highKeptTime || null;
-          } else if (activeSide === 'BUY' && (st.buyGannEntryTime || st.buyEnteredAt)) {
-            row.gannEntryTime = st.buyGannEntryTime || st.buyEnteredAt;
-            row.entryTime = row.gannEntryTime;
-            row.extremeKeptTime = st.buyLowKeptTime || st.lowKeptTime || null;
-          }
-          if (row.entryTime) {
-            const eMs = Date.parse(row.entryTime);
-            const endMs = row.removedTime ? Date.parse(row.removedTime) : nowMs;
-            if (Number.isFinite(eMs) && Number.isFinite(endMs)) {
-              row.durationMs = Math.max(0, endMs - eMs);
-            }
-          }
-        } catch {
-          // Graceful fallback to session scan timestamps if intraday chart endpoint is unavailable
-        }
-      })
-    );
-  }
-
-  // Build complete end-to-end session track ledger across all filtered & removed stocks
-  const liveBySymbol = new Map(evaluated.map((row) => [row.symbol, row]));
-  const endToEndTrack = [];
-  for (const [sym, st] of Object.entries(nextSessionStates)) {
-    if (!st) continue;
-    const liveRow = liveBySymbol.get(sym) || null;
-    const indexGroup = liveRow?.indexGroup;
-    if (st.sellEnteredAt) {
-      const rec = buildSideTrackRecord({ symbol: sym, indexGroup, side: 'SELL', state: st, liveRow, nowMs });
-      if (rec) endToEndTrack.push(rec);
-    }
-    if (st.buyEnteredAt) {
-      const rec = buildSideTrackRecord({ symbol: sym, indexGroup, side: 'BUY', state: st, liveRow, nowMs });
-      if (rec) endToEndTrack.push(rec);
-    }
-  }
-  endToEndTrack.sort((a, b) => {
-    const activeRank = (r) => (r.status === 'REMOVED' ? 0 : 1);
-    const diff = activeRank(b) - activeRank(a);
-    if (diff !== 0) return diff;
-    return Date.parse(b.removedTime || b.entryTime || 0) - Date.parse(a.removedTime || a.entryTime || 0);
-  });
-
-  // Persist updated session H/L state immediately (both local JSON and MongoDB when configured)
-  await storeImpl.writeJsonAndSync(
-    gannStateFile,
-    { date: dateKey, updatedAt: nowIso, stocks: nextSessionStates },
-    docKeyFromFile(gannStateFile)
-  );
-
-  const sellSuggested = evaluated.filter((s) => s.isTriggered && s.direction === 'SELL');
-  const buySuggested = evaluated.filter((s) => s.isTriggered && s.direction === 'BUY');
-  const removedStocks = evaluated.filter((s) => s.isRemoved);
-  const suggestedStocks = [...sellSuggested, ...buySuggested].sort(
-    (a, b) => b.priorityScore - a.priorityScore
-  );
-
-  const featuredSymbol = suggestedStocks[0] || evaluated[0];
-  const defaultCalculator = featuredSymbol
-    ? {
-        symbol: featuredSymbol.symbol,
-        prevClose: featuredSymbol.prevClose,
-        ltp: featuredSymbol.ltp,
-        ...calculateGannSquareOf9(featuredSymbol.prevClose),
-      }
-    : calculateGannSquareOf9(2445);
-
-  const payload = {
-    fetchedAt: nowIso,
+  const payload = await finalizeAndPersistGannScan({
+    rawStocks,
+    prevSessionStates,
     dateKey,
-    universe: 'NIFTY 500',
     source,
-    savedFile: 'server/data/gann-nifty500.json',
-    totalTracked: evaluated.length,
-    maxAllowedErrorPct: MAX_GANN_ERROR_PCT,
-    summary: {
-      accurateEntryCount: suggestedStocks.length,
-      buyTriggeredCount: buySuggested.length,
-      sellTriggeredCount: sellSuggested.length,
-      removedCount: removedStocks.length,
-      totalFilteredToday: endToEndTrack.length,
-      targetsAchievedCount: endToEndTrack.filter((t) => (t.targetsHit?.length || 0) > 0).length,
-    },
-    sellSuggested,
-    buySuggested,
-    removedStocks,
-    suggestedStocks,
-    endToEndTrack,
-    defaultCalculator,
-    stocks: evaluated,
-  };
-
-  await storeImpl.writeJsonAndSync(gannFile, payload, docKeyFromFile(gannFile));
+    universe: 'NIFTY 500',
+    savedFileLabel: 'server/data/gann-nifty500.json',
+    gannFile,
+    gannStateFile,
+    fetchImpl,
+    storeImpl,
+  });
 
   if (allowCache) {
     lastGannCache = { key: cacheKey, timestamp: Date.now(), payload };
@@ -1255,6 +1471,222 @@ export async function scanNifty500GannEntries({
   return job;
 }
 
+async function resolveNearFutureContract(underlying, fetchImpl, allowCache) {
+  const key = String(underlying || '').trim().toUpperCase();
+  const cached = allowCache ? nearFutureContractCache.get(key) : null;
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.contract;
+  }
+  const searched = await searchGrowwNearFuture(key, fetchImpl).catch(() => null);
+  if (searched?.contractSymbol && allowCache) {
+    nearFutureContractCache.set(key, {
+      contract: searched,
+      expiresAt: Date.now() + NEAR_FUTURE_CONTRACT_TTL_MS,
+    });
+  }
+  return searched;
+}
+
+async function runIndexOptionsGannScan({
+  scripts,
+  gannFile,
+  gannStateFile,
+  fetchImpl,
+  allowCache,
+  cacheKey,
+  storeImpl = mongoStore,
+}) {
+  const dateKey = getIstClock().dateKey;
+  const prevSessionStatesPromise = loadGannSessionState(gannStateFile, dateKey, storeImpl);
+
+  const spotSpecs = scripts.filter((s) => s.scriptType === 'INDEX');
+  const futSpecs = scripts.filter((s) => s.scriptType === 'FUTURE');
+  const quoteBySymbol = new Map();
+  const resolvedMetaBySymbol = new Map(
+    scripts.map((s) => [s.symbol.toUpperCase(), { ...s }])
+  );
+
+  // 1) Fetch live OHLC + Prev Close for Spot Indices via TradingView scanner, with Yahoo fallback
+  let tvSucceeded = false;
+  if (spotSpecs.length > 0) {
+    try {
+      const tvRows = await fetchTradingViewTickers(
+        spotSpecs.map((s) => ({ symbol: s.symbol, ticker: s.tvTicker })),
+        fetchImpl
+      );
+      for (const row of tvRows) {
+        quoteBySymbol.set(row.symbol, row);
+      }
+      tvSucceeded = tvRows.length === spotSpecs.length;
+    } catch {
+      // Fall through to Yahoo Finance fallback for missing spot indices
+    }
+
+    const missingSpots = spotSpecs.filter((s) => !quoteBySymbol.has(s.symbol));
+    if (missingSpots.length > 0) {
+      const settled = await Promise.allSettled(
+        missingSpots.map(async (s) => {
+          const tick = await fetchPublicTick({ tradingSymbol: s.symbol, exchange: s.exchange }, fetchImpl);
+          const q = tick?.quote || {};
+          const ohlc = q.ohlc_parsed || {};
+          const ltp = Number(q.last_price ?? 0);
+          const prevClose = Number(ohlc.close ?? ltp);
+          if (!(ltp > 0) || !(prevClose > 0)) return null;
+          return {
+            symbol: s.symbol,
+            ltp,
+            open: Number(ohlc.open || ltp),
+            high: Number(ohlc.high || ltp),
+            low: Number(ohlc.low || ltp),
+            prevClose,
+          };
+        })
+      );
+      for (const item of settled) {
+        if (item.status === 'fulfilled' && item.value) {
+          quoteBySymbol.set(item.value.symbol, item.value);
+        }
+      }
+    }
+  }
+
+  // 2) Fetch live OHLC + Prev Close for Nearest Active Monthly Futures via Groww FNO feed
+  if (futSpecs.length > 0) {
+    await Promise.allSettled(
+      futSpecs.map(async (spec) => {
+        const contract = await resolveNearFutureContract(spec.underlying || spec.symbol, fetchImpl, allowCache);
+        if (!contract?.contractSymbol) return;
+        const resolvedExchange = contract.exchange || spec.exchange || 'NSE';
+        const fnoQuote = await fetchGrowwFnoLiveQuote(
+          contract.contractSymbol,
+          fetchImpl,
+          resolvedExchange
+        ).catch(() => null);
+        if (!fnoQuote) return;
+
+        const ltp = Number(fnoQuote.ltp ?? fnoQuote.close ?? 0);
+        const prevClose = Number(fnoQuote.close || ltp);
+        if (!(ltp > 0) || !(prevClose > 0)) return;
+        const open = Number(fnoQuote.open) > 0 ? Number(fnoQuote.open) : ltp;
+        const high = Number(fnoQuote.high) > 0 ? Number(fnoQuote.high) : ltp;
+        const low = Number(fnoQuote.low) > 0 ? Number(fnoQuote.low) : ltp;
+
+        resolvedMetaBySymbol.set(spec.symbol, {
+          ...spec,
+          exchange: resolvedExchange,
+          contractSymbol: contract.contractSymbol,
+          expiry: contract.expiry || 'Near Month',
+        });
+
+        quoteBySymbol.set(spec.symbol, {
+          symbol: spec.symbol,
+          ltp,
+          open,
+          high,
+          low,
+          prevClose,
+          openInterest: Number(fnoQuote.openInterest ?? 0) || null,
+        });
+      })
+    );
+  }
+
+  const prevSessionStates = await prevSessionStatesPromise;
+  const rawStocks = scripts.map((s) => quoteBySymbol.get(s.symbol)).filter(Boolean);
+
+  if (!rawStocks.length) {
+    const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+    if (saved?.stocks?.length) {
+      return { ...saved, staleFallback: true };
+    }
+    throw new Error('Unable to fetch Index & Futures quotes for Gann Square of 9 monitor.');
+  }
+
+  const payload = await finalizeAndPersistGannScan({
+    rawStocks,
+    prevSessionStates,
+    dateKey,
+    source: tvSucceeded ? 'index_tv_groww_fno_live' : 'index_public_groww_fno_live',
+    universe: 'INDEX OPTIONS (6 SCRIPTS)',
+    savedFileLabel: 'server/data/gann-index-options.json',
+    gannFile,
+    gannStateFile,
+    fetchImpl,
+    storeImpl,
+    metaBySymbol: resolvedMetaBySymbol,
+    canResolveChartFn: (row) => row.scriptType !== 'FUTURE',
+  });
+
+  if (allowCache) {
+    lastIndexGannCache = { key: cacheKey, timestamp: Date.now(), payload };
+  }
+  return payload;
+}
+
+/**
+ * Monitors the 6 dedicated Index & Futures scripts (NIFTY, NIFTY FUT, SENSEX, SENSEX FUT,
+ * BANKNIFTY, BANKNIFTY FUT) against strict <= 0.002% Gann Recommendation levels & intimates on entry.
+ */
+export async function scanIndexOptionsGannEntries({
+  force = false,
+  scripts = INDEX_OPTIONS_SCRIPTS,
+  dataFile = config.sheet.dataFile,
+  gannFile = path.join(path.dirname(dataFile), 'gann-index-options.json'),
+  gannStateFile = path.join(path.dirname(gannFile), 'gann-index-options-state.json'),
+  fetchImpl = fetch,
+  isMarketOpenFn = isNseMarketOpen,
+  storeImpl = mongoStore,
+} = {}) {
+  const allowCache = fetchImpl === fetch;
+  const cacheKey = `idx:${scripts.length}:${gannFile}`;
+  const marketOpen = Boolean(isMarketOpenFn());
+
+  if (
+    allowCache &&
+    !force &&
+    lastIndexGannCache.payload &&
+    lastIndexGannCache.key === cacheKey &&
+    (!marketOpen || Date.now() - lastIndexGannCache.timestamp < GANN_CACHE_TTL_MS)
+  ) {
+    return {
+      ...lastIndexGannCache.payload,
+      ...(marketOpen ? {} : { marketClosed: true, cachedSnapshot: true }),
+    };
+  }
+
+  if (!force && !marketOpen) {
+    const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+    if (saved?.stocks?.length) {
+      const nextPayload = { ...saved, marketClosed: true, cachedSnapshot: true };
+      if (allowCache) {
+        lastIndexGannCache = { key: cacheKey, timestamp: Date.now(), payload: saved };
+      }
+      return nextPayload;
+    }
+  }
+
+  if (allowCache && !force && inFlightIndexGannScans.has(cacheKey)) {
+    return inFlightIndexGannScans.get(cacheKey);
+  }
+
+  const job = runIndexOptionsGannScan({
+    scripts,
+    gannFile,
+    gannStateFile,
+    fetchImpl,
+    allowCache,
+    cacheKey,
+    storeImpl,
+  }).finally(() => {
+    inFlightIndexGannScans.delete(cacheKey);
+  });
+
+  if (allowCache) {
+    inFlightIndexGannScans.set(cacheKey, job);
+  }
+  return job;
+}
+
 /**
  * Checks whether a saved Gann snapshot is missing today's post-close EOD capture (15:35+ IST Mon-Fri).
  */
@@ -1272,24 +1704,33 @@ export function savedNeedsEodCatchup(savedSnapshot, clock = getIstClock()) {
 }
 
 /**
- * Background server scheduler that keeps Gann Sq 9 updated every minute during NSE live market
- * hours and performs an automatic post-close EOD capture (15:35+ IST Mon-Fri) even when no
- * client tab is open.
+ * Background server scheduler that keeps Gann Sq 9 (both NIFTY 500 & 6 Index Options scripts)
+ * updated every minute during NSE live market hours and performs automatic post-close EOD capture.
  */
-export function startGannAutoScheduler({
-  scanFn = scanNifty500GannEntries,
-  getAccessToken = () => '',
-  gannFile = DEFAULT_GANN_FILE,
-  gannStateFile = DEFAULT_GANN_STATE_FILE,
-  dataFile = config.sheet.dataFile,
-  storeImpl = mongoStore,
-  intervalMs = 60_000,
-  startupDelayMs = 2_000,
-  isMarketOpenFn = isNseMarketOpen,
-  getClockFn = getIstClock,
-  symbols = NIFTY_500_SYMBOLS,
-  fetchImpl = fetch,
-} = {}) {
+export function startGannAutoScheduler(options = {}) {
+  const {
+    scanFn = scanNifty500GannEntries,
+    getAccessToken = () => '',
+    gannFile = DEFAULT_GANN_FILE,
+    gannStateFile = DEFAULT_GANN_STATE_FILE,
+    indexScanFn = options.indexScanFn !== undefined
+      ? options.indexScanFn
+      : options.scanFn
+        ? null
+        : scanIndexOptionsGannEntries,
+    indexGannFile = DEFAULT_GANN_INDEX_FILE,
+    indexGannStateFile = DEFAULT_GANN_INDEX_STATE_FILE,
+    indexScripts = INDEX_OPTIONS_SCRIPTS,
+    dataFile = config.sheet.dataFile,
+    storeImpl = mongoStore,
+    intervalMs = 60_000,
+    startupDelayMs = 2_000,
+    isMarketOpenFn = isNseMarketOpen,
+    getClockFn = getIstClock,
+    symbols = NIFTY_500_SYMBOLS,
+    fetchImpl = fetch,
+  } = options;
+
   const state = {
     enabled: true,
     scheduleIst: 'Every 1m (09:00–15:35 IST Mon–Fri) + Auto-EOD (15:35+ IST)',
@@ -1298,9 +1739,31 @@ export function startGannAutoScheduler({
     lastDateKey: null,
     lastSource: null,
     lastError: null,
+    lastIndexScanAt: null,
+    lastIndexError: null,
   };
 
   let running = false;
+  let cachedSavedSnap = null;
+  let cachedSavedIndexSnap = null;
+
+  function toStatusMeta(snap) {
+    if (!snap) return null;
+    return {
+      dateKey: snap.dateKey || null,
+      fetchedAt: snap.fetchedAt || null,
+      stocks: Array.isArray(snap.stocks) && snap.stocks.length > 0 ? [snap.stocks[0]] : [],
+    };
+  }
+
+  async function readLocalMetaOnly(filePath) {
+    try {
+      const parsed = JSON.parse(await fs.readFile(filePath, 'utf8'));
+      return toStatusMeta(parsed);
+    } catch {
+      return null;
+    }
+  }
 
   async function tick() {
     if (running || typeof scanFn !== 'function') return null;
@@ -1308,33 +1771,72 @@ export function startGannAutoScheduler({
     try {
       const clock = getClockFn();
       const marketOpen = Boolean(isMarketOpenFn());
-      const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
-      const needsEod = savedNeedsEodCatchup(saved, clock);
-      const missingAny = !saved?.stocks?.length;
+      const [saved, savedIndex] = await Promise.all([
+        loadSavedGannSnapshot(gannFile, storeImpl),
+        typeof indexScanFn === 'function' ? loadSavedGannSnapshot(indexGannFile, storeImpl) : null,
+      ]);
+      if (saved) cachedSavedSnap = toStatusMeta(saved);
+      if (savedIndex) cachedSavedIndexSnap = toStatusMeta(savedIndex);
+      const needsStocksScan = marketOpen || savedNeedsEodCatchup(saved, clock) || !saved?.stocks?.length;
+      const needsIndexScan =
+        typeof indexScanFn === 'function' &&
+        (marketOpen || savedNeedsEodCatchup(savedIndex, clock) || !savedIndex?.stocks?.length);
 
-      if (!marketOpen && !needsEod && !missingAny) {
+      if (!needsStocksScan && !needsIndexScan) {
         return null;
       }
 
-      const captureMode = marketOpen ? 'auto_live' : needsEod ? 'auto_eod' : 'auto_seed';
-      const payload = await scanFn({
-        accessToken: typeof getAccessToken === 'function' ? getAccessToken() : '',
-        force: true,
-        symbols,
-        dataFile,
-        gannFile,
-        gannStateFile,
-        fetchImpl,
-        isMarketOpenFn,
-        storeImpl,
-      });
+      const captureMode = marketOpen
+        ? 'auto_live'
+        : savedNeedsEodCatchup(saved, clock) || savedNeedsEodCatchup(savedIndex, clock)
+          ? 'auto_eod'
+          : 'auto_seed';
 
-      state.lastScanAt = payload?.fetchedAt || new Date().toISOString();
-      state.lastCaptureMode = captureMode;
-      state.lastDateKey = payload?.dateKey || clock.dateKey;
-      state.lastSource = payload?.source || null;
-      state.lastError = null;
-      return payload;
+      let primaryPayload = null;
+      if (needsStocksScan) {
+        primaryPayload = await scanFn({
+          accessToken: typeof getAccessToken === 'function' ? getAccessToken() : '',
+          force: true,
+          symbols,
+          dataFile,
+          gannFile,
+          gannStateFile,
+          fetchImpl,
+          isMarketOpenFn,
+          storeImpl,
+        });
+        if (primaryPayload) cachedSavedSnap = toStatusMeta(primaryPayload);
+        state.lastScanAt = primaryPayload?.fetchedAt || new Date().toISOString();
+        state.lastCaptureMode = captureMode;
+        state.lastDateKey = primaryPayload?.dateKey || clock.dateKey;
+        state.lastSource = primaryPayload?.source || null;
+        state.lastError = null;
+      }
+
+      if (needsIndexScan) {
+        try {
+          const idxPayload = await indexScanFn({
+            force: true,
+            scripts: indexScripts,
+            dataFile,
+            gannFile: indexGannFile,
+            gannStateFile: indexGannStateFile,
+            fetchImpl,
+            isMarketOpenFn,
+            storeImpl,
+          });
+          if (idxPayload) cachedSavedIndexSnap = toStatusMeta(idxPayload);
+          state.lastIndexScanAt = idxPayload?.fetchedAt || new Date().toISOString();
+          state.lastIndexError = null;
+          if (!primaryPayload) {
+            primaryPayload = idxPayload;
+          }
+        } catch (idxErr) {
+          state.lastIndexError = idxErr?.message || 'Scheduled Index Options Gann scan failed';
+        }
+      }
+
+      return primaryPayload;
     } catch (err) {
       state.lastError = err?.message || 'Scheduled Gann scan failed';
       return null;
@@ -1357,13 +1859,24 @@ export function startGannAutoScheduler({
     },
     async getStatus() {
       const clock = getClockFn();
-      const saved = await loadSavedGannSnapshot(gannFile, storeImpl);
+      const saved =
+        cachedSavedSnap ||
+        toStatusMeta(lastGannCache.payload) ||
+        (await readLocalMetaOnly(gannFile));
+      const savedIndex =
+        cachedSavedIndexSnap ||
+        toStatusMeta(lastIndexGannCache.payload) ||
+        (typeof indexScanFn === 'function' ? await readLocalMetaOnly(indexGannFile) : null);
       return {
         ...state,
         todayDate: clock.dateKey,
         savedDateKey: saved?.dateKey || null,
         savedFetchedAt: saved?.fetchedAt || null,
         todayEodCaptured: Boolean(saved?.stocks?.length) && !savedNeedsEodCatchup(saved, clock),
+        indexSavedDateKey: savedIndex?.dateKey || null,
+        indexSavedFetchedAt: savedIndex?.fetchedAt || null,
+        indexTodayEodCaptured:
+          Boolean(savedIndex?.stocks?.length) && !savedNeedsEodCatchup(savedIndex, clock),
       };
     },
   };

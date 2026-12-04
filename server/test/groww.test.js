@@ -13,6 +13,7 @@ import {
 } from '../src/services/growwClient.js';
 import {
   dedupeAndSortCandles,
+  fetchPublicWatchlist,
   toYahooSymbol,
 } from '../src/services/publicMarketFeed.js';
 import { calculateExcelNiftyBias } from '../src/services/excelBiasCalculator.js';
@@ -54,10 +55,12 @@ import {
 } from '../src/services/clientAuthService.js';
 import { parseAllowedOrigins } from '../src/config/env.js';
 import {
+  INDEX_OPTIONS_SCRIPTS,
   calculateGannSquareOf9,
   evaluateStockGannEntry,
   extractGannChartTimings,
   savedNeedsEodCatchup,
+  scanIndexOptionsGannEntries,
   scanNifty500GannEntries,
   startGannAutoScheduler,
 } from '../src/services/gannSq9Service.js';
@@ -4665,6 +4668,312 @@ test('45. Gann Sq 9 persists scan snapshots via mongoStore across ephemeral disk
     assert.equal(skipped, false);
     scheduler.stop();
     secondScheduler.stop();
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('46. Gann Sq 9 Index Options monitors all 6 Index/Future scripts, intimates kept-accurate entries, removes on break, and serves API routes', async () => {
+  assert.equal(INDEX_OPTIONS_SCRIPTS.length, 6);
+  assert.deepEqual(
+    INDEX_OPTIONS_SCRIPTS.map((s) => s.symbol),
+    ['NIFTY', 'NIFTY FUT', 'SENSEX', 'SENSEX FUT', 'BANKNIFTY', 'BANKNIFTY FUT']
+  );
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-gann-idx-'));
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const gannIndexFile = path.join(tmpDir, 'gann-index-options.json');
+  const gannIndexStateFile = path.join(tmpDir, 'gann-index-options-state.json');
+
+  const gNifty = calculateGannSquareOf9(25670);
+  const gSensexFut = calculateGannSquareOf9(84000);
+  let phase = 1;
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('scanner.tradingview.com/india/scan')) {
+      const niftyHigh = phase === 1 ? gNifty.buyTargets[0] : Number((gNifty.buyTargets[0] + 15).toFixed(2));
+      const niftyLtp = phase === 1 ? Number((gNifty.buyTargets[0] - 40).toFixed(2)) : Number((gNifty.buyTargets[0] + 12).toFixed(2));
+      return new Response(
+        JSON.stringify({
+          data: [
+            { s: 'NSE:NIFTY', d: ['NIFTY', niftyLtp, 25680, niftyHigh, 25550, 25670] },
+            { s: 'BSE:SENSEX', d: ['SENSEX', 83500, 83600, 83710, 83320, 83630] },
+            { s: 'NSE:BANKNIFTY', d: ['BANKNIFTY', 63300, 63400, 63520, 63120, 63785] },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('st_p_query')) {
+      if (u.includes('BANKNIFTY')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              content: [
+                { id: 'BANKNIFTY26DECFUT', title: 'BANKNIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future', exchange: 'NSE' },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('SENSEX')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              content: [
+                { id: 'SENSEX26DECFUT', title: 'SENSEX 31 Dec Fut', expiry: '2026-12-31', entity_type: 'Future', exchange: 'BSE' },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('NIFTY')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              content: [
+                // Put NIFTYNXT50 first to verify strict contract regex skips it for NIFTY
+                { id: 'NIFTYNXT5026DECFUT', title: 'NIFTYNXT50 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future', exchange: 'NSE' },
+                { id: 'NIFTY26DECFUT', title: 'NIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future', exchange: 'NSE' },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+    }
+    if (u.includes('segment/FNO/NIFTY26DECFUT')) {
+      return new Response(
+        JSON.stringify({ open: 25810, high: 25840, low: 25690, close: 25789, ltp: 25740, openInterest: 186000 }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('exchange/BSE/segment/FNO/SENSEX26DECFUT')) {
+      const sLow = gSensexFut.sellTargets[0];
+      const sLtp = Number((sLow + 140).toFixed(2));
+      return new Response(
+        JSON.stringify({ open: 84010, high: 84180, low: sLow, close: 84000, ltp: sLtp, openInterest: 1900 }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('segment/FNO/BANKNIFTY26DECFUT')) {
+      return new Response(
+        JSON.stringify({ open: 63600, high: 63720, low: 63310, close: 63563, ltp: 63480, openInterest: 49000 }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('query1.finance.yahoo.com') || u.includes('query2.finance.yahoo.com')) {
+      const clk = getIstClock();
+      const ts1 = Math.floor(Date.parse(`${clk.dateKey}T04:15:00Z`) / 1000);
+      const ts2 = Math.floor(Date.parse(`${clk.dateKey}T04:16:00Z`) / 1000);
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                meta: { regularMarketPrice: gNifty.buyTargets[0] - 40, previousClose: 25670 },
+                timestamp: [ts1, ts2],
+                indicators: {
+                  quote: [
+                    {
+                      open: [25680, gNifty.buyTargets[0] - 10],
+                      high: [gNifty.buyTargets[0], gNifty.buyTargets[0] - 5],
+                      low: [25550, gNifty.buyTargets[0] - 50],
+                      close: [gNifty.buyTargets[0] - 5, gNifty.buyTargets[0] - 40],
+                      volume: [1000, 1200],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  };
+
+  try {
+    // 1. Scan detects accurate SELL on NIFTY spot & accurate BUY on SENSEX FUT (ignoring NIFTYNXT50)
+    const scan1 = await scanIndexOptionsGannEntries({
+      force: true,
+      dataFile,
+      gannFile: gannIndexFile,
+      gannStateFile: gannIndexStateFile,
+      fetchImpl: mockFetch,
+      isMarketOpenFn: () => true,
+    });
+    assert.equal(scan1.totalTracked, 6);
+    assert.equal(scan1.summary.sellTriggeredCount, 1);
+    assert.equal(scan1.summary.buyTriggeredCount, 1);
+    assert.equal(scan1.summary.accurateEntryCount, 2);
+    assert.equal(scan1.sellSuggested[0].symbol, 'NIFTY');
+    assert.equal(scan1.buySuggested[0].symbol, 'SENSEX FUT');
+    assert.equal(scan1.buySuggested[0].contractSymbol, 'SENSEX26DECFUT');
+    assert.equal(scan1.buySuggested[0].exchange, 'BSE');
+    assert.equal(scan1.stocks.find((s) => s.symbol === 'NIFTY FUT')?.contractSymbol, 'NIFTY26DECFUT');
+    assert.ok(scan1.intimations.some((i) => i.symbol === 'NIFTY' && i.eventType === 'KEPT_ACCURATE'));
+    assert.ok(scan1.intimations.some((i) => i.symbol === 'SENSEX FUT' && i.eventType === 'KEPT_ACCURATE'));
+    assert.ok(scan1.stocks.every((s) => s.buyEntry > 0 && s.sellEntry > 0 && s.nearestWatch));
+
+    // 2. Breaking NIFTY's kept High removes it immediately & intimates REMOVED in track ledger
+    phase = 2;
+    const scan2 = await scanIndexOptionsGannEntries({
+      force: true,
+      dataFile,
+      gannFile: gannIndexFile,
+      gannStateFile: gannIndexStateFile,
+      fetchImpl: mockFetch,
+      isMarketOpenFn: () => true,
+    });
+    assert.equal(scan2.summary.sellTriggeredCount, 0);
+    assert.equal(scan2.summary.removedCount, 1);
+    assert.equal(scan2.removedStocks[0].symbol, 'NIFTY');
+    assert.ok(scan2.intimations.some((i) => i.symbol === 'NIFTY' && i.eventType === 'REMOVED'));
+
+    // 3. Express endpoints GET /api/gann/index-options and POST /api/gann/index-options/reset-state
+    const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+    const app = createApp({
+      store,
+      fetchImpl: mockFetch,
+      sheetOptions: { dataFile, gannIndexFile, gannIndexStateFile },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const apiRes = await fetch(`http://127.0.0.1:${port}/api/gann/index-options?force=true`).then((r) => r.json());
+      assert.equal(apiRes.totalTracked, 6);
+      assert.ok(Array.isArray(apiRes.intimations));
+
+      const resetRes = await fetch(`http://127.0.0.1:${port}/api/gann/index-options/reset-state`, {
+        method: 'POST',
+      }).then((r) => r.json());
+      assert.equal(resetRes.ok, true);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('47. Live Chart Watchlist supports NSE/BSE symbols, full OHLCV live prices, symbol search & per-user persistence', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-chart-wl-'));
+  const dataFile = path.join(tmpDir, 'sheet-data.json');
+  const userWatchlistFile = path.join(tmpDir, 'user-watchlists.json');
+
+  const quotes = {
+    'RELIANCE.NS': { price: 1345.5, open: 1338, high: 1352, low: 1334, prev: 1340, vol: 4520100 },
+    'INFY.BO': { price: 1162.2, open: 1155, high: 1168, low: 1150, prev: 1156, vol: 125000 },
+    '^BSESN': { price: 83410.5, open: 83300, high: 83600, low: 83150, prev: 83630.69, vol: 0 },
+    'SBIN.NS': { price: 812.4, open: 805, high: 816, low: 802, prev: 804.1, vol: 8900000 },
+    '^NSEI': { price: 25690.25, open: 25660, high: 25730, low: 25610, prev: 25648.5, vol: 0 },
+  };
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    const match = u.match(/\/v8\/finance\/chart\/([^?]+)/);
+    const encodedSym = match ? decodeURIComponent(match[1]) : '';
+    const q = quotes[encodedSym];
+    if (!q) {
+      return new Response(JSON.stringify({ chart: { result: null, error: { description: 'Not found' } } }), {
+        status: 404,
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: {
+                regularMarketPrice: q.price,
+                regularMarketOpen: q.open,
+                regularMarketDayHigh: q.high,
+                regularMarketDayLow: q.low,
+                previousClose: q.prev,
+                regularMarketVolume: q.vol,
+                regularMarketTime: Math.floor(Date.now() / 1000),
+              },
+              timestamp: [Math.floor(Date.now() / 1000) - 60],
+              indicators: {
+                quote: [
+                  {
+                    open: [q.open],
+                    high: [q.high],
+                    low: [q.low],
+                    close: [q.price],
+                    volume: [q.vol],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+      { status: 200 }
+    );
+  };
+
+  try {
+    // 1. Unit check: fetchPublicWatchlist returns full OHLC, prev_close, volume & exchange for NSE & BSE
+    const items = await fetchPublicWatchlist(['RELIANCE', 'BSE:INFY', 'SENSEX'], mockFetch);
+    assert.equal(items.length, 3);
+    assert.equal(items[0].symbol, 'RELIANCE');
+    assert.equal(items[0].exchange, 'NSE');
+    assert.equal(items[0].last_price, 1345.5);
+    assert.equal(items[0].open, 1338);
+    assert.equal(items[0].high, 1352);
+    assert.equal(items[0].low, 1334);
+    assert.equal(items[0].prev_close, 1340);
+    assert.equal(items[0].volume, 4520100);
+    assert.equal(items[1].symbol, 'BSE:INFY');
+    assert.equal(items[1].tradingSymbol, 'INFY');
+    assert.equal(items[1].exchange, 'BSE');
+    assert.equal(items[2].symbol, 'SENSEX');
+    assert.equal(items[2].exchange, 'BSE');
+
+    // 2. Express route integration: symbols search, user watchlist save/load & live watchlist prices
+    const store = createSessionStore({ tokenFile: path.join(tmpDir, 'token.json') });
+    const app = createApp({
+      store,
+      fetchImpl: mockFetch,
+      sheetOptions: { dataFile, userWatchlistFile },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const symRes = await fetch(`http://127.0.0.1:${port}/api/groww/symbols?q=NIFTY`).then((r) => r.json());
+      assert.ok(symRes.items.some((s) => s.symbol === 'NIFTY'));
+      assert.ok(symRes.items.some((s) => s.symbol === 'BANKNIFTY'));
+
+      const saveRes = await fetch(`http://127.0.0.1:${port}/api/groww/user-watchlist`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ symbols: ['SBIN', 'BSE:INFY', 'NIFTY', 'SBIN'] }),
+      }).then((r) => r.json());
+      assert.equal(saveRes.ok, true);
+      assert.deepEqual(saveRes.symbols, ['SBIN', 'BSE:INFY', 'NIFTY']);
+
+      const savedRes = await fetch(`http://127.0.0.1:${port}/api/groww/user-watchlist`).then((r) => r.json());
+      assert.deepEqual(savedRes.symbols, ['SBIN', 'BSE:INFY', 'NIFTY']);
+
+      const wlLive = await fetch(
+        `http://127.0.0.1:${port}/api/groww/watchlist?symbols=SBIN,BSE:INFY,SENSEX&force=true`
+      ).then((r) => r.json());
+      assert.equal(wlLive.items.length, 3);
+      assert.equal(wlLive.items[0].symbol, 'SBIN');
+      assert.equal(wlLive.items[0].prev_close, 804.1);
+      assert.equal(wlLive.items[1].symbol, 'BSE:INFY');
+      assert.equal(wlLive.items[2].symbol, 'SENSEX');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

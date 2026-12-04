@@ -22,7 +22,7 @@ export default function SiteFooter({
     { id: 'bias', label: 'NIFTY Bias' },
     { id: 'gann', label: 'Gann Sq 9' },
     { id: 'oi', label: 'OI & Levels' },
-    { id: 'market', label: 'Live Charts' },
+    { id: 'market', label: 'Watchlist' },
     { id: 'builder', label: 'Strategy Builder' },
     { id: 'myview', label: 'My View' },
     { id: 'ai', label: 'OK JAANU' },

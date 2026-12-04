@@ -69,7 +69,7 @@ export default function TradingChart({
 
     const chart = createChart(el, {
       width: el.clientWidth || 720,
-      height: 330,
+      height: 430,
       layout: {
         background: { type: ColorType.Solid, color: '#050a1c' },
         textColor: '#94a3b8',
@@ -149,7 +149,7 @@ export default function TradingChart({
       if (width && chartRef.current) {
         chartRef.current.applyOptions({
           width: Math.floor(width),
-          height: width < 520 ? 250 : 330,
+          height: width < 520 ? 260 : 430,
         });
       }
     });

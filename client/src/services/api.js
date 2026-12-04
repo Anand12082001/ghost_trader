@@ -154,8 +154,18 @@ export const api = {
     apiFetch(
       `/api/groww/tick?exchange=${encodeURIComponent(exchange)}&segment=${encodeURIComponent(segment)}&tradingSymbol=${encodeURIComponent(tradingSymbol)}&_=${Date.now()}`
     ),
-  getWatchlist: (symbols = 'RELIANCE,TCS,HDFCBANK,INFY,NIFTY') =>
-    apiFetch(`/api/groww/watchlist?symbols=${encodeURIComponent(symbols)}&_=${Date.now()}`),
+  getWatchlist: (symbols = 'RELIANCE,TCS,HDFCBANK,INFY,NIFTY', force = false) =>
+    apiFetch(
+      `/api/groww/watchlist?symbols=${encodeURIComponent(symbols)}${force ? '&force=true' : ''}&_=${Date.now()}`
+    ),
+  searchMarketSymbols: (q = '') =>
+    apiFetch(`/api/groww/symbols?q=${encodeURIComponent(q)}&_=${Date.now()}`),
+  getSavedUserWatchlist: () => apiFetch(`/api/groww/user-watchlist?_=${Date.now()}`),
+  saveUserWatchlist: (symbols = []) =>
+    apiFetch('/api/groww/user-watchlist', {
+      method: 'PUT',
+      body: JSON.stringify({ symbols }),
+    }),
   getBias: (refresh = true, indicatorInterval = 15) =>
     apiFetch(
       `/api/bias?refresh=${refresh ? 'true' : 'false'}&indicatorInterval=${encodeURIComponent(
@@ -233,6 +243,12 @@ export const api = {
     }
   },
   getGannNifty100: (force = false) => api.getGannNifty500(force),
+  getGannIndexOptions: (force = false) =>
+    apiFetch(`/api/gann/index-options?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
+  resetGannIndexOptionsState: () =>
+    apiFetch('/api/gann/index-options/reset-state', {
+      method: 'POST',
+    }),
   calcGannSq9: (price) =>
     apiFetch(`/api/gann/calc?price=${encodeURIComponent(price)}&_=${Date.now()}`),
   resetGannState: () =>

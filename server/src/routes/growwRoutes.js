@@ -1,10 +1,14 @@
+import path from 'node:path';
 import express from 'express';
+import { config } from '../config/env.js';
+import { NIFTY_500_SYMBOLS } from '../config/nifty500Universe.js';
 import {
   GrowwApiError,
   exchangeAccessToken,
   fetchDashboardSnapshot,
   fetchHistoricalCandles,
   fetchLtp,
+  fetchOhlc,
   fetchOrderDetail,
   fetchOrderTrades,
   fetchQuote,
@@ -14,6 +18,7 @@ import {
   fetchPublicMarketChart,
   fetchPublicTick,
   fetchPublicWatchlist,
+  parseWatchlistSpec,
 } from '../services/publicMarketFeed.js';
 import {
   DEFAULT_HISTORY_FILE,
@@ -40,9 +45,12 @@ import {
 import { createLiveMomentumMonitor } from '../services/liveMomentumMonitorService.js';
 import {
   DEFAULT_GANN_FILE,
+  DEFAULT_GANN_INDEX_FILE,
+  DEFAULT_GANN_INDEX_STATE_FILE,
   DEFAULT_GANN_STATE_FILE,
   calculateGannSquareOf9,
   resetGannSessionState,
+  scanIndexOptionsGannEntries,
   scanNifty500GannEntries,
 } from '../services/gannSq9Service.js';
 import { isNseMarketOpen } from '../services/historyService.js';
@@ -69,7 +77,7 @@ import {
   DEFAULT_ACCOUNT_CALLBACKS_FILE,
   createAccountCallbackService,
 } from '../services/accountCallbackService.js';
-import { mongoStore } from '../services/mongoStore.js';
+import { docKeyFromFile, mongoStore } from '../services/mongoStore.js';
 
 export function createGrowwRouter({
   store = sessionStore,
@@ -579,8 +587,10 @@ export function createGrowwRouter({
       const exchange = String(req.query.exchange || 'NSE').toUpperCase();
       const segment = String(req.query.segment || 'CASH').toUpperCase();
       const token = store.getAccessToken();
+      const skipGrowwWatchlist =
+        fetchImpl === fetch && growwWatchlistForbiddenUntil > Date.now();
 
-      if (token) {
+      if (token && !skipGrowwWatchlist) {
         try {
           const q = await fetchQuote(token, { exchange, segment, tradingSymbol }, fetchImpl);
           if (q?.payload) {
@@ -615,51 +625,170 @@ export function createGrowwRouter({
   });
 
   const watchlistCache = new Map();
+  let growwWatchlistForbiddenUntil = 0;
+  const DEFAULT_WATCHLIST_SYMBOLS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'NIFTY'];
+  const SEARCHABLE_INDEX_ITEMS = [
+    { symbol: 'NIFTY', exchange: 'NSE', indexGroup: 'INDEX SPOT' },
+    { symbol: 'BANKNIFTY', exchange: 'NSE', indexGroup: 'INDEX SPOT' },
+    { symbol: 'SENSEX', exchange: 'BSE', indexGroup: 'INDEX SPOT' },
+    { symbol: 'FINNIFTY', exchange: 'NSE', indexGroup: 'INDEX SPOT' },
+  ];
+
+  function normalizeUserWatchlist(rawList) {
+    const arr = Array.isArray(rawList) ? rawList : [];
+    const out = [];
+    const seen = new Set();
+    for (const entry of arr) {
+      const parsed = parseWatchlistSpec(entry);
+      if (!parsed || seen.has(parsed.symbol)) continue;
+      seen.add(parsed.symbol);
+      out.push(parsed.symbol);
+      if (out.length >= 30) break;
+    }
+    return out;
+  }
+
+  router.get('/groww/symbols', (req, res) => {
+    const q = String(req.query.q || '').trim().toUpperCase();
+    const pool = [
+      ...SEARCHABLE_INDEX_ITEMS,
+      ...NIFTY_500_SYMBOLS.map((sym) => ({
+        symbol: sym,
+        exchange: 'NSE',
+        indexGroup: 'EQUITY',
+      })),
+    ];
+
+    if (!q) {
+      return res.json({ items: pool.slice(0, 20) });
+    }
+
+    const exact = [];
+    const prefix = [];
+    const contains = [];
+    for (const item of pool) {
+      if (item.symbol === q) exact.push(item);
+      else if (item.symbol.startsWith(q)) prefix.push(item);
+      else if (item.symbol.includes(q)) contains.push(item);
+    }
+    return res.json({ items: [...exact, ...prefix, ...contains].slice(0, 15) });
+  });
+
+  router.get('/groww/user-watchlist', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const filePath = resolveGannFilePath(
+        sheetOptions.userWatchlistFile,
+        path.join(config.dataDir, 'user-watchlists.json'),
+        'user-watchlists.json'
+      );
+      const saved = (await mongoStore.readJsonWithFallback(filePath, docKeyFromFile(filePath))) || {};
+      const userKey = req.clientUser?.id || 'default';
+      const symbols =
+        Array.isArray(saved[userKey]) && saved[userKey].length > 0
+          ? normalizeUserWatchlist(saved[userKey])
+          : DEFAULT_WATCHLIST_SYMBOLS;
+      res.json({ symbols });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put('/groww/user-watchlist', async (req, res, next) => {
+    try {
+      const filePath = resolveGannFilePath(
+        sheetOptions.userWatchlistFile,
+        path.join(config.dataDir, 'user-watchlists.json'),
+        'user-watchlists.json'
+      );
+      const nextSymbols = normalizeUserWatchlist(req.body?.symbols);
+      const saved = (await mongoStore.readJsonWithFallback(filePath, docKeyFromFile(filePath))) || {};
+      const userKey = req.clientUser?.id || 'default';
+      saved[userKey] = nextSymbols;
+      await mongoStore.writeJsonAndSync(filePath, saved, docKeyFromFile(filePath));
+      res.json({ ok: true, symbols: nextSymbols });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.get('/groww/watchlist', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const symbols = String(req.query.symbols || 'RELIANCE,TCS,HDFCBANK,INFY,NIFTY')
-        .split(',')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean);
+      const symbols = normalizeUserWatchlist(
+        String(req.query.symbols || DEFAULT_WATCHLIST_SYMBOLS.join(',')).split(',')
+      );
+      const effectiveSymbols = symbols.length > 0 ? symbols : DEFAULT_WATCHLIST_SYMBOLS;
       const force = req.query.force === 'true';
-      const cacheKey = symbols.join(',');
+      const cacheKey = effectiveSymbols.join(',');
 
       if (!force && fetchImpl === fetch && !isNseMarketOpen() && watchlistCache.has(cacheKey)) {
         return res.json({ ...watchlistCache.get(cacheKey), marketClosed: true, cachedSnapshot: true });
       }
 
       const token = store.getAccessToken();
+      const skipGrowwWatchlist =
+        fetchImpl === fetch && growwWatchlistForbiddenUntil > Date.now();
 
-      if (token) {
+      if (token && !skipGrowwWatchlist) {
         try {
-          const exchSymbols = symbols.map((s) => `NSE_${s}`);
-          const ltpRes = await fetchLtp(
-            token,
-            { segment: 'CASH', exchangeSymbols: exchSymbols },
-            fetchImpl
-          );
-          const map = ltpRes?.payload || {};
-          const items = symbols
-            .map((sym) => ({
-              symbol: sym,
-              last_price: Number(map[`NSE_${sym}`] ?? 0),
-              day_change: null,
-              day_change_perc: null,
-            }))
+          const parsedSpecs = effectiveSymbols.map(parseWatchlistSpec).filter(Boolean);
+          const exchSymbols = parsedSpecs.map((s) => `${s.exchange}_${s.tradingSymbol}`);
+          const [ltpRes, ohlcRes] = await Promise.all([
+            fetchLtp(token, { segment: 'CASH', exchangeSymbols: exchSymbols }, fetchImpl),
+            fetchOhlc(token, { segment: 'CASH', exchangeSymbols: exchSymbols }, fetchImpl).catch(() => null),
+          ]);
+          const ltpMap = ltpRes?.payload || {};
+          const ohlcMap = ohlcRes?.payload || {};
+          const items = parsedSpecs
+            .map((spec) => {
+              const key = `${spec.exchange}_${spec.tradingSymbol}`;
+              const ltp = Number(ltpMap[key] ?? 0);
+              const bar = ohlcMap[key] || null;
+              const prevClose = Number(bar?.close ?? 0) || null;
+              const dayChange =
+                prevClose && Math.abs(prevClose - ltp) > 0.001
+                  ? Number((ltp - prevClose).toFixed(2))
+                  : null;
+              const dayChangePerc =
+                dayChange !== null && prevClose > 0
+                  ? Number(((dayChange / prevClose) * 100).toFixed(2))
+                  : null;
+              return {
+                symbol: spec.symbol,
+                tradingSymbol: spec.tradingSymbol,
+                exchange: spec.exchange,
+                last_price: ltp,
+                day_change: dayChange,
+                day_change_perc: dayChangePerc,
+                open: bar?.open != null ? Number(bar.open) : null,
+                high: bar?.high != null ? Number(bar.high) : null,
+                low: bar?.low != null ? Number(bar.low) : null,
+                prev_close: prevClose,
+                volume: null,
+              };
+            })
             .filter((x) => x.last_price > 0);
           if (items.length > 0) {
             const payload = { source: 'groww', items };
             watchlistCache.set(cacheKey, payload);
             return res.json(payload);
           }
-        } catch {
-          // Fall through cleanly to public NSE watchlist feed
+        } catch (err) {
+          const msg = String(err?.message || '');
+          if (
+            fetchImpl === fetch &&
+            (err?.statusCode === 401 ||
+              err?.statusCode === 403 ||
+              /access forbidden|plan excludes|live data/i.test(msg))
+          ) {
+            growwWatchlistForbiddenUntil = Date.now() + 10 * 60_000;
+          }
+          // Fall through cleanly to public NSE/BSE watchlist feed
         }
       }
 
-      const items = await fetchPublicWatchlist(symbols, fetchImpl);
+      const items = await fetchPublicWatchlist(effectiveSymbols, fetchImpl);
       const payload = { source: 'public_fallback', items };
       if (items.length > 0) {
         watchlistCache.set(cacheKey, payload);
@@ -916,22 +1045,27 @@ export function createGrowwRouter({
     return res.json({ calculator: calculateGannSquareOf9(price) });
   });
 
+  function resolveGannFilePath(explicitFile, defaultFile, fallbackBasename) {
+    if (explicitFile) return explicitFile;
+    if (sheetOptions.gannFile) {
+      return sheetOptions.gannFile.replace(/[^\\/]+$/, fallbackBasename);
+    }
+    if (sheetOptions.dataFile) {
+      return sheetOptions.dataFile.replace(/[^\\/]+$/, fallbackBasename);
+    }
+    return defaultFile;
+  }
+
   async function handleGannUniverseScan(req, res, next) {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const force = req.query.force === 'true' || req.query.refresh === 'true';
-      const gannFile =
-        sheetOptions.gannFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-nifty500.json')
-          : DEFAULT_GANN_FILE);
-      const gannStateFile =
-        sheetOptions.gannStateFile ||
-        (sheetOptions.gannFile
-          ? sheetOptions.gannFile.replace(/[^\\/]+$/, 'gann-session-state.json')
-          : sheetOptions.dataFile
-            ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-session-state.json')
-            : DEFAULT_GANN_STATE_FILE);
+      const gannFile = resolveGannFilePath(sheetOptions.gannFile, DEFAULT_GANN_FILE, 'gann-nifty500.json');
+      const gannStateFile = resolveGannFilePath(
+        sheetOptions.gannStateFile,
+        DEFAULT_GANN_STATE_FILE,
+        'gann-session-state.json'
+      );
       const data = await scanNifty500GannEntries({
         accessToken: store.getAccessToken(),
         force,
@@ -952,13 +1086,53 @@ export function createGrowwRouter({
 
   router.post('/gann/reset-state', async (_req, res, next) => {
     try {
-      const gannStateFile =
-        sheetOptions.gannStateFile ||
-        (sheetOptions.gannFile
-          ? sheetOptions.gannFile.replace(/[^\\/]+$/, 'gann-session-state.json')
-          : sheetOptions.dataFile
-            ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-session-state.json')
-            : DEFAULT_GANN_STATE_FILE);
+      const gannStateFile = resolveGannFilePath(
+        sheetOptions.gannStateFile,
+        DEFAULT_GANN_STATE_FILE,
+        'gann-session-state.json'
+      );
+      const result = await resetGannSessionState(gannStateFile);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/gann/index-options', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const force = req.query.force === 'true' || req.query.refresh === 'true';
+      const gannFile = resolveGannFilePath(
+        sheetOptions.gannIndexFile,
+        DEFAULT_GANN_INDEX_FILE,
+        'gann-index-options.json'
+      );
+      const gannStateFile = resolveGannFilePath(
+        sheetOptions.gannIndexStateFile,
+        DEFAULT_GANN_INDEX_STATE_FILE,
+        'gann-index-options-state.json'
+      );
+      const data = await scanIndexOptionsGannEntries({
+        force,
+        gannFile,
+        gannStateFile,
+        fetchImpl,
+        ...(sheetOptions.gannIndexScripts ? { scripts: sheetOptions.gannIndexScripts } : {}),
+        ...(sheetOptions.dataFile ? { dataFile: sheetOptions.dataFile } : {}),
+      });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/gann/index-options/reset-state', async (_req, res, next) => {
+    try {
+      const gannStateFile = resolveGannFilePath(
+        sheetOptions.gannIndexStateFile,
+        DEFAULT_GANN_INDEX_STATE_FILE,
+        'gann-index-options-state.json'
+      );
       const result = await resetGannSessionState(gannStateFile);
       res.json({ ok: true, ...result });
     } catch (err) {

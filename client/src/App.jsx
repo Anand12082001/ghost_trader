@@ -85,7 +85,13 @@ export default function App() {
   const [watchlist, setWatchlist] = useState([]);
   const [niftyBias, setNiftyBias] = useState(null);
   const [gannEntryCount, setGannEntryCount] = useState(0);
-  const [activeTab, setActiveTab] = useState('overview');
+  const [gannIndexEntryCount, setGannIndexEntryCount] = useState(0);
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#gann-index-options') {
+      return 'gann';
+    }
+    return 'overview';
+  });
   const [selectedSymbol, setSelectedSymbol] = useState('RELIANCE');
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showFreeAccountModal, setShowFreeAccountModal] = useState(() => {
@@ -106,8 +112,11 @@ export default function App() {
 
   useEffect(() => {
     const syncHash = () => {
-      if (window.location.hash.toLowerCase() === '#free-trading-account') {
+      const h = window.location.hash.toLowerCase();
+      if (h === '#free-trading-account') {
         setShowFreeAccountModal(true);
+      } else if (h === '#gann-index-options') {
+        setActiveTab('gann');
       }
     };
     window.addEventListener('hashchange', syncHash);
@@ -149,6 +158,7 @@ export default function App() {
         setDashboard(null);
         setIsSamplePreview(false);
         setGannEntryCount(0);
+        setGannIndexEntryCount(0);
         setActiveTab('overview');
       } else {
         api
@@ -161,6 +171,17 @@ export default function App() {
           })
           .catch(() => {
             // Non-blocking notification count load
+          });
+        api
+          .getGannIndexOptions(false)
+          .then((idxRes) => {
+            const count = Number(
+              idxRes?.summary?.accurateEntryCount ?? idxRes?.suggestedStocks?.length ?? 0
+            );
+            setGannIndexEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+          })
+          .catch(() => {
+            // Non-blocking index options notification count load
           });
 
         if (forceSample) {
@@ -240,12 +261,21 @@ export default function App() {
     const refreshGannCount = async () => {
       if (document.visibilityState === 'hidden') return;
       try {
-        const gannRes = await api.getGannNifty500(false);
-        if (!cancelled) {
+        const [gannRes, idxRes] = await Promise.all([
+          api.getGannNifty500(false).catch(() => null),
+          api.getGannIndexOptions(false).catch(() => null),
+        ]);
+        if (!cancelled && gannRes) {
           const count = Number(
             gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
           );
           setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+        }
+        if (!cancelled && idxRes) {
+          const idxCount = Number(
+            idxRes?.summary?.accurateEntryCount ?? idxRes?.suggestedStocks?.length ?? 0
+          );
+          setGannIndexEntryCount(Number.isFinite(idxCount) && idxCount > 0 ? idxCount : 0);
         }
       } catch {
         // Non-blocking badge refresh
@@ -295,7 +325,7 @@ export default function App() {
     if (!clientUser) {
       openClientAuth('login', {
         nextTab: 'market',
-        reason: `Log in or sign up to view live charts & indicators for ${sym}.`,
+        reason: `Log in or sign up to view your Watchlist & live charts for ${sym}.`,
       });
       return;
     }
@@ -340,6 +370,7 @@ export default function App() {
     setClientUser(null);
     setDashboard(null);
     setGannEntryCount(0);
+    setGannIndexEntryCount(0);
     setIsSamplePreview(false);
     setShowAuthModal(false);
     setShowAiDrawer(false);
@@ -351,7 +382,7 @@ export default function App() {
     { id: 'bias', label: 'NIFTY Bias', icon: Scale },
     { id: 'gann', label: 'Gann Sq 9', icon: Grid3x3 },
     { id: 'oi', label: 'OI & Levels', icon: Target },
-    { id: 'market', label: 'Live Charts', icon: CandlestickChart },
+    { id: 'market', label: 'Watchlist', icon: CandlestickChart },
     { id: 'builder', label: 'Strategy Builder', icon: ShieldCheck },
     { id: 'myview', label: 'My View', icon: Compass },
     { id: 'ai', label: 'OK JAANU', icon: Bot },
@@ -633,12 +664,12 @@ export default function App() {
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span>{t.label}</span>
-                    {!locked && t.id === 'gann' && gannEntryCount > 0 && (
+                    {!locked && t.id === 'gann' && gannEntryCount + gannIndexEntryCount > 0 && (
                       <span
-                        title={`${gannEntryCount} stock${gannEntryCount === 1 ? '' : 's'} entered in Gann Sq 9`}
+                        title={`${gannEntryCount} stocks + ${gannIndexEntryCount} index/futures kept accurate in Gann Sq 9`}
                         className="inline-flex h-4.5 min-w-[1.15rem] items-center justify-center rounded-full bg-amber-400 px-1.5 text-[10px] font-black leading-none text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.55)] tabular-nums"
                       >
-                        {gannEntryCount}
+                        {gannEntryCount + gannIndexEntryCount}
                       </span>
                     )}
                     {locked && <Lock className="h-2.5 w-2.5 text-amber-400/80" />}
@@ -775,6 +806,12 @@ export default function App() {
                 gannRes?.summary?.accurateEntryCount ?? gannRes?.suggestedStocks?.length ?? 0
               );
               setGannEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
+            }}
+            onIndexScanUpdated={(idxRes) => {
+              const count = Number(
+                idxRes?.summary?.accurateEntryCount ?? idxRes?.suggestedStocks?.length ?? 0
+              );
+              setGannIndexEntryCount(Number.isFinite(count) && count > 0 ? count : 0);
             }}
           />
         )}

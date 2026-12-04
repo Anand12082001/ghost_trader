@@ -298,42 +298,93 @@ export async function fetchPublicIntradayCandles(
   return extractCandlesFromYahooResult(intradayRes);
 }
 
+export function parseWatchlistSpec(rawSpec) {
+  const raw = String(rawSpec || '').trim().toUpperCase();
+  if (!raw) return null;
+  if (raw.includes(':')) {
+    const [exchPart, symPart] = raw.split(':');
+    const exchange = exchPart === 'BSE' ? 'BSE' : 'NSE';
+    const tradingSymbol = symPart.trim();
+    if (!tradingSymbol) return null;
+    return {
+      symbol: exchange === 'BSE' && tradingSymbol !== 'SENSEX' ? `BSE:${tradingSymbol}` : tradingSymbol,
+      tradingSymbol,
+      exchange,
+    };
+  }
+  const exchange = raw === 'SENSEX' ? 'BSE' : 'NSE';
+  return {
+    symbol: raw,
+    tradingSymbol: raw,
+    exchange,
+  };
+}
+
 export async function fetchPublicWatchlist(
   symbols = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'NIFTY'],
   fetchImpl = fetch
 ) {
+  const specs = (Array.isArray(symbols) ? symbols : [])
+    .map(parseWatchlistSpec)
+    .filter(Boolean);
+
   const results = await Promise.allSettled(
-    symbols.map(async (sym) => {
-      const data = await fetchPublicTick({ tradingSymbol: sym, exchange: 'NSE' }, fetchImpl);
+    specs.map(async (spec) => {
+      const data = await fetchPublicTick(
+        { tradingSymbol: spec.tradingSymbol, exchange: spec.exchange },
+        fetchImpl
+      );
+      const q = data.quote || {};
+      const ohlc = q.ohlc_parsed || {};
       return {
-        symbol: sym,
-        last_price: data.quote.last_price,
-        day_change: data.quote.day_change,
-        day_change_perc: data.quote.day_change_perc,
-        high: data.quote.ohlc_parsed.high,
-        low: data.quote.ohlc_parsed.low,
-        market_open: data.quote.market_open,
-        market_time: data.quote.market_time,
+        symbol: spec.symbol,
+        tradingSymbol: spec.tradingSymbol,
+        exchange: spec.exchange,
+        last_price: q.last_price,
+        day_change: q.day_change,
+        day_change_perc: q.day_change_perc,
+        open: ohlc.open,
+        high: ohlc.high,
+        low: ohlc.low,
+        prev_close: ohlc.close,
+        volume: q.volume ?? 0,
+        average_price: q.average_price ?? q.last_price,
+        week_52_high: q.week_52_high ?? null,
+        week_52_low: q.week_52_low ?? null,
+        market_open: q.market_open,
+        market_time: q.market_time,
       };
     })
   );
 
   return results
-    .filter((r) => r.status === 'fulfilled')
+    .filter((r) => r.status === 'fulfilled' && Number(r.value?.last_price) > 0)
     .map((r) => r.value);
 }
 
 /**
- * Fetches batch OHLC + LTP + previous close across up to 500 NSE equities via TradingView
- * India scanner in 250-ticker batches with one automatic retry on transient timeout.
+ * Shared TradingView India scanner batch fetch supporting arbitrary { symbol, ticker } pairs
+ * (e.g., NSE stocks, NSE:NIFTY, NSE:BANKNIFTY, BSE:SENSEX) with automatic retry.
  */
-export async function fetchTradingViewBatchOhlc(symbols = [], fetchImpl = fetch) {
-  if (!Array.isArray(symbols) || symbols.length === 0) return [];
-  const toTvTicker = (sym) => `NSE:${String(sym).trim().toUpperCase().replace(/-/g, '_')}`;
-  const tvToSym = new Map(symbols.map((s) => [toTvTicker(s), String(s).trim().toUpperCase()]));
+export async function fetchTradingViewTickers(tickerSpecs = [], fetchImpl = fetch) {
+  if (!Array.isArray(tickerSpecs) || tickerSpecs.length === 0) return [];
+  const cleanSpecs = tickerSpecs
+    .map((spec) => {
+      if (typeof spec === 'string') {
+        const sym = spec.trim().toUpperCase();
+        return { symbol: sym, ticker: `NSE:${sym.replace(/-/g, '_')}` };
+      }
+      const sym = String(spec?.symbol || '').trim().toUpperCase();
+      const ticker = String(spec?.ticker || '').trim();
+      return sym && ticker ? { symbol: sym, ticker } : null;
+    })
+    .filter(Boolean);
+  if (cleanSpecs.length === 0) return [];
+
+  const tvToSym = new Map(cleanSpecs.map((s) => [s.ticker, s.symbol]));
   const bySymbol = new Map();
 
-  async function postBatch(batchSymbols) {
+  async function postBatch(batchSpecs) {
     let lastErr = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -346,7 +397,7 @@ export async function fetchTradingViewBatchOhlc(symbols = [], fetchImpl = fetch)
             Accept: 'application/json',
           },
           body: JSON.stringify({
-            symbols: { tickers: batchSymbols.map(toTvTicker) },
+            symbols: { tickers: batchSpecs.map((s) => s.ticker) },
             columns: ['name', 'close', 'open', 'high', 'low', 'close[1]'],
           }),
           signal: AbortSignal.timeout(7000),
@@ -364,8 +415,8 @@ export async function fetchTradingViewBatchOhlc(symbols = [], fetchImpl = fetch)
   }
 
   const batches = [];
-  for (let i = 0; i < symbols.length; i += 250) {
-    batches.push(symbols.slice(i, i + 250));
+  for (let i = 0; i < cleanSpecs.length; i += 250) {
+    batches.push(cleanSpecs.slice(i, i + 250));
   }
 
   const batchResults = await Promise.all(batches.map((batch) => postBatch(batch)));
@@ -392,7 +443,15 @@ export async function fetchTradingViewBatchOhlc(symbols = [], fetchImpl = fetch)
     }
   }
 
-  return symbols.map((s) => bySymbol.get(String(s).trim().toUpperCase())).filter(Boolean);
+  return cleanSpecs.map((s) => bySymbol.get(s.symbol)).filter(Boolean);
+}
+
+/**
+ * Fetches batch OHLC + LTP + previous close across up to 500 NSE equities via TradingView
+ * India scanner in 250-ticker batches with one automatic retry on transient timeout.
+ */
+export async function fetchTradingViewBatchOhlc(symbols = [], fetchImpl = fetch) {
+  return fetchTradingViewTickers(symbols, fetchImpl);
 }
 
 /**
@@ -556,7 +615,7 @@ export async function searchGrowwNearFuture(underlying, fetchImpl = fetch) {
 
   const searchUrl = `https://groww.in/v1/api/search/v3/query/global/st_p_query?page=0&query=${encodeURIComponent(
     `${prefix} FUT`
-  )}&size=8&web=true`;
+  )}&size=10&web=true`;
 
   const res = await fetchImpl(searchUrl, {
     headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
@@ -566,34 +625,47 @@ export async function searchGrowwNearFuture(underlying, fetchImpl = fetch) {
 
   const json = await res.json();
   const contents = Array.isArray(json?.data?.content) ? json.data.content : [];
-  const matches = contents
-    .filter(
-      (c) =>
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const strictContractRe = new RegExp(`^${escapedPrefix}\\d[A-Z0-9]*FUT$`, 'i');
+  const todayIst = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+  const allMatches = contents
+    .filter((c) => {
+      const id = String(c?.id || '').trim().toUpperCase();
+      return (
         c?.entity_type === 'Future' &&
-        String(c?.id || '').toUpperCase().startsWith(prefix) &&
-        String(c?.id || '').toUpperCase().endsWith('FUT')
-    )
+        (strictContractRe.test(id) || (id.startsWith(prefix) && id.endsWith('FUT') && !id.startsWith('NIFTYNXT')))
+      );
+    })
     .sort((a, b) => String(a.expiry || '').localeCompare(String(b.expiry || '')));
 
-  if (!matches[0]) return null;
+  const activeMatch = allMatches.find((m) => !m.expiry || String(m.expiry) >= todayIst) || allMatches[0];
+  if (!activeMatch) return null;
   return {
-    contractSymbol: String(matches[0].id).toUpperCase(),
-    title: matches[0].title || `${prefix} Near Future`,
-    expiry: matches[0].expiry || 'Near Month',
-    underlyingSearchId: matches[0].underlying_search_id || null,
+    contractSymbol: String(activeMatch.id).toUpperCase(),
+    title: activeMatch.title || `${prefix} Near Future`,
+    expiry: activeMatch.expiry || 'Near Month',
+    exchange: String(activeMatch.exchange || (prefix === 'SENSEX' ? 'BSE' : 'NSE')).toUpperCase(),
+    underlyingSearchId: activeMatch.underlying_search_id || null,
   };
 }
 
 /**
- * Fetches live OHLC, LTP, OI, OI change, and order-book depth for an NSE FNO Futures contract.
+ * Fetches live OHLC, LTP, OI, OI change, and order-book depth for an NSE or BSE FNO Futures contract.
  */
-export async function fetchGrowwFnoLiveQuote(contractSymbol, fetchImpl = fetch) {
+export async function fetchGrowwFnoLiveQuote(contractSymbol, fetchImpl = fetch, exchange = 'NSE') {
   const clean = String(contractSymbol || '').trim().toUpperCase();
   if (!clean) return null;
+  const cleanExchange = String(exchange || 'NSE').trim().toUpperCase() || 'NSE';
 
-  const url = `https://groww.in/v1/api/stocks_fo_data/v1/tr_live_prices/exchange/NSE/segment/FNO/${encodeURIComponent(
-    clean
-  )}/latest`;
+  const url = `https://groww.in/v1/api/stocks_fo_data/v1/tr_live_prices/exchange/${encodeURIComponent(
+    cleanExchange
+  )}/segment/FNO/${encodeURIComponent(clean)}/latest`;
   const res = await fetchImpl(url, {
     cache: 'no-store',
     headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },

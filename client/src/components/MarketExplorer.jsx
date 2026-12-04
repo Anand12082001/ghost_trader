@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart2,
+  Bookmark,
+  BookmarkCheck,
   Info,
   Pause,
   Play,
@@ -19,9 +21,41 @@ import {
   pnlColor,
 } from '../utils/formatters.js';
 import { useNseMarketOpen } from '../utils/marketHours.js';
+import ChartWatchlistPanel from './ChartWatchlistPanel.jsx';
 import TradingChart from './TradingChart.jsx';
 
 const QUICK_SYMBOLS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'SBIN', 'NIFTY', 'BANKNIFTY'];
+const WATCHLIST_STORAGE_KEY = 'gt_live_chart_watchlist_v1';
+const DEFAULT_WATCHLIST_SYMBOLS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'NIFTY'];
+
+function normalizeWatchSpec(rawSpec, fallbackExchange = 'NSE') {
+  const raw = String(rawSpec || '').trim().toUpperCase();
+  if (!raw) return '';
+  if (raw.includes(':')) {
+    const [exPart, symPart] = raw.split(':');
+    const cleanSym = String(symPart || '').trim();
+    if (!cleanSym) return '';
+    const ex = exPart === 'BSE' ? 'BSE' : 'NSE';
+    return ex === 'BSE' && cleanSym !== 'SENSEX' ? `BSE:${cleanSym}` : cleanSym;
+  }
+  const ex = fallbackExchange === 'BSE' ? 'BSE' : 'NSE';
+  return ex === 'BSE' && raw !== 'SENSEX' ? `BSE:${raw}` : raw;
+}
+
+function loadStoredWatchlist() {
+  try {
+    const raw = localStorage.getItem(WATCHLIST_STORAGE_KEY);
+    if (!raw) return DEFAULT_WATCHLIST_SYMBOLS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_WATCHLIST_SYMBOLS;
+    const cleaned = Array.from(
+      new Set(parsed.map((s) => normalizeWatchSpec(s)).filter(Boolean))
+    ).slice(0, 30);
+    return cleaned.length > 0 || parsed.length === 0 ? cleaned : DEFAULT_WATCHLIST_SYMBOLS;
+  } catch {
+    return DEFAULT_WATCHLIST_SYMBOLS;
+  }
+}
 
 const TIMEFRAMES = [
   { minutes: 1, label: '1m' },
@@ -113,15 +147,184 @@ export default function MarketExplorer({
   const [priceFlash, setPriceFlash] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const [watchlistSymbols, setWatchlistSymbols] = useState(loadStoredWatchlist);
+  const [watchlistItems, setWatchlistItems] = useState([]);
+  const [watchlistLoading, setWatchlistLoading] = useState(false);
+  const [watchlistAdding, setWatchlistAdding] = useState(false);
+  const [watchlistError, setWatchlistError] = useState('');
+  const [watchlistSyncedAt, setWatchlistSyncedAt] = useState(null);
+
   const prevPriceRef = useRef(null);
   const flashTimerRef = useRef(null);
+  const userEditedWatchlistRef = useRef(false);
+  const chartSectionRef = useRef(null);
 
   useEffect(() => {
     if (initialSymbol) {
       setSymbol(initialSymbol);
       setInputSymbol(initialSymbol);
+      setExchange(initialSymbol.toUpperCase() === 'SENSEX' ? 'BSE' : 'NSE');
     }
   }, [initialSymbol]);
+
+  const persistWatchlistSymbols = useCallback((nextList) => {
+    setWatchlistSymbols(nextList);
+    try {
+      localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore storage errors
+    }
+    if (!isSamplePreview) {
+      api.saveUserWatchlist(nextList).catch(() => {
+        // non-blocking server sync
+      });
+    }
+  }, [isSamplePreview]);
+
+  // Sync saved watchlist from backend once on mount (if user hasn't modified locally)
+  useEffect(() => {
+    if (isSamplePreview) return undefined;
+    let cancelled = false;
+    api
+      .getSavedUserWatchlist()
+      .then((res) => {
+        if (cancelled || userEditedWatchlistRef.current) return;
+        if (Array.isArray(res?.symbols) && res.symbols.length > 0) {
+          const cleaned = Array.from(
+            new Set(res.symbols.map((s) => normalizeWatchSpec(s)).filter(Boolean))
+          ).slice(0, 30);
+          if (cleaned.length > 0) {
+            setWatchlistSymbols(cleaned);
+            try {
+              localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(cleaned));
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // use localStorage fallback cleanly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSamplePreview]);
+
+  const loadWatchlistQuotes = useCallback(
+    async (force = false, targetSymbols = watchlistSymbols) => {
+      if (!Array.isArray(targetSymbols) || targetSymbols.length === 0) {
+        setWatchlistItems([]);
+        return;
+      }
+      if (isSamplePreview) return;
+      setWatchlistLoading(true);
+      try {
+        const res = await api.getWatchlist(targetSymbols.join(','), force);
+        if (Array.isArray(res?.items)) {
+          setWatchlistItems(res.items);
+          setWatchlistSyncedAt(new Date().toISOString());
+        }
+      } catch {
+        // keep previous quotes visible on transient poll failure
+      } finally {
+        setWatchlistLoading(false);
+      }
+    },
+    [isSamplePreview, watchlistSymbols]
+  );
+
+  useEffect(() => {
+    loadWatchlistQuotes(false, watchlistSymbols);
+  }, [watchlistSymbols, loadWatchlistQuotes]);
+
+  const handleAddWatchSymbol = useCallback(
+    async (rawSpec) => {
+      const normalized = normalizeWatchSpec(rawSpec);
+      if (!normalized) return false;
+      setWatchlistError('');
+
+      if (watchlistSymbols.includes(normalized)) {
+        setWatchlistError(`${normalized} is already in your watchlist.`);
+        window.setTimeout(() => setWatchlistError(''), 2500);
+        return true;
+      }
+
+      if (watchlistSymbols.length >= 30) {
+        setWatchlistError('Watchlist limit is 30 stocks. Remove a stock before adding more.');
+        return false;
+      }
+
+      userEditedWatchlistRef.current = true;
+      setWatchlistAdding(true);
+      try {
+        const probe = await api.getWatchlist(normalized, true);
+        const fetched = Array.isArray(probe?.items) ? probe.items : [];
+        if (fetched.length === 0 || !(Number(fetched[0]?.last_price) > 0)) {
+          setWatchlistError(`No live quote found for "${normalized}". Check symbol/exchange.`);
+          return false;
+        }
+        const nextList = [normalized, ...watchlistSymbols].slice(0, 30);
+        setWatchlistItems((prev) => {
+          const rest = prev.filter((item) => item.symbol !== fetched[0].symbol);
+          return [fetched[0], ...rest];
+        });
+        setWatchlistSyncedAt(new Date().toISOString());
+        persistWatchlistSymbols(nextList);
+        return true;
+      } catch (err) {
+        setWatchlistError(err?.message || `Unable to add ${normalized} to watchlist.`);
+        return false;
+      } finally {
+        setWatchlistAdding(false);
+      }
+    },
+    [watchlistSymbols, persistWatchlistSymbols]
+  );
+
+  const handleRemoveWatchSymbol = useCallback(
+    (specToRemove) => {
+      userEditedWatchlistRef.current = true;
+      setWatchlistError('');
+      const nextList = watchlistSymbols.filter((s) => s !== specToRemove);
+      setWatchlistItems((prev) => prev.filter((item) => item.symbol !== specToRemove));
+      persistWatchlistSymbols(nextList);
+    },
+    [watchlistSymbols, persistWatchlistSymbols]
+  );
+
+  const activeWatchSpec = useMemo(
+    () => normalizeWatchSpec(symbol, exchange),
+    [symbol, exchange]
+  );
+  const isActiveSymbolWatched = watchlistSymbols.includes(activeWatchSpec);
+
+  const handleToggleWatchActive = useCallback(async () => {
+    if (!activeWatchSpec) return;
+    if (isActiveSymbolWatched) {
+      handleRemoveWatchSymbol(activeWatchSpec);
+    } else {
+      await handleAddWatchSymbol(activeWatchSpec);
+    }
+  }, [activeWatchSpec, isActiveSymbolWatched, handleAddWatchSymbol, handleRemoveWatchSymbol]);
+
+  const handleSelectWatchStock = useCallback((nextSym, nextExch = 'NSE') => {
+    if (!nextSym) return;
+    setExchange(nextExch);
+    setSegment('CASH');
+    setInputSymbol(nextSym);
+    setSymbol(nextSym);
+  }, []);
+
+  const handleJumpToWatchStockChart = useCallback(
+    (nextSym, nextExch = 'NSE') => {
+      handleSelectWatchStock(nextSym, nextExch);
+      window.setTimeout(() => {
+        chartSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    },
+    [handleSelectWatchStock]
+  );
 
   const triggerPriceFlash = useCallback((newPrice) => {
     const prev = prevPriceRef.current;
@@ -192,11 +395,16 @@ export default function MarketExplorer({
     const pollTick = async () => {
       if (document.visibilityState === 'hidden') return;
       try {
-        const tick = await api.getTick({
-          exchange,
-          segment,
-          tradingSymbol: symbol,
-        });
+        const [tick, wlRes] = await Promise.all([
+          api.getTick({
+            exchange,
+            segment,
+            tradingSymbol: symbol,
+          }),
+          watchlistSymbols.length > 0
+            ? api.getWatchlist(watchlistSymbols.join(','), true).catch(() => null)
+            : Promise.resolve(null),
+        ]);
         if (cancelled) return;
 
         triggerPriceFlash(Number(tick?.payload?.last_price));
@@ -211,6 +419,10 @@ export default function MarketExplorer({
         );
         setCandles((prev) => mergeLiveTickIntoCandles(prev, tick, interval));
         setLastUpdatedAt(tick.fetchedAt || new Date().toISOString());
+        if (Array.isArray(wlRes?.items) && wlRes.items.length > 0) {
+          setWatchlistItems(wlRes.items);
+          setWatchlistSyncedAt(new Date().toISOString());
+        }
         setTickStatus('');
       } catch {
         if (!cancelled) {
@@ -232,7 +444,7 @@ export default function MarketExplorer({
       window.clearInterval(timerId);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [liveEnabled, isSamplePreview, marketOpen, symbol, exchange, segment, interval, pollSeconds, triggerPriceFlash]);
+  }, [liveEnabled, isSamplePreview, marketOpen, symbol, exchange, segment, interval, pollSeconds, watchlistSymbols, triggerPriceFlash]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -242,13 +454,6 @@ export default function MarketExplorer({
 
   const q = marketData?.payload;
   const ohlc = q?.ohlc_parsed || q?.ohlc;
-  const buys = q?.depth?.buy || [];
-  const sells = q?.depth?.sell || [];
-  const maxDepthQty = Math.max(
-    1,
-    ...buys.map((b) => Number(b.quantity ?? 0)),
-    ...sells.map((s) => Number(s.quantity ?? 0))
-  );
 
   const isGrowwLive = marketData?.chartSource === 'groww' && marketData?.quoteSource === 'groww';
   const datasetKey = `${symbol}:${exchange}:${segment}:${interval}:${isSamplePreview ? 'sample' : 'live'}`;
@@ -262,66 +467,7 @@ export default function MarketExplorer({
 
   return (
     <div className="space-y-4">
-      {/* Search & Quick Select Bar */}
-      <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-        <form onSubmit={handleSearch} className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
-          <select
-            value={exchange}
-            onChange={(e) => setExchange(e.target.value)}
-            className="rounded-xl border border-blue-400/20 bg-[#050a1c] px-3 py-2 text-xs text-slate-100 focus:border-blue-400 focus:outline-none"
-          >
-            <option value="NSE">NSE</option>
-            <option value="BSE">BSE</option>
-          </select>
-          <select
-            value={segment}
-            onChange={(e) => setSegment(e.target.value)}
-            className="rounded-xl border border-blue-400/20 bg-[#050a1c] px-3 py-2 text-xs text-slate-100 focus:border-blue-400 focus:outline-none"
-          >
-            <option value="CASH">Stocks (CASH)</option>
-            <option value="FNO">F&amp;O</option>
-          </select>
-          <div className="relative min-w-[160px] flex-1 sm:flex-initial">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
-            <input
-              type="text"
-              value={inputSymbol}
-              onChange={(e) => setInputSymbol(e.target.value.toUpperCase())}
-              placeholder="Search stock (e.g. RELIANCE)"
-              className="w-full rounded-xl border border-blue-400/20 bg-[#050a1c] py-2 pl-8 pr-3 font-mono text-xs text-slate-100 focus:border-blue-400 focus:outline-none sm:w-44"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn-electric rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-          >
-            {loading ? 'Loading...' : 'Load Chart'}
-          </button>
-        </form>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {QUICK_SYMBOLS.map((sym) => (
-            <button
-              key={sym}
-              type="button"
-              onClick={() => {
-                setInputSymbol(sym);
-                setSymbol(sym);
-              }}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                symbol === sym
-                  ? 'border-blue-400/50 bg-blue-500/20 text-cyan-300 shadow-[0_0_12px_rgba(37,99,235,0.25)]'
-                  : 'border-blue-400/15 bg-white/5 text-slate-300 hover:border-blue-400/35 hover:text-white'
-              }`}
-            >
-              {sym}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Live Auto-Update Status Strip */}
+      {/* 1. Live Auto-Update Status Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <button
@@ -428,223 +574,270 @@ export default function MarketExplorer({
         </div>
       )}
 
-      {q && (
-        <div className="grid gap-4 lg:grid-cols-12">
-          {/* Price Summary + TradingView Lightweight Chart */}
-          <div className="space-y-4 lg:col-span-8">
-            <div className="glass-panel rounded-2xl p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-xl font-bold text-slate-100">{symbol}</h3>
-                    <span className="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                      {exchange} · {segment}
-                    </span>
-                    <span
-                      className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        isGrowwLive
-                          ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                          : isSamplePreview
-                            ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
-                            : 'border-sky-500/30 bg-sky-500/15 text-sky-300'
-                      }`}
-                    >
-                      {isGrowwLive
-                        ? 'MONEY Live Feed'
+      {/* 2. FIRST & BIGGER: Full-Width Live Watchlist (15+ Stocks Visible on Screen) */}
+      <ChartWatchlistPanel
+        symbols={watchlistSymbols}
+        items={watchlistItems}
+        activeSymbol={symbol}
+        activeExchange={exchange}
+        loading={watchlistLoading}
+        adding={watchlistAdding}
+        errorMsg={watchlistError}
+        liveEnabled={liveEnabled}
+        marketOpen={marketOpen}
+        pollSeconds={pollSeconds}
+        isSamplePreview={isSamplePreview}
+        lastSyncedAt={watchlistSyncedAt}
+        onSelectStock={handleSelectWatchStock}
+        onJumpToChart={handleJumpToWatchStockChart}
+        onAddSymbol={handleAddWatchSymbol}
+        onRemoveSymbol={handleRemoveWatchSymbol}
+        onRefresh={() => loadWatchlistQuotes(true)}
+        isSymbolWatched={isActiveSymbolWatched}
+        onToggleWatchActive={handleToggleWatchActive}
+      />
+
+      {/* 3. SECOND: Interactive Live Chart */}
+      <div ref={chartSectionRef} className="scroll-mt-24">
+        {q ? (
+          <div className="glass-panel rounded-2xl p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-base font-bold text-white">
+                    Live Chart · <span className="font-mono text-cyan-300">{symbol}</span>
+                  </h4>
+                  <span className="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                    {exchange} · {segment}
+                  </span>
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                      isGrowwLive
+                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
                         : isSamplePreview
-                          ? 'Sample Preview'
-                          : 'Public NSE/BSE Feed'}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-baseline gap-3">
-                    <span
-                      className={`text-3xl font-bold tabular-nums transition-all duration-300 ${priceFlashClass}`}
-                    >
-                      {formatINR(q.last_price)}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 text-sm font-semibold tabular-nums ${pnlColor(
-                        q.day_change
-                      )}`}
-                    >
-                      {Number(q.day_change ?? 0) >= 0 ? (
-                        <TrendingUp className="h-4 w-4" />
-                      ) : (
-                        <TrendingDown className="h-4 w-4" />
-                      )}
-                      {formatINR(q.day_change)} ({formatPct(q.day_change_perc)})
-                    </span>
-                  </div>
-                  {q.market_time && (
-                    <div className="mt-1 text-[11px] text-slate-500">
-                      Exchange Quote Time: {formatDateTime(q.market_time)} IST
-                    </div>
-                  )}
+                          ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
+                          : 'border-sky-500/30 bg-sky-500/15 text-sky-300'
+                    }`}
+                  >
+                    {isGrowwLive
+                      ? 'MONEY Live Feed'
+                      : isSamplePreview
+                        ? 'Sample Preview'
+                        : 'Public NSE/BSE Feed'}
+                  </span>
+                  <span className={`font-mono text-sm font-bold tabular-nums ${priceFlashClass}`}>
+                    {formatINR(q.last_price)}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${pnlColor(
+                      q.day_change
+                    )}`}
+                  >
+                    ({formatPct(q.day_change_perc)})
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Interactive Chart ({candles.length} bars) · Scroll to zoom · Drag to pan · Latest candle updates live
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex gap-1 rounded-xl border border-blue-400/15 bg-[#050a1c] p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setChartType('candles')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                      chartType === 'candles'
+                        ? 'btn-electric text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <BarChart2 className="h-3.5 w-3.5" />
+                    Candles
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartType('line')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                      chartType === 'line'
+                        ? 'btn-electric text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Activity className="h-3.5 w-3.5" />
+                    Line
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4">
-                  <Stat label="Day Open" value={formatINR(ohlc?.open)} />
-                  <Stat label="Day High" value={formatINR(ohlc?.high)} />
-                  <Stat label="Day Low" value={formatINR(ohlc?.low)} />
-                  <Stat label="Prev Close" value={formatINR(ohlc?.close)} />
-                  <Stat label="Volume" value={formatNumber(q.volume)} />
-                  <Stat label="Avg Price" value={formatINR(q.average_price)} />
-                  <Stat label="52W High" value={formatINR(q.week_52_high)} />
-                  <Stat label="52W Low" value={formatINR(q.week_52_low)} />
+                <div className="flex gap-1 rounded-xl border border-blue-400/15 bg-[#050a1c] p-1 text-xs">
+                  {TIMEFRAMES.map((tf) => (
+                    <button
+                      key={tf.minutes}
+                      type="button"
+                      onClick={() => setIntervalState(tf.minutes)}
+                      className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                        interval === tf.minutes
+                          ? 'btn-electric text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {tf.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
 
-            <div className="glass-panel rounded-2xl p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-sm font-semibold text-white">
-                    Interactive Chart ({candles.length} bars)
-                  </h4>
-                  <p className="text-xs text-slate-400">
-                    Scroll to zoom · Drag to pan · Latest candle updates live with price ticks
-                  </p>
-                </div>
+            <TradingChart
+              candles={candles}
+              chartType={chartType}
+              datasetKey={datasetKey}
+              intervalInMinutes={interval}
+            />
+          </div>
+        ) : (
+          <div className="glass-panel flex min-h-[260px] items-center justify-center rounded-2xl p-8 text-sm text-slate-400">
+            {loading ? `Loading chart for ${symbol}...` : `Select or search a stock to load its live chart.`}
+          </div>
+        )}
+      </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex gap-1 rounded-xl border border-blue-400/15 bg-[#050a1c] p-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setChartType('candles')}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
-                        chartType === 'candles'
-                          ? 'btn-electric text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <BarChart2 className="h-3.5 w-3.5" />
-                      Candles
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setChartType('line')}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
-                        chartType === 'line'
-                          ? 'btn-electric text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <Activity className="h-3.5 w-3.5" />
-                      Line
-                    </button>
-                  </div>
-
-                  <div className="flex gap-1 rounded-xl border border-blue-400/15 bg-[#050a1c] p-1 text-xs">
-                    {TIMEFRAMES.map((tf) => (
-                      <button
-                        key={tf.minutes}
-                        type="button"
-                        onClick={() => setIntervalState(tf.minutes)}
-                        className={`rounded-lg px-2.5 py-1 font-semibold transition ${
-                          interval === tf.minutes
-                            ? 'btn-electric text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {tf.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+      {/* 4. THIRD: Stock Name, Price Breakdown & Stock Search Bar */}
+      <div className="glass-panel space-y-4 rounded-2xl p-5">
+        {q && (
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-xl font-bold text-slate-100">{symbol}</h3>
+                <span className="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                  {exchange} · {segment}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleToggleWatchActive}
+                  disabled={watchlistAdding}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                    isActiveSymbolWatched
+                      ? 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-rose-500/15 hover:text-rose-200'
+                      : 'border-cyan-400/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
+                  }`}
+                  title={
+                    isActiveSymbolWatched
+                      ? 'Remove from Watchlist'
+                      : 'Add to Watchlist'
+                  }
+                >
+                  {isActiveSymbolWatched ? (
+                    <BookmarkCheck className="h-3 w-3" />
+                  ) : (
+                    <Bookmark className="h-3 w-3" />
+                  )}
+                  {isActiveSymbolWatched ? 'In Watchlist' : '+ Watch'}
+                </button>
               </div>
+              <div className="mt-2 flex items-baseline gap-3">
+                <span
+                  className={`text-3xl font-bold tabular-nums transition-all duration-300 ${priceFlashClass}`}
+                >
+                  {formatINR(q.last_price)}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 text-sm font-semibold tabular-nums ${pnlColor(
+                    q.day_change
+                  )}`}
+                >
+                  {Number(q.day_change ?? 0) >= 0 ? (
+                    <TrendingUp className="h-4 w-4" />
+                  ) : (
+                    <TrendingDown className="h-4 w-4" />
+                  )}
+                  {formatINR(q.day_change)} ({formatPct(q.day_change_perc)})
+                </span>
+              </div>
+              {q.market_time && (
+                <div className="mt-1 text-[11px] text-slate-500">
+                  Exchange Quote Time: {formatDateTime(q.market_time)} IST
+                </div>
+              )}
+            </div>
 
-              <TradingChart
-                candles={candles}
-                chartType={chartType}
-                datasetKey={datasetKey}
-                intervalInMinutes={interval}
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4">
+              <Stat label="Day Open" value={formatINR(ohlc?.open)} />
+              <Stat label="Day High" value={formatINR(ohlc?.high)} />
+              <Stat label="Day Low" value={formatINR(ohlc?.low)} />
+              <Stat label="Prev Close" value={formatINR(ohlc?.close)} />
+              <Stat label="Volume" value={formatNumber(q.volume)} />
+              <Stat label="Avg Price" value={formatINR(q.average_price)} />
+              <Stat label="52W High" value={formatINR(q.week_52_high)} />
+              <Stat label="52W Low" value={formatINR(q.week_52_low)} />
+            </div>
+          </div>
+        )}
+
+        {/* Quick Stock Search & Quick Pick Pills */}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            q ? 'border-t border-white/10 pt-4' : ''
+          }`}
+        >
+          <form onSubmit={handleSearch} className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
+            <select
+              value={exchange}
+              onChange={(e) => setExchange(e.target.value)}
+              className="rounded-xl border border-blue-400/20 bg-[#050a1c] px-3 py-2 text-xs text-slate-100 focus:border-blue-400 focus:outline-none"
+            >
+              <option value="NSE">NSE</option>
+              <option value="BSE">BSE</option>
+            </select>
+            <select
+              value={segment}
+              onChange={(e) => setSegment(e.target.value)}
+              className="rounded-xl border border-blue-400/20 bg-[#050a1c] px-3 py-2 text-xs text-slate-100 focus:border-blue-400 focus:outline-none"
+            >
+              <option value="CASH">Stocks (CASH)</option>
+              <option value="FNO">F&amp;O</option>
+            </select>
+            <div className="relative min-w-[160px] flex-1 sm:flex-initial">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-500" />
+              <input
+                type="text"
+                value={inputSymbol}
+                onChange={(e) => setInputSymbol(e.target.value.toUpperCase())}
+                placeholder="Search stock (e.g. RELIANCE)"
+                className="w-full rounded-xl border border-blue-400/20 bg-[#050a1c] py-2 pl-8 pr-3 font-mono text-xs text-slate-100 focus:border-blue-400 focus:outline-none sm:w-44"
               />
             </div>
-          </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn-electric rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {loading ? 'Loading...' : 'Load Chart'}
+            </button>
+          </form>
 
-          {/* Right Column: Market Depth */}
-          <div className="glass-panel rounded-2xl p-5 lg:col-span-4">
-            <h4 className="text-sm font-semibold text-slate-100">Order Book (Market Depth)</h4>
-            <p className="mt-0.5 text-xs text-slate-400">
-              {buys.length > 0 || sells.length > 0
-                ? 'Live Bid / Ask quantities from MONEY'
-                : 'Level-5 Bid/Ask depth requires a paid MONEY Market Data plan'}
-            </p>
-
-            {buys.length === 0 && sells.length === 0 ? (
-              <div className="mt-4 space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-300">
-                <p>
-                  <strong>How Live Updates Work Here</strong>
-                </p>
-                <p className="leading-relaxed text-slate-400">
-                  While connected on MONEY&apos;s free tier, MONEY handles your account balances, holdings, positions, and orders, while live prices and candlestick bars stream automatically every <strong>{pollSeconds} seconds</strong> from the public NSE/BSE feed.
-                </p>
-                <p className="leading-relaxed text-slate-400">
-                  Use mouse wheel to zoom, drag to pan earlier candles, or switch between <strong>1m / 5m / 15m / 1H / 1D</strong> timeframes.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <div className="mb-2 flex justify-between text-[11px] font-semibold uppercase text-emerald-400">
-                    <span>Bid Price</span>
-                    <span>Qty</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {buys.map((b, i) => {
-                      const widthPct = Math.min(100, (Number(b.quantity ?? 0) / maxDepthQty) * 100);
-                      return (
-                        <div
-                          key={i}
-                          className="relative overflow-hidden rounded-md bg-slate-950 px-2 py-1.5 tabular-nums"
-                        >
-                          <div
-                            className="absolute inset-y-0 left-0 bg-emerald-500/15"
-                            style={{ width: `${widthPct}%` }}
-                          />
-                          <div className="relative flex justify-between">
-                            <span className="font-medium text-emerald-300">
-                              {formatINR(b.price)}
-                            </span>
-                            <span className="text-slate-200">{formatNumber(b.quantity)}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 flex justify-between text-[11px] font-semibold uppercase text-rose-400">
-                    <span>Ask Price</span>
-                    <span>Qty</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {sells.map((s, i) => {
-                      const widthPct = Math.min(100, (Number(s.quantity ?? 0) / maxDepthQty) * 100);
-                      return (
-                        <div
-                          key={i}
-                          className="relative overflow-hidden rounded-md bg-slate-950 px-2 py-1.5 tabular-nums"
-                        >
-                          <div
-                            className="absolute inset-y-0 right-0 bg-rose-500/15"
-                            style={{ width: `${widthPct}%` }}
-                          />
-                          <div className="relative flex justify-between">
-                            <span className="font-medium text-rose-300">{formatINR(s.price)}</span>
-                            <span className="text-slate-200">{formatNumber(s.quantity)}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_SYMBOLS.map((sym) => (
+              <button
+                key={sym}
+                type="button"
+                onClick={() => {
+                  setExchange(sym === 'SENSEX' ? 'BSE' : 'NSE');
+                  setInputSymbol(sym);
+                  setSymbol(sym);
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  symbol === sym
+                    ? 'border-blue-400/50 bg-blue-500/20 text-cyan-300 shadow-[0_0_12px_rgba(37,99,235,0.25)]'
+                    : 'border-blue-400/15 bg-white/5 text-slate-300 hover:border-blue-400/35 hover:text-white'
+                }`}
+              >
+                {sym}
+              </button>
+            ))}
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
