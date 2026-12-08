@@ -344,12 +344,12 @@ const CONCEPT_KNOWLEDGE = [
     key: 'NIFTY_BIAS_FORMULA',
     patterns: [
       /\bHOW\s+(IS|DOES)\s+.*BIAS\s+(CALCULATED|WORK)\b/i,
-      /\b25\s*\/\s*50\s*\/\s*25\b/i,
+      /\b(50\s*\/\s*50|25\s*\/\s*50\s*\/\s*25)\b/i,
       /\bWEIGHTED\s+BIAS\b/i,
     ],
-    title: 'How Ghost Trader Weighted NIFTY Bias Works (25% / 50% / 25%)',
+    title: 'How Ghost Trader Weighted NIFTY Bias Works (50% / 50%)',
     explain:
-      '• **25% Breadth (Excel 50-Stock Formula)**: Evaluates all 50 NIFTY stocks vs Previous Close with 0.50% Target vs Stoploss rules.\n• **50% Live Technicals (10 NIFTY Indicators)**: Scores live 15m/5m RSI(14), EMA 100, EMA 30, VWAP, Supertrend(10,3), MACD, ATR, Bollinger Bands, Keltner Channel, and CPR (5% weight each).\n• **25% Manual / Institutional Overlay**: Combines your manual institutional bias adjustment.',
+      '• **50% Breadth (Excel 50-Stock Formula)**: Evaluates all 50 NIFTY stocks vs Previous Close with 0.50% Target vs Stoploss rules (raw % ÷ 2).\n• **50% Live Technicals (10 NIFTY Indicators)**: Scores live 15m/5m RSI(14), EMA(30/100) Crossover, VWAP, Supertrend(10,3), MACD, India VIX, Bollinger Bands, Keltner Channel, CPR, and Gann Box (5% weight each).',
     liveHook: (ctx) => {
       const nb = ctx?.biasData?.niftyBias;
       return nb

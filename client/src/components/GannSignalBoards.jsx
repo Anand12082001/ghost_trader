@@ -17,6 +17,7 @@ import {
   pnlColor,
 } from '../utils/formatters.js';
 import { exportGannTrackCsv } from './gannUtils.js';
+import SmcIndicatorStrip from './SmcIndicatorStrip.jsx';
 
 export default function GannSignalBoards({
   scanData,
@@ -171,6 +172,7 @@ export default function GannSignalBoards({
                       </span>
                     )}
                   </div>
+                  <SmcIndicatorStrip smc={item.smc} />
                 </div>
               ))}
             </div>
@@ -268,6 +270,7 @@ export default function GannSignalBoards({
                       </span>
                     )}
                   </div>
+                  <SmcIndicatorStrip smc={item.smc} />
                 </div>
               ))}
             </div>
@@ -501,7 +504,7 @@ export default function GannSignalBoards({
                           <div className="text-[9px] text-emerald-300">Peak {formatPct(item.bestMovePct)}</div>
                         )}
                       </td>
-                      <td className="max-w-[260px] px-3 py-2 text-[10px]" title={item.removalReason || ''}>
+                      <td className="max-w-[260px] px-3 py-2 text-[10px]" title={item.removalReason || item.smc?.summary || ''}>
                         <div className="truncate font-semibold text-slate-200">{item.signal}</div>
                         <div className="truncate text-slate-400">
                           {item.removalReason ||
@@ -509,6 +512,11 @@ export default function GannSignalBoards({
                               ? `Targets: ${item.targets.map((x) => formatNumber(x, 2)).join(' · ')}`
                               : 'Tracking live Gann hold')}
                         </div>
+                        {item.smc?.available && (
+                          <div className="mt-1">
+                            <SmcIndicatorStrip smc={item.smc} compact />
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );

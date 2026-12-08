@@ -7,6 +7,8 @@ import {
   CandlestickChart,
   ChevronDown,
   Compass,
+  Crown,
+  Gift,
   Grid3x3,
   KeyRound,
   Layers,
@@ -18,6 +20,7 @@ import {
   RefreshCw,
   Scale,
   ShieldCheck,
+  Snowflake,
   Sparkles,
   Target,
   UserCheck,
@@ -31,6 +34,7 @@ import AuthPanel from './components/AuthPanel.jsx';
 import BuySellBiasSection from './components/BuySellBiasSection.jsx';
 import ClientAuthModal from './components/ClientAuthModal.jsx';
 import CornerMomentumMonitor from './components/CornerMomentumMonitor.jsx';
+import ExclusiveNiftyPage from './components/ExclusiveNiftyPage.jsx';
 import FreeTradingAccountModal from './components/FreeTradingAccountModal.jsx';
 import GannSq9Section from './components/GannSq9Section.jsx';
 import HistoryPage from './components/HistoryPage.jsx';
@@ -57,7 +61,7 @@ import { useNseMarketOpen } from './utils/marketHours.js';
 export default function App() {
   const [bgTheme, setBgTheme] = useState(() => {
     try {
-      const saved = localStorage.getItem('gt_bg_theme_v2');
+      const saved = localStorage.getItem('gt_bg_theme_v3');
       if (THEME_PRESETS.some((t) => t.id === saved)) return saved;
     } catch {
       // ignore storage errors
@@ -65,15 +69,22 @@ export default function App() {
     return DEFAULT_BG_THEME;
   });
   const [showThemeMenu, setShowThemeMenu] = useState(false);
+  const [showHolidayGreeting, setShowHolidayGreeting] = useState(true);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', bgTheme);
     try {
-      localStorage.setItem('gt_bg_theme_v2', bgTheme);
+      localStorage.setItem('gt_bg_theme_v3', bgTheme);
     } catch {
       // ignore
     }
   }, [bgTheme]);
+
+  const holidayYear = (() => {
+    const now = new Date();
+    return now.getMonth() === 0 ? now.getFullYear() : now.getFullYear() + 1;
+  })();
+  const isFestiveTheme = bgTheme === 'christmas-newyear';
 
   const [clientUser, setClientUser] = useState(null);
   const [clientAuthModal, setClientAuthModal] = useState({
@@ -555,6 +566,12 @@ export default function App() {
                 <span className="hidden rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300 uppercase min-[420px]:inline-block">
                   Pro Console
                 </span>
+                {isFestiveTheme && (
+                  <span className="hidden items-center gap-1 rounded-md border border-amber-400/45 bg-gradient-to-r from-rose-500/20 via-emerald-500/15 to-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-amber-200 uppercase sm:inline-flex">
+                    <Snowflake className="h-3 w-3 text-amber-300" />
+                    Festive {holidayYear}
+                  </span>
+                )}
               </div>
               <p className="max-w-[165px] truncate text-[10px] text-slate-400 sm:max-w-none sm:text-[11px]">
                 {dashboard?.fetchedAt
@@ -862,6 +879,29 @@ export default function App() {
                     icon: Bell,
                     badge: unreadNotificationCount,
                   })}
+
+                  <button
+                    type="button"
+                    onClick={() => handleTabSelect('exclusive-nifty')}
+                    aria-current={activeTab === 'exclusive-nifty' ? 'page' : undefined}
+                    title={
+                      !clientUser
+                        ? 'Sign in required to unlock Exclusive Nifty PRO'
+                        : 'Exclusive Nifty · PRO 1H Gann & ₹70–₹120 Option Desk'
+                    }
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition ${
+                      activeTab === 'exclusive-nifty'
+                        ? 'border-amber-300/80 bg-gradient-to-r from-amber-500/30 via-fuchsia-500/25 to-violet-500/30 text-white shadow-[0_0_24px_-4px_rgba(251,191,36,0.65)]'
+                        : 'border-amber-400/45 bg-gradient-to-r from-amber-500/15 via-fuchsia-500/12 to-violet-500/15 text-amber-100 hover:border-amber-300/70 hover:from-amber-500/25 hover:to-violet-500/25'
+                    }`}
+                  >
+                    <Crown className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Exclusive Nifty</span>
+                    <span className="rounded bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-1.5 py-0.5 text-[9px] font-black tracking-wider text-slate-950 uppercase shadow-sm">
+                      PRO
+                    </span>
+                    {!clientUser && <Lock className="h-2.5 w-2.5 text-amber-300/90" />}
+                  </button>
                 </>
               );
             })()}
@@ -871,6 +911,41 @@ export default function App() {
 
       {/* Main Content */}
       <main id="main-content" tabIndex={-1} className="relative z-10 mx-auto w-full max-w-7xl flex-1 space-y-8 px-4 py-6 outline-none sm:px-6 sm:py-8">
+        {isFestiveTheme && showHolidayGreeting && (
+          <div className="glass-panel-glow relative overflow-hidden rounded-2xl border border-amber-400/45 bg-gradient-to-r from-rose-950/75 via-emerald-950/75 to-amber-950/75 px-4 py-3 shadow-[0_10px_36px_-12px_rgba(251,191,36,0.4)] sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/45 bg-gradient-to-br from-rose-500/30 via-emerald-500/25 to-amber-400/30 text-amber-200 shadow-inner">
+                  <Gift className="h-4.5 w-4.5 text-amber-300" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-black tracking-wide text-amber-200 sm:text-sm">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span>
+                      {clientUser
+                        ? `Merry Christmas & Happy New Year ${holidayYear}, ${clientUser.name}!`
+                        : `Season's Greetings · Merry Christmas & Happy New Year ${holidayYear}!`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug text-slate-200 sm:text-xs">
+                    {clientUser
+                      ? `Thank you for trading with Ghost Trader — wishing you peaceful holidays, disciplined entries, and profitable trends into ${holidayYear}.`
+                      : `Warm holiday wishes from Ghost Trader — celebrate the festive season with precision NIFTY tools, smart risk controls & prosperous ${holidayYear} trades.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHolidayGreeting(false)}
+                aria-label="Dismiss holiday greeting"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-black/30 text-slate-300 transition hover:border-amber-300/50 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {isSamplePreview && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
             <div className="flex items-center gap-2">
@@ -1005,6 +1080,8 @@ export default function App() {
         {clientUser && activeTab === 'myview' && (
           <MyViewPage onSelectSymbol={handleSelectSymbol} />
         )}
+
+        {clientUser && activeTab === 'exclusive-nifty' && <ExclusiveNiftyPage />}
 
         {clientUser && activeTab === 'notifications' && (
           <NotificationsPage

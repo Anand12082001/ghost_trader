@@ -146,8 +146,6 @@ function PayoffChartSvg({ curve = [], spotPrice = 0, breakevens = [] }) {
 
 export default function NiftyHedgePanel({
   indicatorInterval = 15,
-  manualSell,
-  manualBuy,
   biasSyncKey = '',
 }) {
   const [hedgeData, setHedgeData] = useState(null);
@@ -163,8 +161,6 @@ export default function NiftyHedgePanel({
       try {
         const res = await api.getNiftyHedge({
           indicatorInterval,
-          manualSell,
-          manualBuy,
         });
         setHedgeData(res);
       } catch (err) {
@@ -174,7 +170,7 @@ export default function NiftyHedgePanel({
         setRefreshing(false);
       }
     },
-    [indicatorInterval, manualSell, manualBuy]
+    [indicatorInterval]
   );
 
   // Debounce refresh when manual bias boxes change or main bias recalculates

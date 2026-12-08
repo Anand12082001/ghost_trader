@@ -399,7 +399,7 @@ export async function fetchTradingViewTickers(tickerSpecs = [], fetchImpl = fetc
           },
           body: JSON.stringify({
             symbols: { tickers: batchSpecs.map((s) => s.ticker) },
-            columns: ['name', 'close', 'open', 'high', 'low', 'close[1]'],
+            columns: ['name', 'close', 'open', 'high', 'low', 'close[1]', 'volume', 'relative_volume_10d_calc'],
           }),
           signal: AbortSignal.timeout(7000),
         });
@@ -432,6 +432,9 @@ export async function fetchTradingViewTickers(tickerSpecs = [], fetchImpl = fetc
       const open = Number(d[2]) > 0 ? Number(d[2]) : ltp;
       const high = Number(d[3]) > 0 ? Number(d[3]) : ltp;
       const low = Number(d[4]) > 0 ? Number(d[4]) : ltp;
+      const volume = d[6] != null && Number.isFinite(Number(d[6])) ? Number(d[6]) : 0;
+      const relativeVolume =
+        d[7] != null && Number.isFinite(Number(d[7])) ? Number(Number(d[7]).toFixed(2)) : null;
       bySymbol.set(mappedSym, {
         symbol: mappedSym,
         ltp,
@@ -439,6 +442,8 @@ export async function fetchTradingViewTickers(tickerSpecs = [], fetchImpl = fetc
         high,
         low,
         prevClose,
+        ...(volume > 0 ? { volume } : {}),
+        ...(relativeVolume != null ? { relativeVolume } : {}),
         marketTime: new Date().toISOString(),
       });
     }

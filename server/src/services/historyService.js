@@ -82,6 +82,7 @@ export function buildDailyHistoryRecord(
         rawBuyPct: Number(w.excel?.rawBuyPct ?? 0),
         sellPct: Number(w.excel?.sellPct ?? 0),
         buyPct: Number(w.excel?.buyPct ?? 0),
+        maxWeight: 50,
       },
       indicators: {
         timeframe: w.indicators?.timeframe || '15m',
@@ -91,10 +92,6 @@ export function buildDailyHistoryRecord(
         buyCount: Number(w.indicators?.buyCount ?? 0),
         neutralCount: Number(w.indicators?.neutralCount ?? 0),
         items: Array.isArray(w.indicators?.items) ? w.indicators.items : [],
-      },
-      manual: {
-        sellPct: Number(w.manual?.sellPct ?? 0),
-        buyPct: Number(w.manual?.buyPct ?? 0),
       },
     },
     stockCounts: {

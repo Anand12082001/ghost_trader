@@ -81,10 +81,20 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       record.peakFavorableMove = round2(favorableMove);
       record.peakFavorableLtp = round2(livePrice);
     }
+    if (record.entryPrice > 0 && record.peakFavorableMove != null) {
+      record.peakFavorablePct = round2((Number(record.peakFavorableMove) / record.entryPrice) * 100);
+    }
 
     const sl = Number(record.stopLoss);
     const t1 = Number(record.target1);
     const t2 = Number(record.target2);
+
+    const markNearT1Analytics = () => {
+      const t1Dist = Number.isFinite(t1) && t1 > 0 ? Math.abs(t1 - record.entryPrice) : 0;
+      record.nearT1Reversed = Boolean(
+        t1Dist > 0 && Number(record.peakFavorableMove || 0) >= t1Dist * 0.5
+      );
+    };
 
     if (bearish) {
       if (!record.target1HitAt && Number.isFinite(sl) && sl > 0 && livePrice >= sl) {
@@ -94,12 +104,15 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
         record.completedAt = nowIso;
         record.completedTimeIst = nowIst;
         record.completedLtp = round2(livePrice);
+        markNearT1Analytics();
       } else if (Number.isFinite(t2) && t2 > 0 && livePrice <= t2) {
         if (!record.target1HitAt) {
           record.target1HitAt = nowIso;
           record.target1HitTimeIst = nowIst;
           record.target1HitLtp = round2(livePrice);
         }
+        record.trailingStopLoss = round2(record.entryPrice);
+        record.trailedToCost = true;
         record.status = 'TARGET 2 HIT';
         record.outcome = 'TARGET';
         record.completed = true;
@@ -109,6 +122,8 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       } else if (!record.target1HitAt && Number.isFinite(t1) && t1 > 0 && livePrice <= t1) {
         record.status = 'TARGET 1 HIT';
         record.outcome = 'TARGET';
+        record.trailingStopLoss = round2(record.entryPrice);
+        record.trailedToCost = true;
         record.target1HitAt = nowIso;
         record.target1HitTimeIst = nowIst;
         record.target1HitLtp = round2(livePrice);
@@ -121,12 +136,15 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
         record.completedAt = nowIso;
         record.completedTimeIst = nowIst;
         record.completedLtp = round2(livePrice);
+        markNearT1Analytics();
       } else if (Number.isFinite(t2) && t2 > 0 && livePrice >= t2) {
         if (!record.target1HitAt) {
           record.target1HitAt = nowIso;
           record.target1HitTimeIst = nowIst;
           record.target1HitLtp = round2(livePrice);
         }
+        record.trailingStopLoss = round2(record.entryPrice);
+        record.trailedToCost = true;
         record.status = 'TARGET 2 HIT';
         record.outcome = 'TARGET';
         record.completed = true;
@@ -136,6 +154,8 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       } else if (!record.target1HitAt && Number.isFinite(t1) && t1 > 0 && livePrice >= t1) {
         record.status = 'TARGET 1 HIT';
         record.outcome = 'TARGET';
+        record.trailingStopLoss = round2(record.entryPrice);
+        record.trailedToCost = true;
         record.target1HitAt = nowIso;
         record.target1HitTimeIst = nowIst;
         record.target1HitLtp = round2(livePrice);
@@ -175,6 +195,29 @@ export function buildDayReportSummary(items = []) {
     { origin: 'LIVE_FUTURES_ANALYSIS', originLabel: 'Origin 3 · F&O Futures Contracts' },
     { origin: 'GANN_SQ9_FILTER', originLabel: 'Origin 4 · Gann Sq 9 (≤ 0.002%)' },
   ];
+  if (items.some((i) => i.origin === 'EXCLUSIVE_NIFTY_PRO')) {
+    originDefs.push({
+      origin: 'EXCLUSIVE_NIFTY_PRO',
+      originLabel: 'Origin 5 · Exclusive Nifty PRO (1H Gann + ₹70–₹120)',
+    });
+  }
+
+  const trailedToCostCount = items.filter((i) => i.trailedToCost).length;
+  const nearT1ReversedCount = items.filter((i) => i.nearT1Reversed).length;
+  const avgPeakMovePct =
+    totalTips > 0
+      ? round2(
+          items.reduce((acc, i) => {
+            const pct =
+              i.peakFavorablePct != null
+                ? Number(i.peakFavorablePct)
+                : Number(i.entryPrice) > 0 && i.peakFavorableMove != null
+                  ? (Number(i.peakFavorableMove) / Number(i.entryPrice)) * 100
+                  : 0;
+            return acc + pct;
+          }, 0) / totalTips
+        )
+      : 0;
 
   const byOrigin = originDefs.map((def) => {
     const sub = items.filter((i) => i.origin === def.origin);
@@ -203,6 +246,9 @@ export function buildDayReportSummary(items = []) {
       stoplossHitCount,
       winRatePct,
       avgPnlPct,
+      trailedToCostCount,
+      nearT1ReversedCount,
+      avgPeakMovePct,
     },
     byOrigin,
   };
@@ -244,7 +290,8 @@ function buildLivePriceLookup({ biasData = null, oiData = null, gannData = null,
     if (sym && Number(s.ltp) > 0) cashPrices.set(sym, Number(s.ltp));
   }
   for (const idx of oiData?.indices || []) {
-    for (const row of idx.nearStrikes || []) {
+    const strikesPool = [...(idx.allStrikes || []), ...(idx.nearStrikes || [])];
+    for (const row of strikesPool) {
       if (Number(row.ceLtp) > 0) optionPrices.set(`${idx.symbol} ${row.strike} CE`, Number(row.ceLtp));
       if (Number(row.peLtp) > 0) optionPrices.set(`${idx.symbol} ${row.strike} PE`, Number(row.peLtp));
     }
@@ -257,7 +304,7 @@ function buildLivePriceLookup({ biasData = null, oiData = null, gannData = null,
 }
 
 function lookupPriceForRecord(record, lookup) {
-  if (record.origin === 'MARKET_BIAS_OI_LEVELS') {
+  if (record.origin === 'MARKET_BIAS_OI_LEVELS' || record.origin === 'EXCLUSIVE_NIFTY_PRO') {
     return lookup.optionPrices.get(record.symbol) ?? null;
   }
   if (record.origin === 'LIVE_FUTURES_ANALYSIS') {
@@ -457,6 +504,8 @@ export async function recordAndFollowDailyTips({
     tip.ref.completedAt = rec.completedAt || rec.target1HitAt || null;
     tip.ref.completedTimeIst = rec.completedTimeIst || rec.target1HitTimeIst || null;
     tip.ref.trackedPnlPct = rec.pnlPct;
+    tip.ref.trailedToCost = Boolean(rec.trailedToCost);
+    tip.ref.trailingStopLoss = rec.trailingStopLoss ?? null;
   }
 
   // Also follow any earlier calls generated today that are not in the current snapshot
@@ -479,6 +528,138 @@ export async function recordAndFollowDailyTips({
 }
 
 /**
+ * Logs confirmed Exclusive Nifty PRO ₹70–₹120 option tips into the daily EOD ledger under
+ * `EXCLUSIVE_NIFTY_PRO` and tracks live option T1 / T2 / Breakeven Trail / SL transitions.
+ */
+export async function recordAndFollowExclusiveTips({
+  tips = [],
+  optionChain = null,
+  now = new Date(),
+  reportFile = DEFAULT_TIPS_REPORT_FILE,
+} = {}) {
+  const clock = getIstClock(now);
+  const nowIso = now.toISOString();
+  const nowIst = formatIstTimeLabel(now);
+  const store = await readTrackerStore(reportFile);
+  const dayBucket = store.days[clock.dateKey];
+  const confirmedTips = (Array.isArray(tips) ? tips : []).filter(
+    (t) =>
+      t?.eligibilityStatus === 'CONFIRMED_PRO_TIP' &&
+      t?.optionContract?.symbol &&
+      Number(t?.optionContract?.entryPrice) > 0
+  );
+  const hasExistingExclusive = Boolean(
+    dayBucket?.items?.some((item) => item.origin === 'EXCLUSIVE_NIFTY_PRO')
+  );
+
+  if (confirmedTips.length === 0 && !hasExistingExclusive) {
+    return dayBucket || null;
+  }
+
+  if (!store.days[clock.dateKey]) {
+    store.days[clock.dateKey] = {
+      date: clock.dateKey,
+      updatedAt: nowIso,
+      niftyBias: null,
+      items: [],
+      summary: null,
+      byOrigin: [],
+    };
+  }
+  const activeDay = store.days[clock.dateKey];
+  const existingByKey = new Map((activeDay.items || []).map((rec) => [rec.callKey, rec]));
+  const lookup = buildLivePriceLookup({
+    oiData: optionChain ? { indices: [{ symbol: 'NIFTY', ...optionChain }] } : null,
+  });
+
+  for (const tip of confirmedTips) {
+    const opt = tip.optionContract;
+    const callKey = `EXCLUSIVE_NIFTY_PRO:${opt.symbol}:${tip.instrument}:${tip.underlyingTrigger?.matchedLevelId || 'GANN'}`;
+    const livePrice = Number(opt.ltp || lookup.optionPrices.get(opt.symbol) || opt.entryPrice);
+    let rec = existingByKey.get(callKey);
+
+    if (!rec) {
+      rec = {
+        callKey,
+        origin: 'EXCLUSIVE_NIFTY_PRO',
+        originLabel: 'Origin 5 · Exclusive Nifty PRO (1H Gann + ₹70–₹120)',
+        instrumentType: 'EXCLUSIVE_NIFTY_OPTION',
+        symbol: opt.symbol,
+        underlying: 'NIFTY',
+        direction: 'BUY OPTION',
+        strike: opt.strike ?? null,
+        optionType: tip.optionType ?? opt.optionType ?? null,
+        expiry: opt.expiry ?? null,
+        lotSize: opt.lotSize ?? null,
+        generatedAt: nowIso,
+        generatedTimeIst: nowIst,
+        initialLtp: round2(opt.ltp),
+        currentLtp: round2(livePrice),
+        entryPrice: round2(opt.entryPrice),
+        entryZone: opt.entryZone,
+        stopLoss: opt.stopLoss != null ? round2(opt.stopLoss) : null,
+        target1: opt.target1 != null ? round2(opt.target1) : null,
+        target2: opt.target2 != null ? round2(opt.target2) : null,
+        setupGrade: tip.setupGrade || null,
+        accuracyScorePct: tip.accuracyScorePct ?? null,
+        underlyingGannStopLoss: tip.underlyingTrigger?.gannStopLoss ?? null,
+        status: 'ACTIVE',
+        outcome: 'OPEN',
+        completed: false,
+        target1HitAt: null,
+        target1HitTimeIst: null,
+        target1HitLtp: null,
+        trailingStopLoss: null,
+        trailedToCost: false,
+        completedAt: null,
+        completedTimeIst: null,
+        completedLtp: null,
+        lastCheckedAt: nowIso,
+        lastCheckedTimeIst: nowIst,
+        peakFavorableMove: 0,
+        peakFavorablePct: 0,
+        peakFavorableLtp: round2(livePrice),
+        pnlPts: 0,
+        pnlPct: 0,
+        reason: tip.summary,
+      };
+      evaluateTipLifecycle(rec, livePrice, now);
+      activeDay.items.push(rec);
+      existingByKey.set(callKey, rec);
+    } else {
+      evaluateTipLifecycle(rec, livePrice, now);
+    }
+
+    tip.tracking = {
+      callKey: rec.callKey,
+      generatedAt: rec.generatedAt,
+      generatedTimeIst: rec.generatedTimeIst,
+      status: rec.status,
+      trailedToCost: Boolean(rec.trailedToCost),
+      trailingStopLoss: rec.trailingStopLoss ?? null,
+      pnlPct: rec.pnlPct,
+    };
+  }
+
+  for (const rec of activeDay.items) {
+    if (rec.origin !== 'EXCLUSIVE_NIFTY_PRO' || rec.completed) continue;
+    const freshPrice = lookup.optionPrices.get(rec.symbol) ?? null;
+    if (freshPrice != null) {
+      evaluateTipLifecycle(rec, freshPrice, now);
+    }
+  }
+
+  activeDay.updatedAt = nowIso;
+  activeDay.updatedTimeIst = nowIst;
+  const stats = buildDayReportSummary(activeDay.items);
+  activeDay.summary = stats.summary;
+  activeDay.byOrigin = stats.byOrigin;
+
+  await writeTrackerStore(reportFile, store);
+  return activeDay;
+}
+
+/**
  * Fetches live prices for all unresolved calls on the target date and updates completion statuses.
  */
 async function followUnresolvedTipsOnDate(
@@ -495,7 +676,9 @@ async function followUnresolvedTipsOnDate(
         .map((i) => i.symbol)
     )
   );
-  const needOptions = unresolved.some((i) => i.origin === 'MARKET_BIAS_OI_LEVELS');
+  const needOptions = unresolved.some(
+    (i) => i.origin === 'MARKET_BIAS_OI_LEVELS' || i.origin === 'EXCLUSIVE_NIFTY_PRO'
+  );
   const futuresSymbols = Array.from(
     new Set(unresolved.filter((i) => i.origin === 'LIVE_FUTURES_ANALYSIS').map((i) => i.symbol))
   );

@@ -24,6 +24,7 @@ import {
 import { isSnapshotMissingTodayEod, useNseMarketOpen } from '../utils/marketHours.js';
 import GannIndexOptionsView from './GannIndexOptionsView.jsx';
 import GannSignalBoards from './GannSignalBoards.jsx';
+import SmcIndicatorStrip from './SmcIndicatorStrip.jsx';
 import { cellBgClass, gannSignalBadge, playGannAlertTone } from './gannUtils.js';
 
 export default function GannSq9Section({
@@ -947,13 +948,18 @@ export default function GannSq9Section({
                           <span className="text-slate-500">—</span>
                         )}
                       </td>
-                      <td className="max-w-[290px] px-3 py-2 text-[10px]" title={row.accurateReason}>
+                      <td className="max-w-[290px] px-3 py-2 text-[10px]" title={row.smc?.summary || row.accurateReason}>
                         {row.isTriggered && row.activeTargets?.length > 0 && (
                           <div className="truncate font-semibold text-cyan-200">
                             T: {row.activeTargets.map((t) => t.toFixed(2)).join(' · ')} | SL {row.activeStopLoss?.toFixed(2)}
                           </div>
                         )}
-                        <div className="truncate text-slate-400">{row.accurateReason}</div>
+                        {row.smc?.available && (
+                          <div className="mt-1">
+                            <SmcIndicatorStrip smc={row.smc} compact />
+                          </div>
+                        )}
+                        <div className="mt-0.5 truncate text-slate-400">{row.accurateReason}</div>
                       </td>
                       <td className="px-3 py-2.5 text-right">
                         {onSelectSymbol ? (

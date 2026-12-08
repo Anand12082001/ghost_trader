@@ -377,12 +377,21 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                 {formatPct(summary.avgPnlPct)}
               </span>
             </div>
+            {(summary.avgPeakMovePct > 0 || summary.trailedToCostCount > 0 || summary.nearT1ReversedCount > 0) && (
+              <div className="mt-1 text-[10px] text-slate-300 tabular-nums">
+                Peak +{summary.avgPeakMovePct ?? 0}% · Trailed {summary.trailedToCostCount ?? 0} · Near-T1 Rev {summary.nearT1ReversedCount ?? 0}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Origin Breakdown Strip */}
         {report?.byOrigin?.length > 0 && (
-          <div className="mt-4 grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
+          <div
+            className={`mt-4 grid grid-cols-1 gap-2.5 md:grid-cols-2 ${
+              report.byOrigin.length >= 5 ? 'xl:grid-cols-5' : 'xl:grid-cols-4'
+            }`}
+          >
             {report.byOrigin.map((grp) => (
               <div
                 key={grp.origin}
@@ -429,6 +438,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
               { id: 'MARKET_BIAS_OI_LEVELS', label: '2 · Index Options' },
               { id: 'LIVE_FUTURES_ANALYSIS', label: '3 · Futures' },
               { id: 'GANN_SQ9_FILTER', label: '4 · Gann Sq 9' },
+              { id: 'EXCLUSIVE_NIFTY_PRO', label: '5 · Exclusive PRO' },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -515,6 +525,11 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                           <StIcon className="h-3.5 w-3.5" />
                           {item.status}
                         </span>
+                        {item.trailedToCost && (
+                          <span className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                            SL @ Cost {formatINR(item.trailingStopLoss ?? item.entryPrice)}
+                          </span>
+                        )}
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-300 tabular-nums">
@@ -546,6 +561,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                         <div className="text-[11px] text-slate-400">
                           {item.pnlPts >= 0 ? '+' : ''}
                           {formatNumber(item.pnlPts, 2)} pts · {item.completed ? 'Exit' : 'Live'} {formatINR(exitOrLiveLtp)}
+                          {item.peakFavorablePct > 0 ? ` · Peak +${item.peakFavorablePct}%` : ''}
                         </div>
                       </div>
                       {canChart && (

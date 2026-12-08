@@ -6,9 +6,11 @@ import { calculateExcelNiftyBias } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles, fetchLtp, fetchOhlc } from './growwClient.js';
 import { isNseMarketOpen, upsertDailyHistory } from './historyService.js';
 import {
+  fetchGrowwPublicBatchOhlc,
   fetchIndiaVix,
   fetchNiftyIndicatorCandles,
   fetchPublicBatchOhlc,
+  fetchTradingViewTickers,
 } from './publicMarketFeed.js';
 import {
   evaluateNifty10Indicators,
@@ -78,21 +80,20 @@ export async function saveManualBias(
   return next;
 }
 
-export function composeWeightedNiftyBias({ excelRawBias, indicatorsResult, manualBias }) {
+export function composeWeightedNiftyBias({ excelRawBias, indicatorsResult }) {
   const rawSellPct = Number(excelRawBias?.sellPct ?? 0);
   const rawBuyPct = Number(excelRawBias?.buyPct ?? 0);
 
-  const excelWeightedSell = Number((rawSellPct / 4).toFixed(2));
-  const excelWeightedBuy = Number((rawBuyPct / 4).toFixed(2));
+  // 50% weightage for Excel 50-stock formula (raw % / 2)
+  const excelWeightedSell = Number((rawSellPct / 2).toFixed(2));
+  const excelWeightedBuy = Number((rawBuyPct / 2).toFixed(2));
 
+  // 50% weightage for 10 live NIFTY indicators (5% each)
   const indSell = Number(indicatorsResult?.sellPct ?? 0);
   const indBuy = Number(indicatorsResult?.buyPct ?? 0);
 
-  const manualSell = clampManualValue(manualBias?.sellPct ?? 0);
-  const manualBuy = clampManualValue(manualBias?.buyPct ?? 0);
-
-  const finalSellPct = Number(Math.min(100, excelWeightedSell + indSell + manualSell).toFixed(2));
-  const finalBuyPct = Number(Math.min(100, excelWeightedBuy + indBuy + manualBuy).toFixed(2));
+  const finalSellPct = Number(Math.min(100, excelWeightedSell + indSell).toFixed(2));
+  const finalBuyPct = Number(Math.min(100, excelWeightedBuy + indBuy).toFixed(2));
   const diff = Number((finalBuyPct - finalSellPct).toFixed(2));
   const dominant = Math.abs(diff) < 0.01 ? 'BALANCED' : finalBuyPct > finalSellPct ? 'BUY' : 'SELL';
 
@@ -109,7 +110,7 @@ export function composeWeightedNiftyBias({ excelRawBias, indicatorsResult, manua
         rawBuyPct,
         sellPct: excelWeightedSell,
         buyPct: excelWeightedBuy,
-        maxWeight: 25,
+        maxWeight: 50,
       },
       indicators: {
         ...(indicatorsResult || {
@@ -125,12 +126,6 @@ export function composeWeightedNiftyBias({ excelRawBias, indicatorsResult, manua
           items: [],
         }),
         maxWeight: 50,
-      },
-      manual: {
-        sellPct: manualSell,
-        buyPct: manualBuy,
-        maxWeight: 25,
-        updatedAt: manualBias?.updatedAt || null,
       },
     },
   };
@@ -286,6 +281,57 @@ async function fetchUniverseViaGrowwApi(accessToken, symbols, fetchImpl, savedSh
   return stocks;
 }
 
+/**
+ * Fetches exact NSE official Open/High/Low/PrevClose/LTP for NIFTY 50 stocks
+ * via TradingView India scanner first, filling any gaps with Groww public CASH
+ * live quotes and falling back to Yahoo Finance only if needed.
+ * Avoids Yahoo 1m first-bar opening drift that can flip Open vs PrevClose signals.
+ */
+async function fetchPublicUniverseAccurateOhlc(symbols = [], fetchImpl = fetch) {
+  const bySymbol = new Map();
+
+  try {
+    const tvSpecs = symbols.map((sym) => ({
+      symbol: sym,
+      ticker: `NSE:${sym.replace(/-/g, '_')}`,
+    }));
+    const tvRows = await fetchTradingViewTickers(tvSpecs, fetchImpl);
+    for (const row of tvRows) {
+      if (row?.symbol && Number(row.ltp) > 0 && Number(row.open) > 0 && Number(row.prevClose) > 0) {
+        bySymbol.set(row.symbol, row);
+      }
+    }
+  } catch {
+    // Fall through to Groww public CASH for missing symbols
+  }
+
+  const afterTvMissing = symbols.filter((s) => !bySymbol.has(s));
+  if (afterTvMissing.length > 0) {
+    try {
+      const growwRows = await fetchGrowwPublicBatchOhlc(afterTvMissing, fetchImpl, 10);
+      for (const row of growwRows) {
+        if (row?.symbol && Number(row.ltp) > 0 && Number(row.open) > 0 && Number(row.prevClose) > 0) {
+          bySymbol.set(row.symbol, row);
+        }
+      }
+    } catch {
+      // Fall through to Yahoo fallback for remaining symbols
+    }
+  }
+
+  const stillMissing = symbols.filter((s) => !bySymbol.has(s));
+  if (stillMissing.length > 0) {
+    const yahooRows = await fetchPublicBatchOhlc(stillMissing, fetchImpl, 15);
+    for (const row of yahooRows) {
+      if (row?.symbol && Number(row.ltp) > 0 && Number(row.prevClose) > 0) {
+        bySymbol.set(row.symbol, row);
+      }
+    }
+  }
+
+  return symbols.map((sym) => bySymbol.get(sym)).filter(Boolean);
+}
+
 async function fetchNiftyCandlesWithGrowwFallback({
   accessToken,
   indicatorInterval = 15,
@@ -353,9 +399,8 @@ async function fetchNiftyCandlesWithGrowwFallback({
 
 /**
  * Computes weighted NIFTY BIAS locally:
- *   25% Excel 50-stock NIFTY Bias (raw / 4)
+ *   50% Excel 50-stock NIFTY Bias (raw / 2)
  * + 50% 10 live NIFTY 50 technical indicators (5% each)
- * + 25% Manual input value (0..25% BUY & 0..25% SELL)
  */
 export async function getBuySellBias({
   refresh = true,
@@ -364,7 +409,6 @@ export async function getBuySellBias({
   indicatorInterval = 15,
   dataFile = config.sheet.dataFile,
   liveFile = path.join(path.dirname(dataFile), 'live-bias-snapshot.json'),
-  manualFile = path.join(path.dirname(dataFile), 'manual-bias.json'),
   historyFile = path.join(path.dirname(dataFile), 'bias-history.json'),
   symbols = NIFTY_50_UNIVERSE.map((s) => s.symbol),
   fetchImpl = fetch,
@@ -389,9 +433,6 @@ export async function getBuySellBias({
     };
   }
 
-  const startManualRevision = manualBiasRevision;
-  const manualBias = await loadManualBias(manualFile);
-
   if (!force && (!refresh || !marketOpen)) {
     const savedLive = await loadSavedSheetData(liveFile);
     if (savedLive?.niftyBias && savedLive?.weights) {
@@ -403,11 +444,11 @@ export async function getBuySellBias({
             }
           : savedLive.niftyBias,
         indicatorsResult: savedLive.weights.indicators,
-        manualBias,
       });
       return {
         ...savedLive,
         ...recomposed,
+        engine: 'weighted_50_50',
         source: !refresh ? 'saved_cache' : 'market_closed_cache',
         marketClosed: !marketOpen,
       };
@@ -427,11 +468,13 @@ export async function getBuySellBias({
       growwNotice = `MONEY API returned "${err.message}" (Free API plan excludes Live Data). Fetched live NSE stocks & NIFTY candles and computed all weights locally.`;
     }
   } else {
-    growwNotice = `Computed 25% Excel Bias (${symbols.length} NSE stocks) + 50% 10 NIFTY Indicators + 25% Manual locally via real-time NSE feed. Connect a paid MONEY plan to pull market data from MONEY.`;
+    growwNotice = `Computed 50% Excel Bias (${symbols.length} NSE stocks) + 50% 10 NIFTY Indicators locally via real-time NSE feed. Connect a paid MONEY plan to pull market data from MONEY.`;
   }
 
   const [stocksSettled, candlesSettled, vixSettled] = await Promise.allSettled([
-    liveStocks.length > 0 ? Promise.resolve(liveStocks) : fetchPublicBatchOhlc(symbols, fetchImpl),
+    liveStocks.length > 0
+      ? Promise.resolve(liveStocks)
+      : fetchPublicUniverseAccurateOhlc(symbols, fetchImpl),
     fetchNiftyCandlesWithGrowwFallback({ accessToken, indicatorInterval: intv, fetchImpl }),
     fetchIndiaVix(fetchImpl),
   ]);
@@ -491,21 +534,14 @@ export async function getBuySellBias({
     }
   }
 
-  // Re-read manual bias right before composing so edits made during slow stock/candle fetches are never overwritten
-  const effectiveManualBias =
-    manualBiasRevision !== startManualRevision
-      ? await loadManualBias(manualFile)
-      : manualBias;
-
   const weighted = composeWeightedNiftyBias({
     excelRawBias: excelComputed.niftyBias,
     indicatorsResult,
-    manualBias: effectiveManualBias,
   });
 
   const result = {
     source,
-    engine: 'weighted_25_50_25',
+    engine: 'weighted_50_50',
     hasSavedData: true,
     syncedAt: new Date().toISOString(),
     savedFile: 'server/data/live-bias-snapshot.json',
@@ -515,26 +551,10 @@ export async function getBuySellBias({
     stocks: excelComputed.stocks,
   };
 
-  if (manualBiasRevision === startManualRevision) {
-    await saveSheetData(result, liveFile);
-    await upsertDailyHistory(result, { historyFile, captureMode: 'auto_live' });
-    if (allowMemCache) {
-      lastComputedMemory = { key: cacheKey, timestamp: Date.now(), payload: result };
-    }
-  } else {
-    const latestManualBias = await loadManualBias(manualFile);
-    const recomposedLatest = composeWeightedNiftyBias({
-      excelRawBias: excelComputed.niftyBias,
-      indicatorsResult,
-      manualBias: latestManualBias,
-    });
-    const mergedLatest = { ...result, ...recomposedLatest };
-    await saveSheetData(mergedLatest, liveFile);
-    await upsertDailyHistory(mergedLatest, { historyFile, captureMode: 'auto_live' });
-    if (allowMemCache) {
-      lastComputedMemory = { key: cacheKey, timestamp: Date.now(), payload: mergedLatest };
-    }
-    return mergedLatest;
+  await saveSheetData(result, liveFile);
+  await upsertDailyHistory(result, { historyFile, captureMode: 'auto_live' });
+  if (allowMemCache) {
+    lastComputedMemory = { key: cacheKey, timestamp: Date.now(), payload: result };
   }
   return result;
 }

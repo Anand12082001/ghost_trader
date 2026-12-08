@@ -84,6 +84,11 @@ import {
   DEFAULT_NOTIFICATIONS_FILE,
   createAdminNotificationService,
 } from '../services/adminNotificationService.js';
+import {
+  DEFAULT_EXCLUSIVE_NIFTY_FILE,
+  getExclusiveNiftySnapshot,
+  resetExclusiveNiftyLedger,
+} from '../services/exclusiveNiftyService.js';
 import { docKeyFromFile, mongoStore } from '../services/mongoStore.js';
 
 export function createGrowwRouter({
@@ -253,23 +258,13 @@ export function createGrowwRouter({
     return next();
   }
 
-  function canAccessManualBias(req) {
-    if (req.clientUser) return req.clientUser.role === 'admin';
-    return !enforceClientAuth;
-  }
-
-  function redactManualBiasForViewer(payload, isAdminViewer) {
-    if (isAdminViewer || !payload || typeof payload !== 'object') return payload;
+  function redactManualBiasForViewer(payload) {
+    if (!payload || typeof payload !== 'object') return payload;
     if (!payload.weights || typeof payload.weights !== 'object') return payload;
-    const { manual: _redactedManual, ...publicWeights } = payload.weights;
-    const cleanedNotice =
-      typeof payload.growwNotice === 'string'
-        ? payload.growwNotice.replace(/\s*\+\s*25%\s*Manual!?/gi, '')
-        : payload.growwNotice;
+    const { manual: _removedManual, ...cleanWeights } = payload.weights;
     return {
       ...payload,
-      ...(cleanedNotice !== undefined ? { growwNotice: cleanedNotice } : {}),
-      weights: publicWeights,
+      weights: cleanWeights,
     };
   }
 
@@ -872,7 +867,7 @@ export function createGrowwRouter({
         fetchImpl,
         ...sheetOptions,
       });
-      res.json(redactManualBiasForViewer(bias, canAccessManualBias(req)));
+      res.json(redactManualBiasForViewer(bias));
     } catch (err) {
       next(err);
     }
@@ -881,13 +876,12 @@ export function createGrowwRouter({
   router.post('/bias/sync', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const allowManual = canAccessManualBias(req);
       if (req.query.source === 'sheet') {
         const snapshot = await syncSheetData({
           fetchImpl,
           ...sheetOptions,
         });
-        return res.json(redactManualBiasForViewer(extractBuySellBias(snapshot, 'live_sheet'), allowManual));
+        return res.json(redactManualBiasForViewer(extractBuySellBias(snapshot, 'live_sheet')));
       }
       const indicatorInterval = Number(req.body?.indicatorInterval || req.query.indicatorInterval || 15);
       const bias = await getBuySellBias({
@@ -898,103 +892,29 @@ export function createGrowwRouter({
         fetchImpl,
         ...sheetOptions,
       });
-      return res.json(redactManualBiasForViewer(bias, allowManual));
+      return res.json(redactManualBiasForViewer(bias));
     } catch (err) {
       next(err);
     }
   });
 
-  router.post('/bias/manual', async (req, res, next) => {
-    try {
-      if (!canAccessManualBias(req)) {
-        return res.status(403).json({
-          status: 'ERROR',
-          code: 'ADMIN_REQUIRED',
-          message: 'Administrator login required to add or edit NIFTY Bias manual entry.',
-        });
-      }
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const rawSell = req.body?.manualSell ?? req.body?.sellPct ?? 0;
-      const rawBuy = req.body?.manualBuy ?? req.body?.buyPct ?? 0;
-      const manualSell = Number(rawSell);
-      const manualBuy = Number(rawBuy);
-      const manualFilePath =
-        sheetOptions.manualFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'manual-bias.json')
-          : undefined);
-      const savedManual = await saveManualBias(
-        {
-          manualSell: Number.isFinite(manualSell) ? manualSell : 0,
-          manualBuy: Number.isFinite(manualBuy) ? manualBuy : 0,
-        },
-        manualFilePath
-      );
-
-      const liveFilePath =
-        sheetOptions.liveFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'live-bias-snapshot.json')
-          : DEFAULT_LIVE_BIAS_FILE);
-      const historyFilePath =
-        sheetOptions.historyFile ||
-        (sheetOptions.dataFile
-          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'bias-history.json')
-          : DEFAULT_HISTORY_FILE);
-      const savedLive = await loadSavedSheetData(liveFilePath);
-
-      if (savedLive?.weights) {
-        const recomposed = composeWeightedNiftyBias({
-          excelRawBias: {
-            sellPct: savedLive.weights.excel?.rawSellPct ?? 0,
-            buyPct: savedLive.weights.excel?.rawBuyPct ?? 0,
-          },
-          indicatorsResult: savedLive.weights.indicators,
-          manualBias: savedManual,
-        });
-        const updated = {
-          ...savedLive,
-          ...recomposed,
-        };
-        await saveSheetData(updated, liveFilePath);
-        await upsertDailyHistory(updated, {
-          historyFile: historyFilePath,
-          captureMode: 'auto_live',
-        });
-        return res.json(updated);
-      }
-
-      const fresh = await getBuySellBias({
-        refresh: true,
-        accessToken: store.getAccessToken(),
-        fetchImpl,
-        ...sheetOptions,
-      });
-      return res.json(fresh);
-    } catch (err) {
-      next(err);
-    }
+  router.post('/bias/manual', (_req, res) => {
+    return res.status(410).json({
+      ok: false,
+      status: 'DISABLED',
+      code: 'MANUAL_BIAS_REMOVED',
+      message:
+        'Manual input has been removed. Final NIFTY Bias is calculated purely from 50% Excel 50-stock bias + 50% 10 technical indicators.',
+    });
   });
 
   router.get('/bias/hedge', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const indicatorInterval = Number(req.query.indicatorInterval || 15);
-      const allowManualOverride = canAccessManualBias(req);
-      const manualSell =
-        allowManualOverride && req.query.manualSell !== undefined && req.query.manualSell !== ''
-          ? Number(req.query.manualSell)
-          : undefined;
-      const manualBuy =
-        allowManualOverride && req.query.manualBuy !== undefined && req.query.manualBuy !== ''
-          ? Number(req.query.manualBuy)
-          : undefined;
-
       const data = await getNiftyHedgingSuggestion({
         accessToken: store.getAccessToken(),
         indicatorInterval,
-        manualSell,
-        manualBuy,
         fetchImpl,
         ...sheetOptions,
       });
@@ -1199,19 +1119,64 @@ export function createGrowwRouter({
     }
   });
 
-  router.get('/history', async (req, res, next) => {
+  const resolveExclusiveNiftyFile = () =>
+    sheetOptions.exclusiveNiftyFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'exclusive-nifty.json')
+      : DEFAULT_EXCLUSIVE_NIFTY_FILE);
+
+  router.get('/exclusive-nifty', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const allowManual = canAccessManualBias(req);
+      const force = req.query.force === 'true' || req.query.refresh === 'true';
+      const tolerancePct =
+        req.query.tolerancePct !== undefined ? Number(req.query.tolerancePct) : undefined;
+      const days = req.query.days !== undefined ? Number(req.query.days) : undefined;
+      const data = await getExclusiveNiftySnapshot({
+        force,
+        ...(Number.isFinite(tolerancePct) ? { tolerancePct } : {}),
+        ...(Number.isFinite(days) ? { days } : {}),
+        accessToken: store.getAccessToken(),
+        dataFile: resolveExclusiveNiftyFile(),
+        fetchImpl,
+      });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/exclusive-nifty/reset', async (req, res, next) => {
+    try {
+      const dataFile = resolveExclusiveNiftyFile();
+      const resetRes = await resetExclusiveNiftyLedger({ dataFile });
+      const tolerancePct =
+        req.body?.tolerancePct !== undefined ? Number(req.body.tolerancePct) : undefined;
+      const days = req.body?.days !== undefined ? Number(req.body.days) : undefined;
+      const snapshot = await getExclusiveNiftySnapshot({
+        force: true,
+        ...(Number.isFinite(tolerancePct) ? { tolerancePct } : {}),
+        ...(Number.isFinite(days) ? { days } : {}),
+        accessToken: store.getAccessToken(),
+        dataFile,
+        fetchImpl,
+      });
+      res.json({ ...resetRes, snapshot });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/history', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const historyFilePath =
         sheetOptions.historyFile ||
         (sheetOptions.dataFile
           ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'bias-history.json')
           : DEFAULT_HISTORY_FILE);
       const rawRecords = await readBiasHistory(historyFilePath);
-      const records = allowManual
-        ? rawRecords
-        : rawRecords.map((r) => redactManualBiasForViewer(r, false));
+      const records = rawRecords.map((r) => redactManualBiasForViewer(r));
       const clock = getIstClock();
       const todayRec = records.find((r) => r.date === clock.dateKey);
       const schedulerStatus = historyScheduler
@@ -1255,11 +1220,10 @@ export function createGrowwRouter({
         historyFile: historyFilePath,
         captureMode: 'manual',
       });
-      const allowManual = canAccessManualBias(req);
       res.json({
         ok: true,
-        record: redactManualBiasForViewer(record, allowManual),
-        records: allowManual ? records : records.map((r) => redactManualBiasForViewer(r, false)),
+        record: redactManualBiasForViewer(record),
+        records: records.map((r) => redactManualBiasForViewer(r)),
         savedFile: 'server/data/bias-history.json',
       });
     } catch (err) {

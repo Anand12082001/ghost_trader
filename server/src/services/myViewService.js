@@ -3,7 +3,7 @@ import path from 'node:path';
 import { config } from '../config/env.js';
 import { evaluateStockExcelRow } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles } from './growwClient.js';
-import { isNseMarketOpen } from './historyService.js';
+import { getIstClock, isNseMarketOpen } from './historyService.js';
 import {
   DEFAULT_GANN_FILE,
   DEFAULT_GANN_STATE_FILE,
@@ -24,6 +24,7 @@ import {
   searchGrowwNearFuture,
 } from './publicMarketFeed.js';
 import { getBuySellBias } from './sheetBiasService.js';
+import { analyzeSmartMoneyConcepts } from './smcIndicatorService.js';
 import {
   DEFAULT_TIPS_REPORT_FILE,
   recordAndFollowDailyTips,
@@ -236,6 +237,8 @@ async function buildTopEquityTips({
   const dominantBias = normalizeMarketBias(biasData?.niftyBias?.dominant);
   const buyPct = Number(biasData?.niftyBias?.buyPct ?? 0);
   const sellPct = Number(biasData?.niftyBias?.sellPct ?? 0);
+  const leadPct = Number(biasData?.niftyBias?.leadPct ?? Math.abs(buyPct - sellPct));
+  const strongDirectionalBias = leadPct >= 10;
   const niftyIndicatorsSummary = biasData?.weights?.indicators || null;
 
   const evaluated = (biasData?.stocks || [])
@@ -249,6 +252,7 @@ async function buildTopEquityTips({
       title: 'Top 4 Equity Stock Tips',
       subtitle: 'Selected from NIFTY 50 breadth, Weighted NIFTY Bias & live 15m/Daily indicators',
       marketBiasUsed: dominantBias,
+      biasRegime: strongDirectionalBias ? 'STRONG_DIRECTIONAL' : 'NARROW_RANGE_CHOP',
       items: [],
     };
   }
@@ -310,18 +314,23 @@ async function buildTopEquityTips({
         },
       });
 
-      // Evaluate directional technical alignment for both sides and lock direction with market bias + indicators
+      // Evaluate directional technical alignment & quality guards (Lead strength, RelVol surge, VWAP extension)
       let bullScore = 0;
       let bearScore = 0;
       const bullSignals = [];
       const bearSignals = [];
+      const biasBoost = strongDirectionalBias ? 22 : 10;
 
       if (dominantBias === 'BULLISH') {
-        bullScore += 22;
-        bullSignals.push(`aligned with ${dominantBias} NIFTY Bias (${buyPct}% Buy)`);
+        bullScore += biasBoost;
+        bullSignals.push(
+          `aligned with ${dominantBias} NIFTY Bias (${buyPct}% Buy · ${strongDirectionalBias ? 'strong lead' : `narrow ${leadPct}% lead`})`
+        );
       } else if (dominantBias === 'BEARISH') {
-        bearScore += 22;
-        bearSignals.push(`aligned with ${dominantBias} NIFTY Bias (${sellPct}% Sell)`);
+        bearScore += biasBoost;
+        bearSignals.push(
+          `aligned with ${dominantBias} NIFTY Bias (${sellPct}% Sell · ${strongDirectionalBias ? 'strong lead' : `narrow ${leadPct}% lead`})`
+        );
       }
 
       if (row.isBuyTarget) {
@@ -417,17 +426,79 @@ async function buildTopEquityTips({
         }
       }
 
+      // Compute Relative Volume surge & Anti-Chasing VWAP Extension Guard
+      let intradayVolRatio = null;
+      if (charts.intradayCandles.length >= 6) {
+        const recentVols = charts.intradayCandles
+          .slice(-11, -1)
+          .map((c) => Number(c[5] ?? 0))
+          .filter((v) => v > 0);
+        const latestVol = Number(charts.intradayCandles.at(-1)?.[5] ?? 0);
+        if (recentVols.length > 0 && latestVol > 0) {
+          const avgVol = recentVols.reduce((a, b) => a + b, 0) / recentVols.length;
+          if (avgVol > 0) intradayVolRatio = round2(latestVol / avgVol);
+        }
+      }
+      const relativeVolume = row.relativeVolume ?? intradayVolRatio ?? null;
+      const lowVolumeCaution = relativeVolume != null && relativeVolume < 0.85;
+      const highVolumeSurge = relativeVolume != null && relativeVolume >= 1.5;
+
+      const vwapDistAtr =
+        indicators.vwap && indicators.atr14 > 0
+          ? round2(Math.abs(spotPrice - indicators.vwap) / indicators.atr14)
+          : null;
+      const isOverExtended =
+        Math.abs(row.pctChange) >= 2.2 || (vwapDistAtr != null && vwapDistAtr > 1.5);
+
       let direction;
-      if (dominantBias === 'BEARISH') {
+      if (dominantBias === 'BEARISH' && strongDirectionalBias) {
         direction = bearScore >= bullScore - 10 ? 'SELL' : 'BUY';
-      } else if (dominantBias === 'BULLISH') {
+      } else if (dominantBias === 'BULLISH' && strongDirectionalBias) {
         direction = bullScore >= bearScore - 10 ? 'BUY' : 'SELL';
+      } else if (dominantBias === 'BEARISH') {
+        direction = bearScore >= bullScore ? 'SELL' : 'BUY';
+      } else if (dominantBias === 'BULLISH') {
+        direction = bullScore >= bearScore ? 'BUY' : 'SELL';
       } else {
         direction = bullScore >= bearScore ? 'BUY' : 'SELL';
       }
 
-      const rawScore = direction === 'SELL' ? bearScore : bullScore;
-      const matchedReasons = direction === 'SELL' ? bearSignals : bullSignals;
+      let rawScore = direction === 'SELL' ? bearScore : bullScore;
+      const matchedReasons = [...(direction === 'SELL' ? bearSignals : bullSignals)];
+
+      if (highVolumeSurge) {
+        rawScore += 14;
+        matchedReasons.push(`strong ${relativeVolume}x Relative Volume surge`);
+      } else if (relativeVolume != null && relativeVolume >= 1.2) {
+        rawScore += 6;
+        matchedReasons.push(`healthy ${relativeVolume}x Relative Volume`);
+      } else if (lowVolumeCaution) {
+        rawScore = Math.max(10, rawScore - 14);
+      }
+
+      if (isOverExtended) {
+        rawScore = Math.max(10, rawScore - 12);
+      }
+
+      const smc = analyzeSmartMoneyConcepts({
+        intradayCandles: charts.intradayCandles,
+        dailyCandles: charts.dailyCandles,
+        livePrice: spotPrice,
+        tradeDirection: direction,
+      });
+      if (smc.available && smc.confluenceWithTrade === 'ALIGNED') {
+        rawScore += 8;
+        matchedReasons.push(`SMC ${smc.signal} (${smc.structureEvent} · ${smc.zone})`);
+      } else if (smc.available && smc.confluenceWithTrade === 'CONFLICT') {
+        rawScore = Math.max(10, rawScore - 6);
+      }
+
+      const entryTimingStatus = isOverExtended
+        ? 'WAIT_VWAP_PULLBACK'
+        : lowVolumeCaution
+          ? 'LOW_VOLUME_CAUTION'
+          : 'IMMEDIATE_ENTRY';
+
       const conviction = Math.min(98, Math.max(48, Math.round(40 + rawScore * 0.6)));
 
       const plan = buildDirectionalPlan({
@@ -442,15 +513,26 @@ async function buildTopEquityTips({
       const dirAction = direction === 'SELL' ? 'SELL ON RISE / BREAKDOWN SHORT' : 'BUY ON DIP / MOMENTUM LONG';
       const indNotes = matchedReasons.slice(0, 4).join('; ');
       const biasSentence = niftyIndicatorsSummary
-        ? `NIFTY Bias is ${dominantBias} (Sell ${sellPct}% vs Buy ${buyPct}%; NIFTY 10-Indicator Vote: ${niftyIndicatorsSummary.sellCount} Sell / ${niftyIndicatorsSummary.buyCount} Buy).`
-        : `NIFTY Bias is ${dominantBias} (Sell ${sellPct}% vs Buy ${buyPct}%).`;
+        ? `NIFTY Bias is ${dominantBias} (Sell ${sellPct}% vs Buy ${buyPct}%; Lead ${leadPct}% · ${
+            strongDirectionalBias ? 'Strong Directional' : 'Range/Chop Caution'
+          }; NIFTY 10-Indicator Vote: ${niftyIndicatorsSummary.sellCount} Sell / ${niftyIndicatorsSummary.buyCount} Buy).`
+        : `NIFTY Bias is ${dominantBias} (Sell ${sellPct}% vs Buy ${buyPct}% · Lead ${leadPct}%).`;
 
+      const guardNote = isOverExtended
+        ? ` Caution: ${Math.abs(row.pctChange)}% move is extended (${vwapDistAtr ?? '—'}x ATR from VWAP) — wait for VWAP pullback near ₹${fmtInr(
+            indicators.vwap ?? spotPrice
+          )} before chasing.`
+        : lowVolumeCaution
+          ? ` Caution: thin ${relativeVolume}x relative volume.`
+          : '';
+
+      const smcNote = smc?.available ? ` SMC: ${smc.summary}.` : '';
       const reason =
         `${biasSentence} ${row.symbol} qualifies for a ${direction} entry because ${
           indNotes || `${row.signal} setup at ₹${fmtInr(spotPrice)} (${fmtSigned(row.pctChange)}%)`
         }. Entry zone ₹${fmtInr(plan.entryLow)}–₹${fmtInr(plan.entryHigh)} anchors near ${plan.anchorLevel}, with strict SL ₹${fmtInr(
           plan.stopLoss
-        )} targeting ₹${fmtInr(plan.target1)} & ₹${fmtInr(plan.target2)} (${plan.riskReward} R:R).`;
+        )} targeting ₹${fmtInr(plan.target1)} & ₹${fmtInr(plan.target2)} (${plan.riskReward} R:R).${guardNote}${smcNote}`;
 
       return {
         symbol: row.symbol,
@@ -461,6 +543,11 @@ async function buildTopEquityTips({
         action: dirAction,
         conviction,
         rawScore,
+        relativeVolume,
+        vwapDistAtr,
+        entryTimingStatus,
+        pullbackTarget: isOverExtended && indicators.vwap ? round2(indicators.vwap) : null,
+        smc,
         ltp: row.ltp,
         open: row.open,
         high: row.high,
@@ -510,25 +597,62 @@ async function buildTopEquityTips({
     origin: 'NIFTY_BIAS_INDICATORS',
     originLabel: 'Origin 1 · NIFTY Bias + Live Top Technical Indicators',
     title: 'Top 4 Equity Stock Tips',
-    subtitle: `Top 4 NIFTY 50 stocks ranked by Weighted NIFTY Bias (${dominantBias}) & live ${indicatorInterval}m RSI, VWAP, Supertrend, EMA 30, MACD & Pivots`,
+    subtitle: `Top 4 NIFTY 50 stocks ranked by Weighted NIFTY Bias (${dominantBias} · ${
+      strongDirectionalBias ? 'Strong Lead' : 'Chop Caution'
+    }), RelVol Surge, VWAP Extension & ${indicatorInterval}m Technicals`,
     marketBiasUsed: dominantBias,
+    biasRegime: strongDirectionalBias ? 'STRONG_DIRECTIONAL' : 'NARROW_RANGE_CHOP',
+    leadPct,
     count: items.length,
     items,
   };
 }
 
+export function resolveOrigin2MaxPremium(symbol = '') {
+  return String(symbol || '').trim().toUpperCase() === 'NIFTY' ? 150 : 400;
+}
+
 /**
- * Origin 2: Index Options suggestions driven by Market Bias + live OI & Levels.
+ * Origin 2: Index Options suggestions driven by Market Bias + live OI & Levels + SMC
+ * with strict option premium caps (< ₹150 for NIFTY; < ₹400 for BANKNIFTY & SENSEX).
  */
-function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
+async function buildIndexOptionsSuggestions({
+  biasData,
+  oiData,
+  indiaVix,
+  chartsBySymbol = new Map(),
+  indicatorInterval = 15,
+  accessToken = '',
+  fetchImpl = fetch,
+}) {
   const dominantBias = normalizeMarketBias(biasData?.niftyBias?.dominant);
   const buyPct = Number(biasData?.niftyBias?.buyPct ?? 0);
   const sellPct = Number(biasData?.niftyBias?.sellPct ?? 0);
   const indices = oiData?.indices || [];
 
+  // Ensure intraday + daily chart candles exist for all OI indices (reusing Futures charts where present)
+  await Promise.allSettled(
+    indices.map(async (idx) => {
+      if (chartsBySymbol.has(idx.symbol)) return;
+      const fetched = await fetchSymbolCharts({
+        symbol: idx.symbol,
+        exchange: idx.exchange || (idx.symbol === 'SENSEX' ? 'BSE' : 'NSE'),
+        intervalMinutes: indicatorInterval,
+        accessToken,
+        fetchImpl,
+      }).catch(() => ({ intradayCandles: [], dailyCandles: [] }));
+      chartsBySymbol.set(idx.symbol, fetched);
+    })
+  );
+
   const items = [];
   for (const idx of indices) {
-    const strikes = Array.isArray(idx.nearStrikes) ? idx.nearStrikes : [];
+    const strikes =
+      Array.isArray(idx.allStrikes) && idx.allStrikes.length > 0
+        ? idx.allStrikes
+        : Array.isArray(idx.nearStrikes)
+          ? idx.nearStrikes
+          : [];
     const spot = Number(idx.spotPrice || 0);
     if (!spot || strikes.length === 0) continue;
 
@@ -549,13 +673,34 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
     const optionType = score < 0 || (score === 0 && Number(idx.predictedPointsMove) <= 0) ? 'PE' : 'CE';
     const isCall = optionType === 'CE';
 
-    // Prefer ATM or closest liquid strike with active LTP & substantial OI
+    // Strict Origin 2 price ceiling: < ₹150 for NIFTY, < ₹400 for BANKNIFTY & SENSEX
+    const maxPremiumCap = resolveOrigin2MaxPremium(idx.symbol);
     const atmStrike = Number(idx.levels?.atmStrike || spot);
-    const liquidCandidates = strikes
-      .filter((s) => Number(isCall ? s.ceLtp : s.peLtp) > 0.2)
-      .sort((a, b) => Math.abs(a.strike - atmStrike) - Math.abs(b.strike - atmStrike));
+    const getLegLtp = (row) => Number(isCall ? row.ceLtp : row.peLtp);
+    const getLegOi = (row) => Number((isCall ? row.ceOi : row.peOi) ?? 0);
 
-    const chosen = liquidCandidates[0] || strikes[Math.floor(strikes.length / 2)];
+    const eligibleUnderCap = strikes
+      .filter((s) => {
+        const p = getLegLtp(s);
+        return Number.isFinite(p) && p > 0.2 && p < maxPremiumCap;
+      })
+      .sort((a, b) => {
+        const aLtp = getLegLtp(a);
+        const bLtp = getLegLtp(b);
+        const aViable = aLtp >= 5 && getLegOi(a) > 0;
+        const bViable = bLtp >= 5 && getLegOi(b) > 0;
+        if (aViable !== bViable) return aViable ? -1 : 1;
+
+        const aNonPenny = aLtp >= 5;
+        const bNonPenny = bLtp >= 5;
+        if (aNonPenny !== bNonPenny) return aNonPenny ? -1 : 1;
+
+        const distDiff = Math.abs(a.strike - atmStrike) - Math.abs(b.strike - atmStrike);
+        if (distDiff !== 0) return distDiff;
+        return bLtp - aLtp;
+      });
+
+    const chosen = eligibleUnderCap[0] || null;
     if (!chosen) continue;
 
     const ltp = round2(isCall ? chosen.ceLtp : chosen.peLtp);
@@ -565,7 +710,11 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
 
     const safeLtp = Math.max(0.5, ltp);
     const entryLow = round2(Math.max(0.5, safeLtp * 0.96));
-    const entryHigh = round2(safeLtp * 1.03);
+    const entryHigh = round2(
+      safeLtp >= maxPremiumCap - 0.05
+        ? safeLtp
+        : Math.min(maxPremiumCap - 0.05, safeLtp * 1.03)
+    );
     const risk = round2(Math.max(safeLtp * 0.22, Math.min(safeLtp * 0.35, safeLtp * 0.28)));
     const stopLoss = round2(Math.max(0.5, safeLtp - risk));
     const target1 = round2(safeLtp + risk * 1.5);
@@ -593,6 +742,14 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
         ? `Put OI addition (${fmtSigned(strikeOiChange, 0)} lots) shows active hedging/writing; momentum accelerates cleanly below ₹${fmtInr(atmStrike)}`
         : `Put OI unwinding (${fmtSigned(strikeOiChange, 0)} lots) confirms Put writers exiting downside protection`;
 
+    const idxCharts = chartsBySymbol.get(idx.symbol) || { intradayCandles: [], dailyCandles: [] };
+    const smc = analyzeSmartMoneyConcepts({
+      intradayCandles: idxCharts.intradayCandles,
+      dailyCandles: idxCharts.dailyCandles,
+      livePrice: spot,
+      tradeDirection: isCall ? 'BUY' : 'SELL',
+    });
+
     const reason =
       `Market Bias is ${dominantBias} (Sell ${sellPct}% vs Buy ${buyPct}%) while ${idx.symbol} live OI reports ${idx.oiSentiment} sentiment (PCR ${idx.pcr}, Max Pain ${fmtInr(
         idx.levels?.maxPain
@@ -600,9 +757,28 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
       `Major Call Resistance wall sits at ${fmtInr(idx.levels?.resistance)} against Put Support wall at ${fmtInr(
         idx.levels?.support
       )}. ` +
-      `Selected ${chosen.strike} ${optionType} (${idx.expiry}) @ ₹${fmtInr(ltp)} (Lot ${idx.lotSize}, Opp OI ${oppStrikeOi.toLocaleString(
+      `Selected ${chosen.strike} ${optionType} (${idx.expiry}) @ ₹${fmtInr(ltp)} (< ₹${maxPremiumCap} cap · Lot ${idx.lotSize}, Opp OI ${oppStrikeOi.toLocaleString(
         'en-IN'
-      )}): ${oiWritingNote}${indiaVix?.value ? `; India VIX @ ${indiaVix.value} (${indiaVix.regime})` : ''}.`;
+      )}): ${oiWritingNote}${indiaVix?.value ? `; India VIX @ ${indiaVix.value} (${indiaVix.regime})` : ''}.${
+        smc?.available ? ` SMC: ${smc.summary}.` : ''
+      }`;
+
+    const callWall = Number(idx.levels?.resistance ?? 0);
+    const putWall = Number(idx.levels?.support ?? 0);
+    const minWallBuffer = idx.symbol === 'NIFTY' ? 40 : 100;
+    const distToWall = isCall
+      ? callWall > spot
+        ? round2(callWall - spot)
+        : null
+      : putWall > 0 && putWall < spot
+        ? round2(spot - putWall)
+        : null;
+    const oiWallWarning =
+      distToWall != null && distToWall < minWallBuffer
+        ? `Spot is only ${distToWall} pts away from ${isCall ? 'Call Resistance' : 'Put Support'} wall (${
+            isCall ? callWall : putWall
+          })`
+        : null;
 
     items.push({
       symbol: idx.symbol,
@@ -614,7 +790,9 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
       optionType,
       direction: 'BUY OPTION',
       alignment,
+      oiWallWarning,
       expiry: idx.expiry,
+      maxPremiumCap,
       lotSize: idx.lotSize,
       spotPrice: spot,
       predictedLevel: idx.predictedLevel,
@@ -632,6 +810,7 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
       target2,
       riskReward: `1 : ${round2((target1 - safeLtp) / Math.max(0.5, risk))}`,
       spotTrigger,
+      smc,
       oiWalls: {
         support: idx.levels?.support ?? null,
         resistance: idx.levels?.resistance ?? null,
@@ -646,7 +825,7 @@ function buildIndexOptionsSuggestions({ biasData, oiData, indiaVix }) {
     origin: 'MARKET_BIAS_OI_LEVELS',
     originLabel: 'Origin 2 · Market Bias + Live OI & Levels',
     title: 'Index Options Suggestions',
-    subtitle: 'Near-expiry CE/PE strike setups derived from Weighted NIFTY Bias, PCR, Max Pain & Call/Put OI Walls',
+    subtitle: 'Near-expiry CE/PE strike setups derived from Weighted NIFTY Bias, PCR, Max Pain & Call/Put OI Walls (Strictly < ₹150 NIFTY · < ₹400 BANKNIFTY & SENSEX)',
     marketBiasUsed: dominantBias,
     count: items.length,
     items,
@@ -812,6 +991,10 @@ async function fetchLiveFuturesContract({
     intradayStructure,
     dailyStructure,
     oiInfo,
+    _charts: {
+      intradayCandles: charts.intradayCandles,
+      dailyCandles: charts.dailyCandles,
+    },
   };
 }
 
@@ -922,6 +1105,13 @@ async function buildFuturesEntries({
       const direction = score <= 0 ? 'SELL FUTURES' : 'BUY FUTURES';
       const tradeDir = direction.startsWith('SELL') ? 'SELL' : 'BUY';
 
+      const smc = analyzeSmartMoneyConcepts({
+        intradayCandles: f._charts?.intradayCandles || [],
+        dailyCandles: f._charts?.dailyCandles || [],
+        livePrice: f.spotPrice || f.ltp,
+        tradeDirection: tradeDir,
+      });
+
       const plan = buildDirectionalPlan({
         direction: tradeDir,
         price: f.ltp,
@@ -963,10 +1153,12 @@ async function buildFuturesEntries({
           plan.entryLow
         )}–₹${fmtInr(plan.entryHigh)}, SL ₹${fmtInr(plan.stopLoss)}, targeting ₹${fmtInr(plan.target1)} & ₹${fmtInr(
           plan.target2
-        )} (${plan.riskReward} R:R).`;
+        )} (${plan.riskReward} R:R).${smc?.available ? ` SMC: ${smc.summary}.` : ''}`;
 
       return {
         convictionScore: round2(convictionScore),
+        _underlying: f.underlying,
+        _charts: f._charts,
         item: {
           origin: 'LIVE_FUTURES_ANALYSIS',
           originLabel: 'Live Futures Market Structure & OI Flow (Index + F&O Stocks)',
@@ -1006,6 +1198,7 @@ async function buildFuturesEntries({
             pivot: f.pivot,
           },
           structureTrend: f.intradayStructure?.trend || 'INSUFFICIENT DATA',
+          smc,
           reason,
         },
       };
@@ -1014,8 +1207,12 @@ async function buildFuturesEntries({
   candidates.sort((a, b) => b.convictionScore - a.convictionScore);
   const top2 = candidates.slice(0, 2).map((c) => c.item);
   const futuresByContract = {};
+  const chartsByUnderlying = new Map();
   for (const c of candidates) {
     futuresByContract[c.item.contractSymbol] = c.item.ltp;
+    if (c._underlying && c._charts) {
+      chartsByUnderlying.set(c._underlying, c._charts);
+    }
   }
 
   return {
@@ -1031,17 +1228,43 @@ async function buildFuturesEntries({
       items: top2,
     },
     futuresByContract,
+    chartsByUnderlying,
   };
 }
 
 /**
- * Origin 4: Gann Square of 9 Filtered Stock Recommendations directly from <= 0.002% scanner.
+ * Origin 4: Gann Square of 9 Filtered Stock Recommendations directly from <= 0.002% scanner + SMC.
  */
-function buildGannRecommendationsSection(gannScan) {
+async function buildGannRecommendationsSection(
+  gannScan,
+  { indicatorInterval = 15, accessToken = '', fetchImpl = fetch } = {}
+) {
   const combined = [
     ...(gannScan?.sellSuggested || []),
     ...(gannScan?.buySuggested || []),
   ].sort((a, b) => Number(b.priorityScore ?? 0) - Number(a.priorityScore ?? 0));
+
+  // Fill SMC for any Gann filtered item whose snapshot did not yet carry active SMC bars
+  const enrichTargets = combined.filter((s) => !s?.smc?.available).slice(0, 10);
+  if (enrichTargets.length > 0) {
+    await Promise.allSettled(
+      enrichTargets.map(async (stock) => {
+        const charts = await fetchSymbolCharts({
+          symbol: stock.symbol,
+          exchange: stock.exchange || 'NSE',
+          intervalMinutes: indicatorInterval,
+          accessToken,
+          fetchImpl,
+        }).catch(() => ({ intradayCandles: [], dailyCandles: [] }));
+        stock.smc = analyzeSmartMoneyConcepts({
+          intradayCandles: charts.intradayCandles,
+          dailyCandles: charts.dailyCandles,
+          livePrice: stock.ltp,
+          tradeDirection: stock.direction,
+        });
+      })
+    );
+  }
 
   const items = combined.map((stock) => {
     const tList = Array.isArray(stock.activeTargets) && stock.activeTargets.length
@@ -1057,13 +1280,14 @@ function buildGannRecommendationsSection(gannScan) {
       ? `${stock.matchedLevel.name} (₹${fmtInr(stock.matchedLevel.price)}, Error ${matchErrPct}% ≤ 0.002%)`
       : 'Gann Recommendation Level';
 
+    const smcNote = stock.smc?.available ? ` SMC: ${stock.smc.summary}.` : '';
     const reason =
       `${stock.accurateReason}. Computed from Previous Close ₹${fmtInr(stock.prevClose)} via Gann Square of 9 (${matchDesc}): ` +
       `LTP ₹${fmtInr(stock.ltp)} strictly holds ${
         stock.direction === 'SELL' ? `below Resistance High ₹${fmtInr(stock.high)}` : `above Support Low ₹${fmtInr(stock.low)}`
       } without invalidation, qualifying directly under the strict ≤ 0.002% filter with Entry ₹${fmtInr(
         stock.activeEntry
-      )}, SL ₹${fmtInr(stock.activeStopLoss)}${target1 ? `, Target 1 ₹${fmtInr(target1)}` : ''}.`;
+      )}, SL ₹${fmtInr(stock.activeStopLoss)}${target1 ? `, Target 1 ₹${fmtInr(target1)}` : ''}.${smcNote}`;
 
     return {
       ...stock,
@@ -1074,6 +1298,7 @@ function buildGannRecommendationsSection(gannScan) {
       target1,
       target2,
       allTargets: tList,
+      smc: stock.smc || null,
       reason,
     };
   });
@@ -1200,8 +1425,23 @@ export async function buildMyViewRecommendations({
   ]);
 
   const futuresEntries = futuresResult.section;
-  const indexOptions = buildIndexOptionsSuggestions({ biasData, oiData, indiaVix });
-  const gannRecommendations = buildGannRecommendationsSection(gannData);
+  const sharedCharts = new Map(futuresResult.chartsByUnderlying || []);
+  const [indexOptions, gannRecommendations] = await Promise.all([
+    buildIndexOptionsSuggestions({
+      biasData,
+      oiData,
+      indiaVix,
+      chartsBySymbol: sharedCharts,
+      indicatorInterval,
+      accessToken,
+      fetchImpl,
+    }),
+    buildGannRecommendationsSection(gannData, {
+      indicatorInterval,
+      accessToken,
+      fetchImpl,
+    }),
+  ]);
 
   const sections = {
     equityTips,
@@ -1220,11 +1460,21 @@ export async function buildMyViewRecommendations({
   });
 
   const indVote = biasData?.weights?.indicators;
+  const clockNow = getIstClock();
+  const minsNow = clockNow.hour * 60 + clockNow.minute;
+  const isOpeningStabilizing = Boolean(
+    clockNow.isWeekday && minsNow >= 9 * 60 + 15 && minsNow < 9 * 60 + 30
+  );
+  const biasLeadPct = Number(biasData?.niftyBias?.leadPct ?? 0);
+  const biasRegime = biasLeadPct >= 10 ? 'STRONG_DIRECTIONAL' : 'NARROW_RANGE_CHOP';
+
   const payload = {
     generatedAt: new Date().toISOString(),
     indicatorInterval: Number(indicatorInterval) || 15,
     niftyBias: biasData?.niftyBias || { buyPct: 0, sellPct: 0, dominant: 'NEUTRAL', leadPct: 0 },
     marketBiasDirection: normalizeMarketBias(biasData?.niftyBias?.dominant),
+    biasRegime,
+    sessionStabilization: isOpeningStabilizing ? 'PRE_0930_OBSERVATION' : 'CONFIRMED_SESSION',
     niftyPrice: indVote?.livePrice ?? null,
     niftyIndicatorVote: indVote
       ? {

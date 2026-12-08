@@ -1,0 +1,1020 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Crown,
+  Filter,
+  Flame,
+  Gauge,
+  Grid3x3,
+  Layers,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
+import { api } from '../services/api.js';
+import { formatDateTime, formatINR, formatNumber } from '../utils/formatters.js';
+import { useNseMarketOpen } from '../utils/marketHours.js';
+
+function statusBadgeMeta(status = '') {
+  const s = String(status || '').toUpperCase();
+  if (s === 'CONFIRMED_PRO_TIP' || s === 'TARGET_2_HIT' || s === 'TARGET_1_HIT') {
+    return {
+      label: s.replaceAll('_', ' '),
+      cls: 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200',
+    };
+  }
+  if (s === 'ACTIVE' || s === 'GANN_ENTRY_WATCH') {
+    return {
+      label: s === 'ACTIVE' ? 'ACTIVE · HOLDING' : 'GANN ENTRY WATCH',
+      cls: 'border-amber-400/50 bg-amber-500/20 text-amber-200',
+    };
+  }
+  if (s.includes('BROKEN') || s.includes('BLOCKED')) {
+    return {
+      label: s.replaceAll('_', ' '),
+      cls: 'border-rose-400/45 bg-rose-500/15 text-rose-200',
+    };
+  }
+  return {
+    label: s.replaceAll('_', ' ') || 'MONITORING',
+    cls: 'border-slate-400/35 bg-slate-500/15 text-slate-300',
+  };
+}
+
+function directionColors(dirOrSide) {
+  const val = String(dirOrSide || '').toUpperCase();
+  if (val === 'BULLISH' || val === 'BUY' || val === 'CE') {
+    return {
+      pill: 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200',
+      border: 'border-emerald-400/30',
+      Icon: TrendingUp,
+    };
+  }
+  if (val === 'BEARISH' || val === 'SELL' || val === 'PE') {
+    return {
+      pill: 'border-rose-400/45 bg-rose-500/20 text-rose-200',
+      border: 'border-rose-400/30',
+      Icon: TrendingDown,
+    };
+  }
+  return {
+    pill: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+    border: 'border-amber-400/25',
+    Icon: Activity,
+  };
+}
+
+function Underlying1HGannCard({ title, subtitle, instrumentData, accent = 'amber' }) {
+  const scan = instrumentData?.scan;
+  const setup = scan?.latestSetup;
+  const preview = scan?.liveCandleGannPreview;
+  const highHit = Boolean(setup?.highAccurate);
+  const lowHit = Boolean(setup?.lowAccurate);
+  const accentBorder =
+    accent === 'violet'
+      ? 'border-fuchsia-400/35 from-fuchsia-500/12 via-violet-500/8 to-transparent'
+      : 'border-amber-400/35 from-amber-500/12 via-yellow-500/8 to-transparent';
+
+  return (
+    <div
+      className={`glass-panel-glow relative overflow-hidden rounded-2xl border bg-gradient-to-br p-4 sm:p-5 ${accentBorder}`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black tracking-wider text-amber-200 uppercase">
+              {instrumentData?.symbol || 'NIFTY'}
+            </span>
+            {instrumentData?.contractSymbol && instrumentData.contractSymbol !== 'NIFTY' && (
+              <span className="rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                {instrumentData.contractSymbol}
+              </span>
+            )}
+          </div>
+          <h3 className="mt-1.5 text-base font-extrabold text-white">{title}</h3>
+          <p className="text-[11px] text-slate-400">{subtitle}</p>
+        </div>
+
+        <div className="text-right">
+          <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">Live Value</div>
+          <div className="text-xl font-black text-white tabular-nums">
+            {instrumentData?.price ? formatINR(instrumentData.price) : '—'}
+          </div>
+          {instrumentData?.expiry && (
+            <div className="text-[10px] text-slate-400">Expiry: {instrumentData.expiry}</div>
+          )}
+        </div>
+      </div>
+
+      {setup ? (
+        <div className="mt-4 space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+              <div className="text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
+                Before 1H Candle (Anchor)
+              </div>
+              <div className="mt-1 text-xs font-semibold text-slate-300">
+                {setup.prevCandleTimeIst}
+              </div>
+              <div className="mt-1 text-base font-black text-white tabular-nums">
+                Close: {formatINR(setup.prevClose)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+              <div className="text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                Next 1H Candle Tested
+              </div>
+              <div className="mt-1 text-xs font-semibold text-slate-300">
+                {setup.nextCandleTimeIst}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs font-bold tabular-nums">
+                <span className="text-emerald-300">H: {formatINR(setup.nextHigh)}</span>
+                <span className="text-rose-300">L: {formatINR(setup.nextLow)}</span>
+                <span className="text-slate-200">C: {formatINR(setup.nextClose)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div
+              className={`rounded-xl border p-3 ${
+                highHit
+                  ? 'border-rose-400/60 bg-rose-500/18'
+                  : 'border-white/10 bg-white/[0.03]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase">
+                <span className="text-rose-200">High vs Gann Resistance</span>
+                {highHit && (
+                  <span className="rounded bg-rose-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
+                    NOTED PE HIT
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 text-xs font-extrabold text-white tabular-nums">
+                {setup.bestHighMatch
+                  ? `${setup.bestHighMatch.id}: ${formatINR(setup.bestHighMatch.price)}`
+                  : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-300 tabular-nums">
+                Diff {setup.bestHighMatch?.diff ?? '—'} pts · Err{' '}
+                <b className={highHit ? 'text-emerald-300' : 'text-slate-200'}>
+                  {setup.bestHighMatch?.errPct != null ? `${setup.bestHighMatch.errPct}%` : '—'}
+                </b>
+              </div>
+            </div>
+
+            <div
+              className={`rounded-xl border p-3 ${
+                lowHit
+                  ? 'border-emerald-400/60 bg-emerald-500/18'
+                  : 'border-white/10 bg-white/[0.03]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase">
+                <span className="text-emerald-200">Low vs Gann Support</span>
+                {lowHit && (
+                  <span className="rounded bg-emerald-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
+                    NOTED CE HIT
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 text-xs font-extrabold text-white tabular-nums">
+                {setup.bestLowMatch
+                  ? `${setup.bestLowMatch.id}: ${formatINR(setup.bestLowMatch.price)}`
+                  : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-300 tabular-nums">
+                Diff {setup.bestLowMatch?.diff ?? '—'} pts · Err{' '}
+                <b className={lowHit ? 'text-emerald-300' : 'text-slate-200'}>
+                  {setup.bestLowMatch?.errPct != null ? `${setup.bestLowMatch.errPct}%` : '—'}
+                </b>
+              </div>
+            </div>
+          </div>
+
+          {preview && (
+            <div className="rounded-xl border border-amber-400/20 bg-black/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold tracking-wider text-amber-200 uppercase">
+                <span>Upcoming 1H Gann Levels (From {preview.candleTimeIst} Close {formatINR(preview.closeRef)})</span>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-1.5">
+                  <div className="font-bold text-emerald-300">Rec Buy Above: {formatINR(preview.buyAbove)}</div>
+                  <div className="mt-0.5 text-slate-300">
+                    T1–T3: {preview.buyTargets?.slice(0, 3).map((x) => formatINR(x)).join(' · ')}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-rose-400/20 bg-rose-500/10 px-2.5 py-1.5">
+                  <div className="font-bold text-rose-300">Rec Sell Below: {formatINR(preview.sellBelow)}</div>
+                  <div className="mt-0.5 text-slate-300">
+                    T1–T3: {preview.sellTargets?.slice(0, 3).map((x) => formatINR(x)).join(' · ')}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mt-4 rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-slate-400">
+          Waiting for at least two 1-hour candles for {instrumentData?.symbol || 'this instrument'}.
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ExclusiveNiftyPage() {
+  const marketOpen = useNseMarketOpen();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState('');
+  const [tolerancePct, setTolerancePct] = useState(0.002);
+  const [days, setDays] = useState(5);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [auditTab, setAuditTab] = useState('noted');
+
+  const loadSnapshot = useCallback(
+    async ({ force = false, tol = tolerancePct, lookbackDays = days } = {}) => {
+      try {
+        setError('');
+        const res = await api.getExclusiveNifty({
+          force,
+          tolerancePct: tol,
+          days: lookbackDays,
+        });
+        setData(res);
+      } catch (err) {
+        setError(err?.message || 'Unable to load Exclusive Nifty scanner.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [tolerancePct, days]
+  );
+
+  useEffect(() => {
+    setLoading(true);
+    loadSnapshot({ force: false, tol: tolerancePct, lookbackDays: days });
+  }, [tolerancePct, days, loadSnapshot]);
+
+  useEffect(() => {
+    if (!autoRefresh || !marketOpen) return undefined;
+    const id = window.setInterval(() => {
+      loadSnapshot({ force: true, tol: tolerancePct, lookbackDays: days });
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [autoRefresh, marketOpen, tolerancePct, days, loadSnapshot]);
+
+  const handleManualSync = async () => {
+    setRefreshing(true);
+    await loadSnapshot({ force: true, tol: tolerancePct, lookbackDays: days });
+  };
+
+  const handleResetLedger = async () => {
+    setResetting(true);
+    setError('');
+    try {
+      const res = await api.resetExclusiveNifty({ tolerancePct, days });
+      if (res?.snapshot) setData(res.snapshot);
+    } catch (err) {
+      setError(err?.message || 'Failed to reset noted ledger.');
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const tips = data?.tips || [];
+  const notedHits = data?.notedHits || [];
+  const cePool = data?.optionsPool?.cePool || [];
+  const pePool = data?.optionsPool?.pePool || [];
+  const spotTransitions = data?.underlying?.spot?.scan?.transitions || [];
+  const futTransitions = data?.underlying?.future?.scan?.transitions || [];
+
+  const indicatorBiasMeta = useMemo(
+    () => directionColors(data?.indicators?.technicalDirection),
+    [data?.indicators?.technicalDirection]
+  );
+  const BiasIcon = indicatorBiasMeta.Icon;
+
+  return (
+    <div className="space-y-6">
+      {/* PRO CONTENT HERO BANNER */}
+      <section className="glass-panel-glow relative overflow-hidden rounded-3xl border border-amber-400/45 bg-gradient-to-br from-[#19102e]/95 via-[#1f1325]/92 to-[#091224]/95 p-5 shadow-[0_0_55px_-12px_rgba(245,158,11,0.35)] sm:p-6">
+        <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-amber-400/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-fuchsia-500/15 blur-3xl" />
+
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-3 py-1 text-[11px] font-black tracking-wider text-slate-950 uppercase shadow-[0_0_20px_rgba(251,191,36,0.45)]">
+                <Crown className="h-3.5 w-3.5" />
+                PRO CONTENT · EXCLUSIVE NIFTY
+              </span>
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                Current Week · ₹70 – ₹120 Only
+              </span>
+              <span className="rounded-full border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-0.5 text-[11px] font-bold text-fuchsia-200">
+                Dual 1H Gann Scan (Spot + Future)
+              </span>
+            </div>
+
+            <h2 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
+              Exclusive Nifty Pro Signals &amp; 1-Hour Gann Concept Desk
+            </h2>
+            <p className="max-w-3xl text-xs leading-relaxed text-slate-300 sm:text-sm">
+              Every 1-hour candle calculates Gann Square of 9 Recommended Values from the prior hour&apos;s Close across both{' '}
+              <b className="text-amber-200">NIFTY Index</b> and{' '}
+              <b className="text-cyan-200">NIFTY Near Future</b>. Exact next-hour High/Low matches are noted live and paired with{' '}
+              <b className="text-emerald-200">1H + 15m Technical Indicators</b> to trigger NIFTY Current-Week Options strictly priced between{' '}
+              <b className="text-white">₹70 and ₹120</b>.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Gann Accuracy Tolerance"
+              value={tolerancePct}
+              onChange={(e) => setTolerancePct(Number(e.target.value))}
+              className="rounded-xl border border-amber-400/35 bg-black/50 px-3 py-2 text-xs font-bold text-amber-100 outline-none focus:border-amber-400"
+            >
+              <option value={0.002}>Accuracy: Strict ≤ 0.002%</option>
+              <option value={0.005}>Accuracy: Tight ≤ 0.005%</option>
+              <option value={0.01}>Accuracy: Zone ≤ 0.01%</option>
+            </select>
+
+            <select
+              aria-label="1H Scan Lookback Days"
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+              className="rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-xs font-bold text-slate-200 outline-none focus:border-amber-400"
+            >
+              <option value={2}>Lookback: 2 Days</option>
+              <option value={5}>Lookback: 5 Days</option>
+              <option value={10}>Lookback: 10 Days</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                autoRefresh
+                  ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                  : 'border-white/15 bg-white/5 text-slate-300'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              {autoRefresh ? 'Auto 60s ON' : 'Auto Paused'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetLedger}
+              disabled={resetting}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/12 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} />
+              Reset Ledger
+            </button>
+
+            <button
+              type="button"
+              onClick={handleManualSync}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 px-3.5 py-2 text-xs font-black text-slate-950 shadow-[0_6px_24px_-4px_rgba(251,191,36,0.6)] transition hover:brightness-110 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              Scan Live Now
+            </button>
+          </div>
+        </div>
+
+        {/* Active Filter Conditions Strip */}
+        <div className="relative mt-5 rounded-2xl border border-amber-400/25 bg-black/40 p-3.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-extrabold tracking-wider text-amber-200 uppercase">
+              <Filter className="h-3.5 w-3.5" />
+              Active Strategy Filters &amp; Trade Gatekeepers
+            </span>
+            <span className="text-slate-400">
+              {data?.generatedAt ? `Synced ${formatDateTime(data.generatedAt)}` : 'Initializing scanner...'}
+              {data?.cachedSnapshot ? ' · Cached Snapshot' : ''}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(data?.filterRules || []).map((rule) => (
+              <div
+                key={rule.id}
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                <span className="font-bold text-white">{rule.label}</span>
+                <span className="text-[11px] text-emerald-200/80">({rule.detail})</span>
+              </div>
+            ))}
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200">
+              <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
+              {data?.sessionWindow?.label || '8-Gate Accuracy Engine Active'}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs font-semibold text-rose-200">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && !data ? (
+        <div className="glass-panel rounded-2xl p-8 text-center text-sm text-slate-300">
+          <RefreshCw className="mx-auto mb-3 h-6 w-6 animate-spin text-amber-400" />
+          Scanning 1-Hour NIFTY Index &amp; NIFTY Future Gann Square of 9 levels and Current-Week ₹70–₹120 Option Chain...
+        </div>
+      ) : (
+        <>
+          {/* DUAL 1H GANN TERMINALS: NIFTY INDEX SPOT & NIFTY FUTURE */}
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Underlying1HGannCard
+              title="NIFTY 50 Index (Spot) — 1H Gann Scanner"
+              subtitle="Checks every 1H candle High/Low against prior 1H Close Gann levels"
+              instrumentData={data?.underlying?.spot}
+              accent="amber"
+            />
+            <Underlying1HGannCard
+              title={`NIFTY Future (${data?.underlying?.future?.contractSymbol || 'Near Month'}) — 1H Gann Scanner`}
+              subtitle="Checks every 1H candle High/Low against prior 1H Close Gann levels"
+              instrumentData={data?.underlying?.future}
+              accent="violet"
+            />
+          </section>
+
+          {/* EXCLUSIVE NIFTY CURRENT WEEK OPTION TIPS (₹70 – ₹120 STRICT) */}
+          <section className="glass-panel rounded-3xl border border-amber-400/30 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Target className="h-4 w-4 text-amber-300" />
+                  <h3 className="text-lg font-extrabold text-white">
+                    Exclusive NIFTY Current-Week Option Tips (₹70 – ₹120 Only)
+                  </h3>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Expiry: <b className="text-slate-200">{data?.optionsPool?.expiry || '—'}</b> · Lot Size:{' '}
+                  <b className="text-slate-200">{data?.optionsPool?.lotSize || 65}</b> · Driven by 1H Gann Noted Entries &amp; Technical Confluence
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1 font-bold text-amber-200">
+                  {data?.todayNotedCount ?? 0} Today 1H Hits · {notedHits.length} Total Noted
+                </span>
+              </div>
+            </div>
+
+            {tips.length > 0 ? (
+              <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {tips.map((tip) => {
+                  const opt = tip.optionContract;
+                  const trig = tip.underlyingTrigger;
+                  const dirMeta = directionColors(tip.optionType);
+                  const DirIcon = dirMeta.Icon;
+                  const stMeta = statusBadgeMeta(tip.eligibilityStatus);
+                  return (
+                    <div
+                      key={tip.id}
+                      className={`relative rounded-2xl border bg-black/45 p-4 shadow-lg ${dirMeta.border}`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-black uppercase ${dirMeta.pill}`}
+                            >
+                              <DirIcon className="h-3 w-3" />
+                              BUY {tip.optionType}
+                            </span>
+                            <span className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              {tip.instrument} 1H
+                            </span>
+                            <span className={`rounded-md border px-2 py-0.5 text-[10px] font-black ${stMeta.cls}`}>
+                              {stMeta.label}
+                            </span>
+                            {tip.setupGrade && (
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-[10px] font-black ${
+                                  tip.setupGrade.startsWith('A+')
+                                    ? 'border-amber-300/60 bg-amber-400/20 text-amber-200'
+                                    : tip.setupGrade.startsWith('A')
+                                      ? 'border-emerald-300/50 bg-emerald-500/20 text-emerald-200'
+                                      : 'border-slate-400/35 bg-slate-500/15 text-slate-300'
+                                }`}
+                              >
+                                {tip.setupGrade} · {tip.accuracyScorePct ?? 0}%
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="mt-2 text-base font-black text-white">
+                            {opt ? opt.symbol : `NIFTY ${tip.optionType} (Outside ₹70–₹120)`}
+                          </h4>
+                          <p className="text-[11px] text-slate-400">
+                            {opt
+                              ? `Expiry ${opt.expiry} · Live Premium ₹${opt.ltp} · Lot Cap ${formatINR(opt.capitalPerLot)}`
+                              : 'No current-week contract currently priced between ₹70 and ₹120.'}
+                          </p>
+                        </div>
+
+                        {opt && (
+                          <div className="text-right">
+                            <div className="text-[10px] font-bold text-slate-400 uppercase">Option LTP</div>
+                            <div className="text-lg font-black text-amber-300 tabular-nums">
+                              {formatINR(opt.ltp)}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {opt && (
+                        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <div className="rounded-xl border border-blue-400/20 bg-blue-500/10 px-2.5 py-2">
+                            <div className="text-[10px] font-bold text-blue-300 uppercase">Entry Zone</div>
+                            <div className="mt-0.5 text-xs font-extrabold text-white tabular-nums">
+                              {opt.entryZone}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-rose-400/20 bg-rose-500/10 px-2.5 py-2">
+                            <div className="text-[10px] font-bold text-rose-300 uppercase">Stop Loss</div>
+                            <div className="mt-0.5 text-xs font-extrabold text-rose-200 tabular-nums">
+                              {formatINR(opt.stopLoss)}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-2">
+                            <div className="text-[10px] font-bold text-emerald-300 uppercase">Target 1</div>
+                            <div className="mt-0.5 text-xs font-extrabold text-emerald-200 tabular-nums">
+                              {formatINR(opt.target1)}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-2.5 py-2">
+                            <div className="text-[10px] font-bold text-emerald-300 uppercase">
+                              T2 ({opt.riskReward})
+                            </div>
+                            <div className="mt-0.5 text-xs font-extrabold text-emerald-100 tabular-nums">
+                              {formatINR(opt.target2)}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="mt-3 space-y-1 rounded-xl border border-white/10 bg-white/[0.03] p-2.5 text-[11px] text-slate-300">
+                        <div>
+                          <b className="text-amber-200">1H Gann Trigger:</b> Before 1H ({trig?.prevCandleTimeIst}) Close{' '}
+                          <b className="text-white">{formatINR(trig?.prevClose)}</b> →{' '}
+                          <b className="text-cyan-200">{trig?.matchedLevelName}</b> ({formatINR(trig?.matchedLevelPrice)}) matched{' '}
+                          {trig?.nextCandleTimeIst} @ <b className="text-white">{formatINR(trig?.actualExtremePrice)}</b> (Err{' '}
+                          <b>{trig?.errPct}%</b>)
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px]">
+                          {[
+                            {
+                              label: `1H Wick${tip.accuracyGates?.wickPct != null ? ` ${tip.accuracyGates.wickPct}%` : ''}`,
+                              ok: tip.accuracyGates?.wickRejectionConfirmed,
+                            },
+                            {
+                              label: `Dual-Lock (${tip.accuracyGates?.futOiBuildup || 'FUT'})`,
+                              ok: tip.accuracyGates?.dualLockAligned,
+                            },
+                            {
+                              label: '15m VWAP',
+                              ok: tip.accuracyGates?.m15TriggerOk,
+                            },
+                            {
+                              label: `OI Wall${tip.accuracyGates?.oiWallBufferPts != null ? ` ${tip.accuracyGates.oiWallBufferPts}pt` : ''}`,
+                              ok: tip.accuracyGates?.oiWallClear,
+                            },
+                            {
+                              label: 'Session Window',
+                              ok: tip.accuracyGates?.sessionWindowOk,
+                            },
+                          ].map((g) => (
+                            <span
+                              key={g.label}
+                              className={`rounded-md border px-1.5 py-0.5 font-bold ${
+                                g.ok
+                                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                              }`}
+                            >
+                              {g.ok ? '✓' : '✕'} {g.label}
+                            </span>
+                          ))}
+                        </div>
+                        {opt?.trailRule && (
+                          <div className="text-[10px] text-amber-200/90">
+                            <b>SL Trail &amp; Gann Rule:</b> {opt.trailRule} (Gann SL {formatINR(trig?.gannStopLoss)})
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
+                          <span>
+                            1H Tech: <b className="text-slate-200">{tip.indicatorConfluence?.h1Buy}B / {tip.indicatorConfluence?.h1Sell}S</b>
+                          </span>
+                          <span>
+                            15m Tech: <b className="text-slate-200">{tip.indicatorConfluence?.m15Buy}B / {tip.indicatorConfluence?.m15Sell}S</b>
+                          </span>
+                          <span>
+                            OI PCR: <b className="text-slate-200">{tip.indicatorConfluence?.pcr ?? '—'}</b>
+                          </span>
+                          <span>
+                            Gann Status: <b className="text-amber-200">{trig?.status}</b>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 text-xs text-amber-100">
+                <div className="flex items-center gap-2 font-bold">
+                  <Clock className="h-4 w-4 text-amber-300" />
+                  <span>
+                    No exact 1-hour Gann Sq 9 High/Low hit within ≤ {tolerancePct}% in the current scan window.
+                  </span>
+                </div>
+                {data?.indicatorWatchSetup && (
+                  <p className="mt-1.5 text-slate-200">{data.indicatorWatchSetup.note}</p>
+                )}
+              </div>
+            )}
+
+            {/* Indicator Confluence Watch Card when awaiting Gann trigger */}
+            {data?.indicatorWatchSetup?.optionContract && (
+              <div className="mt-4 rounded-2xl border border-cyan-400/25 bg-cyan-500/8 p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-extrabold text-cyan-200">
+                    <Flame className="h-4 w-4 text-amber-300" />
+                    Technical Indicator Readiness ({data.indicatorWatchSetup.optionType} Standby Pick inside ₹70–₹120)
+                  </div>
+                  <span className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-black text-cyan-100">
+                    {data.indicatorWatchSetup.optionContract.symbol} @{' '}
+                    {formatINR(data.indicatorWatchSetup.optionContract.ltp)}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-300">
+                  {data.indicatorWatchSetup.note}
+                </p>
+              </div>
+            )}
+
+            {/* Eligible Current-Week CE & PE Pool (₹70 - ₹120 Only) */}
+            <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-emerald-400/25 bg-black/35 p-3.5">
+                <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-emerald-300">
+                  <span>Eligible Current-Week CE Strikes (₹70 – ₹120)</span>
+                  <span>{cePool.length} Strikes</span>
+                </div>
+                {cePool.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {cePool.slice(0, 6).map((opt, idx) => (
+                      <div
+                        key={`ce-${opt.strike}`}
+                        className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs tabular-nums"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-white">{opt.strike} CE</span>
+                          {idx === 0 && (
+                            <span className="rounded bg-emerald-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
+                              TOP CE PICK
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] text-slate-300">
+                          <span>OI: {formatNumber(opt.oi)}</span>
+                          <span className="font-black text-emerald-300">{formatINR(opt.ltp)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400">
+                    No current-week CE strike currently priced between ₹70 and ₹120.
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-rose-400/25 bg-black/35 p-3.5">
+                <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-rose-300">
+                  <span>Eligible Current-Week PE Strikes (₹70 – ₹120)</span>
+                  <span>{pePool.length} Strikes</span>
+                </div>
+                {pePool.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {pePool.slice(0, 6).map((opt, idx) => (
+                      <div
+                        key={`pe-${opt.strike}`}
+                        className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs tabular-nums"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-white">{opt.strike} PE</span>
+                          {idx === 0 && (
+                            <span className="rounded bg-rose-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
+                              TOP PE PICK
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] text-slate-300">
+                          <span>OI: {formatNumber(opt.oi)}</span>
+                          <span className="font-black text-rose-300">{formatINR(opt.ltp)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400">
+                    No current-week PE strike currently priced between ₹70 and ₹120.
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* TECHNICAL INDICATORS & OI CONFLUENCE SCOREBOARD */}
+          <section className="glass-panel rounded-3xl border border-white/15 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Gauge className="h-4 w-4 text-cyan-300" />
+                <h3 className="text-base font-extrabold text-white">
+                  Technical Indicators (1H &amp; 15m) + Futures &amp; Option Chain Confluence
+                </h3>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-black ${indicatorBiasMeta.pill}`}
+              >
+                <BiasIcon className="h-3.5 w-3.5" />
+                OVERALL INDICATOR BIAS: {data?.indicators?.technicalDirection || 'NEUTRAL'}
+              </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-2xl border border-white/10 bg-black/35 p-3">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">NIFTY 1H Indicators</div>
+                <div className="mt-1 text-base font-black text-white tabular-nums">
+                  {data?.indicators?.timeframe1h?.buyCount ?? 0}B · {data?.indicators?.timeframe1h?.sellCount ?? 0}S
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {data?.indicators?.timeframe1h?.neutralCount ?? 0} Neutral (of 10)
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-black/35 p-3">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">NIFTY 15m Indicators</div>
+                <div className="mt-1 text-base font-black text-white tabular-nums">
+                  {data?.indicators?.timeframe15m?.buyCount ?? 0}B · {data?.indicators?.timeframe15m?.sellCount ?? 0}S
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {data?.indicators?.timeframe15m?.neutralCount ?? 0} Neutral (of 10)
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-black/35 p-3">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">NIFTY FUT 1H Desk</div>
+                <div className="mt-1 text-base font-black text-white tabular-nums">
+                  {data?.underlying?.future?.indicators1h?.bias || 'NEUTRAL'}
+                </div>
+                <div className="text-[10px] text-slate-400 tabular-nums">
+                  RSI {data?.underlying?.future?.indicators1h?.rsi14 ?? '—'} · VWAP{' '}
+                  {data?.underlying?.future?.indicators1h?.vwap
+                    ? formatINR(data.underlying.future.indicators1h.vwap)
+                    : '—'}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-black/35 p-3">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">OI Sentiment &amp; VIX</div>
+                <div className="mt-1 text-base font-black text-white tabular-nums">
+                  PCR {data?.indicators?.oiSummary?.pcr ?? '—'} ({data?.indicators?.oiSummary?.oiSentiment || '—'})
+                </div>
+                <div className="text-[10px] text-slate-400 tabular-nums">
+                  VIX {data?.underlying?.vix?.value ?? '—'} · MaxPain {data?.indicators?.oiSummary?.maxPain ?? '—'}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {(data?.indicators?.timeframe1h?.items || []).map((ind) => {
+                const c = directionColors(ind.signal);
+                return (
+                  <div
+                    key={ind.id}
+                    className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-bold text-slate-200">{ind.name}</span>
+                      <span className={`rounded border px-1.5 py-0.5 text-[9px] font-black ${c.pill}`}>
+                        {ind.signal}
+                      </span>
+                    </div>
+                    <div className="mt-1 truncate font-mono text-[11px] font-bold text-white">
+                      {ind.valueLabel}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">{ind.ruleSummary}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* NOTED 1H GANN VALUES LEDGER & CANDLE AUDIT */}
+          <section className="glass-panel rounded-3xl border border-white/15 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Grid3x3 className="h-4 w-4 text-amber-300" />
+                <h3 className="text-base font-extrabold text-white">
+                  Noted 1-Hour Gann Square of 9 Values &amp; Hourly Audit Log
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 text-xs">
+                {[
+                  { id: 'noted', label: `Noted Hits (${notedHits.length})` },
+                  { id: 'spot-audit', label: `NIFTY Spot 1H (${spotTransitions.length})` },
+                  { id: 'fut-audit', label: `NIFTY Future 1H (${futTransitions.length})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setAuditTab(tab.id)}
+                    className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                      auditTab === tab.id
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {auditTab === 'noted' && (
+              <div className="mt-4 overflow-x-auto">
+                {notedHits.length === 0 ? (
+                  <div className="rounded-2xl border border-white/10 bg-black/30 p-5 text-center text-xs text-slate-400">
+                    No accurate 1-hour Gann High/Low hits recorded yet for ≤ {tolerancePct}%. Expand Lookback or keep Auto Scan active during market hours.
+                  </div>
+                ) : (
+                  <table className="w-full min-w-[780px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                        <th className="py-2 pr-3">Instrument</th>
+                        <th className="py-2 pr-3">Before 1H Close</th>
+                        <th className="py-2 pr-3">Gann Rec Value</th>
+                        <th className="py-2 pr-3">Next 1H Candle H/L</th>
+                        <th className="py-2 pr-3">Accuracy</th>
+                        <th className="py-2 pr-3">Option Side</th>
+                        <th className="py-2">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10 tabular-nums">
+                      {notedHits.map((hit) => {
+                        const st = statusBadgeMeta(hit.status);
+                        const sideMeta = directionColors(hit.suggestedSide);
+                        return (
+                          <tr key={hit.id} className="hover:bg-white/[0.03]">
+                            <td className="py-2.5 pr-3">
+                              <div className="font-black text-white">{hit.instrument}</div>
+                              <div className="text-[10px] text-slate-400">{hit.contractSymbol}</div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="font-bold text-white">{formatINR(hit.prevClose)}</div>
+                              <div className="text-[10px] text-slate-400">{hit.prevCandleTimeIst}</div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="font-bold text-amber-300">{formatINR(hit.matchedLevelPrice)}</div>
+                              <div className="text-[10px] text-slate-400">{hit.matchedLevelName}</div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="font-bold text-cyan-200">
+                                {hit.matchType === 'HIGH_AT_RESISTANCE' ? 'High' : 'Low'}:{' '}
+                                {formatINR(hit.actualExtremePrice)}
+                              </div>
+                              <div className="text-[10px] text-slate-400">{hit.nextCandleTimeIst}</div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="font-bold text-emerald-300">{hit.errPct}%</div>
+                              <div className="text-[10px] text-slate-400">±{hit.diffPts} pts</div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <span className={`rounded border px-2 py-0.5 text-[10px] font-black ${sideMeta.pill}`}>
+                                {hit.signalLabel}
+                              </span>
+                            </td>
+                            <td className="py-2.5">
+                              <span className={`rounded border px-2 py-0.5 text-[10px] font-black ${st.cls}`}>
+                                {st.label}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+
+            {(auditTab === 'spot-audit' || auditTab === 'fut-audit') && (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                      <th className="py-2 pr-3">Before 1H Close</th>
+                      <th className="py-2 pr-3">Next 1H Candle</th>
+                      <th className="py-2 pr-3">Candle High vs Gann Res</th>
+                      <th className="py-2 pr-3">Candle Low vs Gann Sup</th>
+                      <th className="py-2">Match Result</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/10 tabular-nums">
+                    {(auditTab === 'spot-audit' ? spotTransitions : futTransitions)
+                      .slice(0, 18)
+                      .map((tr) => (
+                        <tr
+                          key={`${tr.instrument}-${tr.nextCandleTs}`}
+                          className={
+                            tr.highAccurate || tr.lowAccurate
+                              ? 'bg-amber-500/10'
+                              : 'hover:bg-white/[0.02]'
+                          }
+                        >
+                          <td className="py-2.5 pr-3">
+                            <div className="font-bold text-white">{formatINR(tr.prevClose)}</div>
+                            <div className="text-[10px] text-slate-400">{tr.prevCandleTimeIst}</div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-semibold text-slate-200">{tr.nextCandleTimeIst}</div>
+                            <div className="text-[10px] text-slate-400">
+                              H {formatINR(tr.nextHigh)} · L {formatINR(tr.nextLow)} · C {formatINR(tr.nextClose)}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {tr.bestHighMatch ? (
+                              <div>
+                                <span className="font-bold text-rose-200">
+                                  {tr.bestHighMatch.id}: {formatINR(tr.bestHighMatch.price)}
+                                </span>
+                                <div className="text-[10px] text-slate-400">
+                                  Diff {tr.bestHighMatch.diff} ({tr.bestHighMatch.errPct}%)
+                                </div>
+                              </div>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {tr.bestLowMatch ? (
+                              <div>
+                                <span className="font-bold text-emerald-200">
+                                  {tr.bestLowMatch.id}: {formatINR(tr.bestLowMatch.price)}
+                                </span>
+                                <div className="text-[10px] text-slate-400">
+                                  Diff {tr.bestLowMatch.diff} ({tr.bestLowMatch.errPct}%)
+                                </div>
+                              </div>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2.5">
+                            {tr.highAccurate || tr.lowAccurate ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-amber-400/20 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                                <ShieldCheck className="h-3 w-3" />
+                                {tr.highAccurate ? 'HIGH NOTED (PE)' : 'LOW NOTED (CE)'}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                <Layers className="h-3 w-3" />
+                                Out of tolerance
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+

@@ -60,6 +60,12 @@ export function evaluateStockExcelRow(stock) {
   else if (isGapUp) signal = 'GAP UP';
   else if (isGapDown) signal = 'GAP DOWN';
 
+  const volume = Number(stock.volume ?? 0);
+  const relativeVolume =
+    stock.relativeVolume != null && Number.isFinite(Number(stock.relativeVolume))
+      ? Number(Number(stock.relativeVolume).toFixed(2))
+      : null;
+
   return {
     symbol,
     ltp: Number(ltp.toFixed(2)),
@@ -67,6 +73,8 @@ export function evaluateStockExcelRow(stock) {
     high: Number(high.toFixed(2)),
     low: Number(low.toFixed(2)),
     prevClose: Number(prevClose.toFixed(2)),
+    ...(volume > 0 ? { volume } : {}),
+    ...(relativeVolume != null ? { relativeVolume } : {}),
     netChange,
     pctChange,
     halfPctThreshold: Number(halfPctThreshold.toFixed(2)),

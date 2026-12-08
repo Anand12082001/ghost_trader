@@ -189,7 +189,7 @@ export default function HistoryPage() {
               Daily NIFTY Bias &amp; Stock Filter History
             </h2>
             <p className="text-xs text-slate-400">
-              Automatically logs final NIFTY Bias (25% + 50% + 25%), all 10 indicators, and stock filter counts daily
+              Automatically logs final NIFTY Bias (50% + 50%), all 10 indicators, and stock filter counts daily
             </p>
           </div>
         </div>
@@ -404,9 +404,8 @@ export default function HistoryPage() {
                   <th className="px-4 py-3 text-right">NIFTY CMP</th>
                   <th className="px-4 py-3 text-right">Final SELL</th>
                   <th className="px-4 py-3 text-right">Final BUY</th>
-                  <th className="px-4 py-3 text-right">Excel (25%)</th>
+                  <th className="px-4 py-3 text-right">Excel (50%)</th>
                   <th className="px-4 py-3 text-right">10 Ind (50%)</th>
-                  <th className="px-4 py-3 text-right">Manual (25%)</th>
                   <th className="px-4 py-3 text-right">Sell (Tgt/SL)</th>
                   <th className="px-4 py-3 text-right">Buy (Tgt/SL)</th>
                   <th className="px-4 py-3 text-right">Gap Up</th>
@@ -460,15 +459,6 @@ export default function HistoryPage() {
                         /{' '}
                         <span className="text-emerald-300">
                           {Number(rec.weights?.indicators?.buyPct ?? 0).toFixed(0)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right text-slate-300">
-                        <span className="text-rose-300">
-                          {Number(rec.weights?.manual?.sellPct ?? 0).toFixed(1)}
-                        </span>{' '}
-                        /{' '}
-                        <span className="text-emerald-300">
-                          {Number(rec.weights?.manual?.buyPct ?? 0).toFixed(1)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">

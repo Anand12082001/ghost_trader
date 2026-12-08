@@ -1,8 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 
-export const DEFAULT_BG_THEME = 'royal-violet';
+export const DEFAULT_BG_THEME = 'christmas-newyear';
 
 export const THEME_PRESETS = [
+  {
+    id: 'christmas-newyear',
+    name: 'Christmas & New Year',
+    subtitle: 'Falling Christmas Stars, 3D Snow & 2027 Fireworks',
+    swatch: 'from-red-500 via-emerald-400 to-amber-300',
+    dotClass: 'bg-amber-400',
+    baseBg: 'bg-[#070b0a]',
+    auraTop: 'from-rose-600/24 via-amber-400/16 to-transparent',
+    auraMid: 'from-emerald-600/22 via-amber-300/14 to-transparent',
+    auraBot: 'from-amber-500/18 via-rose-600/12 to-transparent',
+  },
   {
     id: 'royal-violet',
     name: 'Royal Violet',
@@ -166,6 +177,44 @@ export default function MarketBackground3D({
         isGold: idx % 4 === 0,
       };
     });
+
+    // 3D Falling Christmas Stars & Winter Snowflakes (for Christmas & New Year)
+    const snowflakes = Array.from({ length: 65 }, () => ({
+      x: (Math.random() - 0.5) * 1650,
+      y: (Math.random() - 0.5) * 1000,
+      z: 40 + Math.random() * 820,
+      fallSpeed: 0.65 + Math.random() * 1.15,
+      swayOffset: Math.random() * Math.PI * 2,
+      size: 1.2 + Math.random() * 2.0,
+      warmGold: Math.random() > 0.7,
+    }));
+
+    const fallingChristmasStars = Array.from({ length: 42 }, (_, idx) => {
+      const palette = ['253, 224, 71', '251, 191, 36', '255, 255, 255', '251, 113, 133'];
+      return {
+        x: (Math.random() - 0.5) * 1680,
+        y: (Math.random() - 0.5) * 1040,
+        z: 40 + Math.random() * 740,
+        fallSpeed: 0.95 + Math.random() * 1.65,
+        swayOffset: Math.random() * Math.PI * 2,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() > 0.5 ? 1 : -1) * (0.008 + Math.random() * 0.018),
+        outerRadius: 5.5 + Math.random() * 6.5,
+        points: idx % 3 === 0 ? 4 : 5,
+        colorRgb: palette[idx % palette.length],
+        twinkleOffset: Math.random() * Math.PI * 2,
+      };
+    });
+
+    const shootingChristmasStars = Array.from({ length: 4 }, (_, idx) => ({
+      x: -700 + Math.random() * 1200,
+      y: -480 + Math.random() * 260,
+      z: 120 + idx * 110,
+      vx: 3.2 + Math.random() * 2.4,
+      vy: 2.2 + Math.random() * 1.8,
+      tailLen: 46 + Math.random() * 34,
+      delayFrames: idx * 140,
+    }));
 
     // 3D Candles & Crystal Geometry (for Electric Blue / Violet)
     const candles = Array.from({ length: 16 }, (_, i) => ({
@@ -524,6 +573,187 @@ export default function MarketBackground3D({
       ctx.stroke();
     };
 
+    const drawStarShape = (cx, cy, spikes, outerR, innerR, rotation = 0) => {
+      let angle = -Math.PI / 2 + rotation;
+      const step = Math.PI / spikes;
+      ctx.beginPath();
+      for (let i = 0; i < spikes * 2; i += 1) {
+        const radius = i % 2 === 0 ? outerR : innerR;
+        const px = cx + Math.cos(angle) * radius;
+        const py = cy + Math.sin(angle) * radius;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+        angle += step;
+      }
+      ctx.closePath();
+    };
+
+    // THEME 5: CHRISTMAS & NEW YEAR — Falling Christmas Stars, Snow, Pine Helix & 2027 Fireworks
+    const renderChristmasNewYear = (camX, camY, camYaw, camPitch, scrollTilt) => {
+      renderStars('251, 191, 36', '248, 113, 113', camX, camY, scrollTilt);
+
+      // Gentle falling 3D snow crystals
+      for (const flake of snowflakes) {
+        if (!prefersReduced) {
+          flake.y += flake.fallSpeed;
+          if (flake.y > 540) {
+            flake.y = -520;
+            flake.x = (Math.random() - 0.5) * 1650;
+          }
+        }
+        const driftX = flake.x + Math.sin(time * 0.9 + flake.swayOffset) * 24 + camX * -55;
+        const driftY = flake.y + camY * -32 - scrollTilt * 0.25;
+        const p = projectPoint(driftX, driftY, flake.z, width, height, 520);
+        const alpha = Math.max(0.14, Math.min(0.62, 1 - flake.z / 920));
+        const r = Math.max(1, flake.size * p.scale);
+
+        ctx.fillStyle = flake.warmGold
+          ? `rgba(252, 211, 77, ${alpha * 0.7})`
+          : `rgba(248, 250, 252, ${alpha * 0.65})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Falling rotating 4-point & 5-point glowing Christmas stars across viewport depth
+      for (const star of fallingChristmasStars) {
+        if (!prefersReduced) {
+          star.y += star.fallSpeed;
+          star.rot += star.rotSpeed;
+          if (star.y > 560) {
+            star.y = -540;
+            star.x = (Math.random() - 0.5) * 1680;
+          }
+        }
+        const sx = star.x + Math.sin(time * 1.15 + star.swayOffset) * 28 + camX * -60;
+        const sy = star.y + camY * -36 - scrollTilt * 0.28;
+        const p = projectPoint(sx, sy, star.z, width, height, 520);
+        const twinkle = 0.72 + 0.28 * Math.sin(time * 3.1 + star.twinkleOffset);
+        const alpha = Math.max(0.18, Math.min(0.88, (1 - star.z / 860) * twinkle));
+        const outerR = Math.max(2.4, star.outerRadius * p.scale);
+        const innerR = outerR * (star.points === 4 ? 0.34 : 0.44);
+
+        // Soft starlight glow halo
+        ctx.fillStyle = `rgba(${star.colorRgb}, ${alpha * 0.16})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, outerR * 1.75, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp falling star body + rim
+        drawStarShape(ctx, p.x, p.y, star.points, outerR, innerR, star.rot);
+        ctx.fillStyle = `rgba(${star.colorRgb}, ${alpha * 0.85})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.45})`;
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+      }
+
+      // Diagonal shooting Christmas stars streaking gently down
+      for (const meteor of shootingChristmasStars) {
+        if (!prefersReduced) {
+          if (meteor.delayFrames > 0) {
+            meteor.delayFrames -= 1;
+          } else {
+            meteor.x += meteor.vx;
+            meteor.y += meteor.vy;
+            if (meteor.y > 540 || meteor.x > 960) {
+              meteor.x = -860 + Math.random() * 1100;
+              meteor.y = -520 - Math.random() * 140;
+              meteor.delayFrames = 90 + Math.floor(Math.random() * 160);
+            }
+          }
+        }
+        if (meteor.delayFrames > 0) continue;
+        const mx = meteor.x + camX * -50;
+        const my = meteor.y + camY * -30 - scrollTilt * 0.2;
+        const pHead = projectPoint(mx, my, meteor.z, width, height, 520);
+        const pTail = projectPoint(
+          mx - meteor.vx * meteor.tailLen * 0.42,
+          my - meteor.vy * meteor.tailLen * 0.42,
+          meteor.z,
+          width,
+          height,
+          520
+        );
+        const grad = ctx.createLinearGradient(pTail.x, pTail.y, pHead.x, pHead.y);
+        grad.addColorStop(0, 'rgba(253, 224, 71, 0)');
+        grad.addColorStop(0.65, 'rgba(251, 191, 36, 0.35)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0.92)');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(1.2, 2.2 * pHead.scale);
+        ctx.beginPath();
+        ctx.moveTo(pTail.x, pTail.y);
+        ctx.lineTo(pHead.x, pHead.y);
+        ctx.stroke();
+
+        drawStarShape(ctx, pHead.x, pHead.y, 4, Math.max(4, 7.5 * pHead.scale), Math.max(1.6, 2.8 * pHead.scale), time * 2.2);
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.95)';
+        ctx.fill();
+      }
+
+      // Rotating 3D Golden/Emerald Christmas Tree Spiral on right horizon
+      const treeX = (width > 900 ? width * 0.26 : 0) + camX * -34;
+      const treeBaseY = 140 - scrollTilt * 0.2;
+      const turns = 64;
+      ctx.beginPath();
+      for (let i = 0; i <= turns; i += 1) {
+        const u = i / turns;
+        const angle = u * Math.PI * 10 + time * 0.95;
+        const radius = (1 - u) * 125;
+        const py = treeBaseY - u * 290;
+        const r = rotate3D(Math.cos(angle) * radius, py, Math.sin(angle) * radius, camPitch * 0.3, camYaw * 0.5, 0);
+        const pt = projectPoint(treeX + r.x, r.y + camY * -20, 230 + r.z, width, height, 560);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.38)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Bauble ornaments & star topper along the spiral
+      for (let i = 4; i < turns; i += 6) {
+        const u = i / turns;
+        const angle = u * Math.PI * 10 + time * 0.95;
+        const radius = (1 - u) * 125;
+        const py = treeBaseY - u * 290;
+        const r = rotate3D(Math.cos(angle) * radius, py, Math.sin(angle) * radius, camPitch * 0.3, camYaw * 0.5, 0);
+        const pt = projectPoint(treeX + r.x, r.y + camY * -20, 230 + r.z, width, height, 560);
+        const isCrimson = i % 12 === 4;
+        ctx.fillStyle = isCrimson ? 'rgba(244, 63, 94, 0.72)' : 'rgba(251, 191, 36, 0.8)';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(2, 3.8 * pt.scale), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const crownR = rotate3D(0, treeBaseY - 308, 0, camPitch * 0.3, camYaw * 0.5, 0);
+      const crownPt = projectPoint(treeX + crownR.x, crownR.y + camY * -20, 230 + crownR.z, width, height, 560);
+      drawStarShape(ctx, crownPt.x, crownPt.y, 5, Math.max(7, 11 * crownPt.scale), Math.max(3, 4.8 * crownPt.scale), Math.sin(time) * 0.25);
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.92)';
+      ctx.fill();
+
+      // Gentle New Year starburst pulse on upper-left sky
+      const burstX = (width > 900 ? -width * 0.25 : -width * 0.15) + camX * -28;
+      const burstY = -height * 0.18 + camY * -18 - scrollTilt * 0.15;
+      const burstCycle = (time * 0.45) % 1;
+      const burstRadius = 24 + burstCycle * 115;
+      const burstAlpha = (1 - burstCycle) * 0.5;
+      for (let ray = 0; ray < 14; ray += 1) {
+        const theta = (ray / 14) * Math.PI * 2 + time * 0.12;
+        const bx = burstX + Math.cos(theta) * burstRadius;
+        const by = burstY + Math.sin(theta) * burstRadius * 0.85;
+        const pCenter = projectPoint(burstX, burstY, 260, width, height, 560);
+        const pTip = projectPoint(bx, by, 260, width, height, 560);
+        ctx.strokeStyle =
+          ray % 2 === 0
+            ? `rgba(251, 191, 36, ${burstAlpha})`
+            : `rgba(248, 113, 113, ${burstAlpha * 0.85})`;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(pCenter.x, pCenter.y);
+        ctx.lineTo(pTip.x, pTip.y);
+        ctx.stroke();
+      }
+    };
+
     const drawFrame = () => {
       if (document.visibilityState === 'hidden' && !prefersReduced) {
         rafId = window.requestAnimationFrame(drawFrame);
@@ -542,7 +772,9 @@ export default function MarketBackground3D({
       ctx.clearRect(0, 0, width, height);
 
       const curTheme = themeRef.current;
-      if (curTheme === 'crimson-vortex') {
+      if (curTheme === 'christmas-newyear') {
+        renderChristmasNewYear(pointer.curX, pointer.curY, camYaw, camPitch, scrollTilt);
+      } else if (curTheme === 'crimson-vortex') {
         renderCrimsonVortex(pointer.curX, pointer.curY, camYaw, camPitch, scrollTilt);
       } else if (curTheme === 'royal-violet') {
         renderRoyalViolet(pointer.curX, pointer.curY, camYaw, camPitch, scrollTilt);
@@ -577,25 +809,79 @@ export default function MarketBackground3D({
         ? 'from-rose-500/18 via-indigo-500/14 to-transparent'
         : activePreset.auraTop;
 
+  const showFallingOverlayStars = theme === 'christmas-newyear' && !reduceMotionOverride;
+
+  const overlayFallingStars = [
+    { left: '3%', size: 16, dur: '11s', delay: '-2s', sway: '14px', opacity: 0.65, gold: true },
+    { left: '8%', size: 12, dur: '14s', delay: '-6s', sway: '-12px', opacity: 0.5, gold: false },
+    { left: '14%', size: 18, dur: '12.5s', delay: '-9s', sway: '18px', opacity: 0.62, gold: true },
+    { left: '22%', size: 11, dur: '15s', delay: '-4s', sway: '-14px', opacity: 0.42, gold: false },
+    { left: '34%', size: 14, dur: '13.5s', delay: '-11s', sway: '12px', opacity: 0.45, gold: true },
+    { left: '47%', size: 12, dur: '16s', delay: '-7s', sway: '-16px', opacity: 0.4, gold: false },
+    { left: '61%', size: 15, dur: '12.8s', delay: '-3s', sway: '15px', opacity: 0.48, gold: true },
+    { left: '74%', size: 12, dur: '14.5s', delay: '-10s', sway: '-12px', opacity: 0.45, gold: false },
+    { left: '84%', size: 18, dur: '11.8s', delay: '-5s', sway: '16px', opacity: 0.65, gold: true },
+    { left: '91%', size: 13, dur: '13.2s', delay: '-8s', sway: '-14px', opacity: 0.55, gold: false },
+    { left: '96%', size: 17, dur: '10.6s', delay: '-1s', sway: '12px', opacity: 0.68, gold: true },
+    { left: '28%', size: 15, dur: '14.2s', delay: '-13s', sway: '-15px', opacity: 0.46, gold: true },
+    { left: '68%', size: 16, dur: '13s', delay: '-12s', sway: '18px', opacity: 0.52, gold: true },
+    { left: '53%', size: 11, dur: '15.4s', delay: '-14s', sway: '10px', opacity: 0.38, gold: false },
+  ];
+
   return (
-    <div
-      aria-hidden="true"
-      data-decorative-bg="true"
-      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-700 ${activePreset.baseBg}`}
-    >
+    <>
       <div
-        className={`animate-aurora-slow absolute -top-28 left-1/4 h-72 w-72 rounded-full bg-gradient-to-br blur-[100px] sm:-top-36 sm:h-[520px] sm:w-[520px] sm:blur-[120px] ${biasTint}`}
-      />
-      <div
-        className={`animate-aurora-reverse absolute top-1/3 -right-20 h-64 w-64 rounded-full bg-gradient-to-tl blur-[105px] sm:-right-24 sm:h-[460px] sm:w-[460px] sm:blur-[130px] ${activePreset.auraMid}`}
-      />
-      <div
-        className={`animate-aurora-slow absolute -bottom-24 left-6 h-60 w-60 rounded-full bg-gradient-to-tr blur-[100px] sm:-bottom-32 sm:left-10 sm:h-[420px] sm:w-[420px] sm:blur-[120px] ${activePreset.auraBot}`}
-      />
+        aria-hidden="true"
+        data-decorative-bg="true"
+        className={`pointer-events-none fixed inset-0 z-0 overflow-hidden transition-colors duration-700 ${activePreset.baseBg}`}
+      >
+        <div
+          className={`animate-aurora-slow absolute -top-28 left-1/4 h-72 w-72 rounded-full bg-gradient-to-br blur-[100px] sm:-top-36 sm:h-[520px] sm:w-[520px] sm:blur-[120px] ${biasTint}`}
+        />
+        <div
+          className={`animate-aurora-reverse absolute top-1/3 -right-20 h-64 w-64 rounded-full bg-gradient-to-tl blur-[105px] sm:-right-24 sm:h-[460px] sm:w-[460px] sm:blur-[130px] ${activePreset.auraMid}`}
+        />
+        <div
+          className={`animate-aurora-slow absolute -bottom-24 left-6 h-60 w-60 rounded-full bg-gradient-to-tr blur-[100px] sm:-bottom-32 sm:left-10 sm:h-[420px] sm:w-[420px] sm:blur-[120px] ${activePreset.auraBot}`}
+        />
 
-      <canvas ref={canvasRef} className="block h-full w-full" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_32%,rgba(2,5,12,0.58)_100%)]" />
 
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_32%,rgba(2,5,12,0.68)_100%)]" />
-    </div>
+        <canvas ref={canvasRef} className="relative block h-full w-full" />
+      </div>
+
+      {showFallingOverlayStars && (
+        <div
+          aria-hidden="true"
+          data-decorative-stars="true"
+          className="pointer-events-none fixed inset-0 z-[15] overflow-hidden"
+        >
+          {overlayFallingStars.map((st, idx) => (
+            <svg
+              key={idx}
+              viewBox="0 0 24 24"
+              style={{
+                left: st.left,
+                top: '-40px',
+                width: `${st.size}px`,
+                height: `${st.size}px`,
+                animationDuration: st.dur,
+                animationDelay: st.delay,
+                '--star-sway': st.sway,
+                '--star-opacity': String(st.opacity),
+              }}
+              className={`animate-christmas-star-fall absolute ${
+                st.gold
+                  ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.75)]'
+                  : 'text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.65)]'
+              }`}
+              fill="currentColor"
+            >
+              <path d="M12 1.5l2.35 6.85L21.5 9.5l-5.7 4.4 2.05 7.1L12 17.1 6.15 21l2.05-7.1L2.5 9.5l7.15-1.15L12 1.5z" />
+            </svg>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

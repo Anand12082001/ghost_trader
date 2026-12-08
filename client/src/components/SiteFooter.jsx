@@ -25,6 +25,7 @@ export default function SiteFooter({
     { id: 'market', label: 'Watchlist' },
     { id: 'builder', label: 'Strategy Builder' },
     { id: 'myview', label: 'My View' },
+    { id: 'exclusive-nifty', label: 'Exclusive Nifty (PRO)' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'ai', label: 'OK JAANU' },
     ...(isAdmin

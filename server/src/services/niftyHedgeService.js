@@ -570,11 +570,8 @@ export function buildNiftyHedgeStrategy({
 export async function getNiftyHedgingSuggestion({
   accessToken = '',
   indicatorInterval = 15,
-  manualSell,
-  manualBuy,
   dataFile = config.sheet.dataFile,
   liveFile = path.join(path.dirname(dataFile), 'live-bias-snapshot.json'),
-  manualFile = path.join(path.dirname(dataFile), 'manual-bias.json'),
   historyFile = path.join(path.dirname(dataFile), 'bias-history.json'),
   fetchImpl = fetch,
 } = {}) {
@@ -584,14 +581,22 @@ export async function getNiftyHedgingSuggestion({
   const [biasSettled, candlesSettled, vixSettled, ocSettled] = await Promise.allSettled([
     loadSavedSheetData(liveFile).then((saved) =>
       saved?.weights
-        ? saved
+        ? {
+            ...saved,
+            ...composeWeightedNiftyBias({
+              excelRawBias: {
+                sellPct: saved.weights.excel?.rawSellPct ?? 0,
+                buyPct: saved.weights.excel?.rawBuyPct ?? 0,
+              },
+              indicatorsResult: saved.weights.indicators,
+            }),
+          }
         : getBuySellBias({
             refresh: true,
             accessToken,
             indicatorInterval: intv,
             dataFile,
             liveFile,
-            manualFile,
             historyFile,
             fetchImpl,
           })
@@ -609,23 +614,7 @@ export async function getNiftyHedgingSuggestion({
     }),
   ]);
 
-  let biasSnapshot = biasSettled.status === 'fulfilled' ? biasSettled.value : null;
-
-  // Apply live manual overrides immediately when slider/input edits are passed in
-  if (biasSnapshot?.weights && (manualSell !== undefined || manualBuy !== undefined)) {
-    const recomposed = composeWeightedNiftyBias({
-      excelRawBias: {
-        sellPct: biasSnapshot.weights.excel?.rawSellPct ?? 0,
-        buyPct: biasSnapshot.weights.excel?.rawBuyPct ?? 0,
-      },
-      indicatorsResult: biasSnapshot.weights.indicators,
-      manualBias: {
-        sellPct: manualSell ?? biasSnapshot.weights.manual?.sellPct ?? 0,
-        buyPct: manualBuy ?? biasSnapshot.weights.manual?.buyPct ?? 0,
-      },
-    });
-    biasSnapshot = { ...biasSnapshot, ...recomposed };
-  }
+  const biasSnapshot = biasSettled.status === 'fulfilled' ? biasSettled.value : null;
 
   const niftyBias = biasSnapshot?.niftyBias || { sellPct: 0, buyPct: 0, dominant: 'BALANCED', leadPct: 0 };
   const candleData = candlesSettled.status === 'fulfilled' ? candlesSettled.value : null;

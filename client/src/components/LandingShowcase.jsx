@@ -13,6 +13,8 @@ import {
   Radio,
   Scale,
   ShieldCheck,
+  Snowflake,
+  Sparkles,
   Target,
   TrendingDown,
   TrendingUp,
@@ -41,6 +43,8 @@ export default function LandingShowcase({
 
   const sellPct = Number(niftyBias?.sellPct ?? 28);
   const buyPct = Number(niftyBias?.buyPct ?? 24);
+  const nowDate = new Date();
+  const holidayYear = nowDate.getMonth() === 0 ? nowDate.getFullYear() : nowDate.getFullYear() + 1;
 
   const clientSections = [
     {
@@ -56,9 +60,9 @@ export default function LandingShowcase({
       num: '02',
       tabId: 'bias',
       icon: Scale,
-      badge: '25% + 50% + 25%',
+      badge: '50% + 50%',
       title: 'NIFTY Bias',
-      summary: 'Combines weighted NIFTY 50 stocks, 10 technical indicators & desk weight into live BUY/SELL meters.',
+      summary: 'Combines 50% weighted NIFTY 50 stocks + 50% 10 live technical indicators into live BUY/SELL meters.',
       highlight: 'Clear direction before taking any intraday trade.',
     },
     {
@@ -124,13 +128,20 @@ export default function LandingShowcase({
         <div className="relative grid items-center gap-8 lg:grid-cols-12">
           {/* Left Hero Copy + Structured Login / Sign Up Panel */}
           <div className="space-y-5 lg:col-span-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold tracking-wider text-emerald-200 uppercase">
-              <img
-                src="/logos/ghost-trader-candlestick.jpg"
-                alt="Ghost Trader emblem"
-                className="h-5 w-5 rounded-md object-cover ring-1 ring-emerald-400/40"
-              />
-              MONEY Trading API · All-In-One Quant &amp; AI Desk
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold tracking-wider text-emerald-200 uppercase">
+                <img
+                  src="/logos/ghost-trader-candlestick.jpg"
+                  alt="Ghost Trader emblem"
+                  className="h-5 w-5 rounded-md object-cover ring-1 ring-emerald-400/40"
+                />
+                MONEY Trading API · All-In-One Quant &amp; AI Desk
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-gradient-to-r from-rose-500/20 via-emerald-500/20 to-amber-500/20 px-3 py-1 text-[11px] font-extrabold text-amber-200 shadow-sm">
+                <Snowflake className="h-3.5 w-3.5 text-amber-300" />
+                Merry Christmas &amp; Happy New Year {holidayYear}
+                <Sparkles className="h-3 w-3 text-rose-300" />
+              </span>
             </div>
 
             <h2 className="text-3xl leading-[1.12] font-extrabold tracking-tight text-white sm:text-5xl">
@@ -561,7 +572,7 @@ export default function LandingShowcase({
             {
               num: '02',
               title: 'Check NIFTY Bias & OI Walls',
-              desc: 'Start every session by inspecting the 25% + 50% + 25% NIFTY Bias meters, PCR & Max Pain levels.',
+              desc: 'Start every session by inspecting the 50% + 50% NIFTY Bias meters, PCR & Max Pain levels.',
               side: 'right',
             },
             {

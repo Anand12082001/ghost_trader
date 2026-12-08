@@ -3,7 +3,6 @@ import {
   Activity,
   AlertCircle,
   ArrowUpRight,
-  Ban,
   Bot,
   CandlestickChart,
   CheckCircle2,
@@ -21,6 +20,7 @@ import {
 import { api } from '../services/api.js';
 import { formatDateTime, formatINR, formatNumber, formatPct, pnlColor } from '../utils/formatters.js';
 import { useNseMarketOpen } from '../utils/marketHours.js';
+import SmcIndicatorStrip from './SmcIndicatorStrip.jsx';
 
 function directionStyle(direction) {
   const d = String(direction || '').toUpperCase();
@@ -90,6 +90,11 @@ function CallTimingStrip({ item }) {
         )}
       </div>
       <div className="flex items-center gap-2">
+        {item.trailedToCost && (
+          <span className="rounded-md border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
+            SL Trailed @ Cost
+          </span>
+        )}
         {item.trackedPnlPct != null && (
           <span className={`font-bold ${pnlColor(item.trackedPnlPct)}`}>
             {formatPct(item.trackedPnlPct)}
@@ -327,6 +332,14 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                   {data.niftyBias?.sellPct ?? 0}%S / {data.niftyBias?.buyPct ?? 0}%B
                 </span>
               </div>
+              {data.biasRegime && (
+                <div className="mt-1 text-[10px] font-semibold text-amber-300">
+                  {data.biasRegime === 'STRONG_DIRECTIONAL'
+                    ? 'Strong Lead (≥10%)'
+                    : 'Narrow Chop (<10% Lead)'}
+                  {data.sessionStabilization === 'PRE_0930_OBSERVATION' ? ' · Wait 09:30' : ''}
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-white/10 bg-[#060c20]/90 p-3.5">
@@ -426,6 +439,16 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                           <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-bold text-slate-300">
                             {item.excelSignal}
                           </span>
+                          {item.entryTimingStatus === 'WAIT_VWAP_PULLBACK' && (
+                            <span className="rounded-md border border-amber-400/45 bg-amber-500/20 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                              WAIT VWAP PULLBACK
+                            </span>
+                          )}
+                          {item.entryTimingStatus === 'LOW_VOLUME_CAUTION' && (
+                            <span className="rounded-md border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                              LOW VOL CAUTION
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                           <span>Conviction {item.conviction}%</span>
@@ -486,7 +509,19 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
                         Pivot: <b>{item.indicators?.pivot ? formatINR(item.indicators.pivot) : '—'}</b>
                       </span>
+                      {item.relativeVolume != null && (
+                        <span className="rounded-md border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 text-cyan-200 tabular-nums">
+                          RelVol: <b>{item.relativeVolume}x</b>
+                        </span>
+                      )}
+                      {item.vwapDistAtr != null && (
+                        <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
+                          VWAP Dist: <b>{item.vwapDistAtr} ATR</b>
+                        </span>
+                      )}
                     </div>
+
+                    <SmcIndicatorStrip smc={item.smc} />
 
                     <ReasonCallout originLabel={item.originLabel} reason={item.reason} />
                   </article>
@@ -503,7 +538,7 @@ export default function MyViewPage({ onSelectSymbol = null }) {
               title={optionsSection?.title || 'Index Options Suggestions'}
               subtitle={
                 optionsSection?.subtitle ||
-                'Contract direction and strike selection derived from Weighted NIFTY Bias, PCR, Max Pain & Call/Put OI Walls'
+                'Contract direction and strike selection derived from Weighted NIFTY Bias, PCR, Max Pain & Call/Put OI Walls (< ₹150 NIFTY · < ₹400 BANKNIFTY & SENSEX)'
               }
               countBadge={`${optionsSection?.items?.length || 0} Indices`}
               icon={Target}
@@ -527,6 +562,9 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                           <span className="text-base font-black text-white">{opt.contractName}</span>
                           <span className={`rounded-lg border px-2 py-0.5 text-[11px] font-black ${badgeCls}`}>
                             BUY {opt.optionType}
+                          </span>
+                          <span className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                            &lt; ₹{opt.maxPremiumCap ?? (opt.symbol === 'NIFTY' ? 150 : 400)} Cap
                           </span>
                         </div>
                         <div className="mt-1 text-[11px] text-slate-400">
@@ -577,6 +615,13 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                     <div className="mt-2.5 rounded-lg border border-purple-400/20 bg-purple-500/10 px-3 py-1.5 text-[11px] text-purple-200">
                       <b>Spot Trigger:</b> {opt.spotTrigger}
                     </div>
+                    {opt.oiWallWarning && (
+                      <div className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                        OI Wall Caution: {opt.oiWallWarning}
+                      </div>
+                    )}
+
+                    <SmcIndicatorStrip smc={opt.smc} />
 
                     <ReasonCallout
                       originLabel={opt.originLabel}
@@ -678,6 +723,8 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       </span>
                     </div>
 
+                    <SmcIndicatorStrip smc={fut.smc} />
+
                     <ReasonCallout
                       originLabel={fut.originLabel}
                       reason={fut.reason}
@@ -778,6 +825,8 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                         </span>
                       </div>
 
+                      <SmcIndicatorStrip smc={gann.smc} />
+
                       <ReasonCallout
                         originLabel={gann.originLabel}
                         reason={gann.reason}
@@ -798,22 +847,6 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                   {gannSection?.maxAllowedErrorPct ?? 0.002}%. Stocks are displayed here immediately when live High matches a
                   Gann Resistance Recommendation (SELL) or live Low matches a Gann Support Recommendation (BUY) without breaking that level.
                 </p>
-              </div>
-            )}
-
-            {gannSection?.removedStocks?.length > 0 && (
-              <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3.5">
-                <div className="mb-1.5 flex items-center gap-2 text-xs font-extrabold text-amber-200 uppercase">
-                  <Ban className="h-3.5 w-3.5" />
-                  Immediately Removed After Crossing Kept Gann High / Low ({gannSection.removedStocks.length})
-                </div>
-                <div className="space-y-1">
-                  {gannSection.removedStocks.map((rem) => (
-                    <div key={`${rem.symbol}-${rem.direction}`} className="text-xs text-amber-100/90">
-                      <b>{rem.symbol}</b> (LTP {formatINR(rem.ltp)}): {rem.reason}
-                    </div>
-                  ))}
-                </div>
               </div>
             )}
           </section>

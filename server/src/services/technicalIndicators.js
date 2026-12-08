@@ -262,6 +262,47 @@ export function calcCprFromCandles(dailyCandles = [], intradayCandles = []) {
   };
 }
 
+/**
+ * Computes Gann Box harmonic levels (0.0, 0.25, 0.382, 0.50, 0.618, 0.75, 1.0)
+ * anchored on the active intraday swing box (rolling 26 intraday bars ≈ 1 trading day
+ * around current LTP), falling back to the completed daily candle if intraday bars are absent.
+ */
+export function calcGannBox(dailyCandles = [], intradayCandles = []) {
+  let boxHigh = null;
+  let boxLow = null;
+
+  if (intradayCandles.length >= 6) {
+    const windowBars = intradayCandles.slice(-26);
+    boxHigh = Math.max(...windowBars.map((b) => Number(b[2])));
+    boxLow = Math.min(...windowBars.map((b) => Number(b[3])));
+  } else if (dailyCandles.length >= 2) {
+    const latestDate = toIstDateKey(dailyCandles[dailyCandles.length - 1][0]);
+    const completed = dailyCandles.filter((c) => toIstDateKey(c[0]) < latestDate);
+    const refBar = completed.length ? completed[completed.length - 1] : dailyCandles[dailyCandles.length - 2];
+    boxHigh = Number(refBar[2]);
+    boxLow = Number(refBar[3]);
+  } else if (intradayCandles.length >= 2) {
+    const windowBars = intradayCandles.slice(0, -1);
+    boxHigh = Math.max(...windowBars.map((b) => Number(b[2])));
+    boxLow = Math.min(...windowBars.map((b) => Number(b[3])));
+  }
+
+  if (!Number.isFinite(boxHigh) || !Number.isFinite(boxLow) || boxHigh <= boxLow) {
+    return null;
+  }
+
+  const range = boxHigh - boxLow;
+  return {
+    low: boxLow,
+    high: boxHigh,
+    level25: boxLow + range * 0.25,
+    level382: boxLow + range * 0.382,
+    level50: boxLow + range * 0.5,
+    level618: boxLow + range * 0.618,
+    level75: boxLow + range * 0.75,
+  };
+}
+
 function makeIndicator(id, name, valueLabel, ruleSummary, signal) {
   return {
     id,
@@ -338,47 +379,49 @@ export function evaluateNifty10Indicators({
   const rsi = calcRsi(closes, 14);
   const rsiSignal = rsi == null ? 'NEUTRAL' : rsi > 52 ? 'BUY' : rsi < 48 ? 'SELL' : 'NEUTRAL';
 
-  // 2. EMA 100
-  const ema100Series = calcEmaSeries(closes, 100);
-  const ema100 = ema100Series[lastIdx];
-  const ema100Signal =
-    ema100 == null ? 'NEUTRAL' : price > ema100 ? 'BUY' : price < ema100 ? 'SELL' : 'NEUTRAL';
-
-  // 3. EMA 30
+  // 2. EMA (30 / 100) Crossover
   const ema30Series = calcEmaSeries(closes, 30);
+  const ema100Series = calcEmaSeries(closes, 100);
   const ema30 = ema30Series[lastIdx];
-  const ema30Signal =
-    ema30 == null ? 'NEUTRAL' : price > ema30 ? 'BUY' : price < ema30 ? 'SELL' : 'NEUTRAL';
+  const ema100 = ema100Series[lastIdx];
+  const emaCrossoverSignal =
+    ema30 == null || ema100 == null
+      ? 'NEUTRAL'
+      : ema30 > ema100
+        ? 'BUY'
+        : ema30 < ema100
+          ? 'SELL'
+          : 'NEUTRAL';
 
-  // 4. VWAP
+  // 3. VWAP
   const vwapRes = calcIntradayVwap(intradayCandles);
   const vwap = vwapRes?.value ?? null;
   const vwapSignal =
     vwap == null ? 'NEUTRAL' : price > vwap ? 'BUY' : price < vwap ? 'SELL' : 'NEUTRAL';
 
-  // 5. Supertrend (10, 3)
+  // 4. Supertrend (10, 3)
   const st = calcSupertrend(intradayCandles, 10, 3);
   const stSignal = st == null ? 'NEUTRAL' : st.trend === 1 ? 'BUY' : 'SELL';
 
-  // 6. MACD (12, 26, 9)
+  // 5. MACD (12, 26, 9)
   const macd = calcMacd(closes, 12, 26, 9);
   const macdSignal =
     macd == null ? 'NEUTRAL' : macd.macd > macd.signal ? 'BUY' : macd.macd < macd.signal ? 'SELL' : 'NEUTRAL';
 
-  // 7. India VIX (Inverse Fear Gauge)
+  // 6. India VIX (Inverse Fear Gauge)
   const vixIndicator = evaluateVixIndicator(vix);
 
-  // 8. Bollinger Band (20, 2)
+  // 7. Bollinger Band (20, 2)
   const bb = calcBollingerBands(closes, 20, 2);
   const bbSignal =
     bb == null ? 'NEUTRAL' : price > bb.middle ? 'BUY' : price < bb.middle ? 'SELL' : 'NEUTRAL';
 
-  // 9. Keltner Channel (20, 10, 2)
+  // 8. Keltner Channel (20, 10, 2)
   const kc = calcKeltnerChannel(intradayCandles, 20, 10, 2);
   const kcSignal =
     kc == null ? 'NEUTRAL' : price > kc.middle ? 'BUY' : price < kc.middle ? 'SELL' : 'NEUTRAL';
 
-  // 10. CPR (Central Pivot Range)
+  // 9. CPR (Central Pivot Range)
   const cpr = calcCprFromCandles(dailyCandles, intradayCandles);
   const cprSignal =
     cpr == null
@@ -386,6 +429,17 @@ export function evaluateNifty10Indicators({
       : price > cpr.top
         ? 'BUY'
         : price < cpr.bottom
+          ? 'SELL'
+          : 'NEUTRAL';
+
+  // 10. Gann Box (0.382 / 0.50 / 0.618 Harmonic Levels)
+  const gannBox = calcGannBox(dailyCandles, intradayCandles);
+  const gannBoxSignal =
+    gannBox == null
+      ? 'NEUTRAL'
+      : price > gannBox.level618
+        ? 'BUY'
+        : price < gannBox.level382
           ? 'SELL'
           : 'NEUTRAL';
 
@@ -398,18 +452,17 @@ export function evaluateNifty10Indicators({
       rsiSignal
     ),
     makeIndicator(
-      'ema100',
-      'EMA (100)',
-      ema100 != null ? ema100.toFixed(1) : '—',
-      ema100 != null ? (price >= ema100 ? 'Price > EMA 100' : 'Price < EMA 100') : 'Insufficient bars',
-      ema100Signal
-    ),
-    makeIndicator(
-      'ema30',
-      'EMA (30)',
-      ema30 != null ? ema30.toFixed(1) : '—',
-      ema30 != null ? (price >= ema30 ? 'Price > EMA 30' : 'Price < EMA 30') : 'Insufficient bars',
-      ema30Signal
+      'emaCrossover',
+      'EMA (30/100) Crossover',
+      ema30 != null && ema100 != null ? `${ema30.toFixed(1)} / ${ema100.toFixed(1)}` : '—',
+      emaCrossoverSignal === 'BUY'
+        ? 'EMA 30 > EMA 100'
+        : emaCrossoverSignal === 'SELL'
+          ? 'EMA 30 < EMA 100'
+          : ema30 == null || ema100 == null
+            ? 'Insufficient bars'
+            : 'EMA 30 = EMA 100',
+      emaCrossoverSignal
     ),
     makeIndicator(
       'vwap',
@@ -451,7 +504,7 @@ export function evaluateNifty10Indicators({
     ),
     makeIndicator(
       'cpr',
-      'CPR (Pivot Range)',
+      'CPR (Prev-Day Range)',
       cpr ? `${cpr.bottom.toFixed(0)} – ${cpr.top.toFixed(0)}` : '—',
       cpr
         ? price > cpr.top
@@ -461,6 +514,25 @@ export function evaluateNifty10Indicators({
             : 'Inside CPR Zone'
         : '—',
       cprSignal
+    ),
+    makeIndicator(
+      'gannBox',
+      'Gann Box',
+      gannBox
+        ? `${gannBox.level382.toFixed(0)} · ${gannBox.level50.toFixed(0)} · ${gannBox.level618.toFixed(0)}`
+        : '—',
+      gannBox
+        ? price > gannBox.high
+          ? 'Price > Gann Box 1.0'
+          : price > gannBox.level618
+            ? 'Price > Gann 0.618'
+            : price < gannBox.low
+              ? 'Price < Gann Box 0.0'
+              : price < gannBox.level382
+                ? 'Price < Gann 0.382'
+                : 'Inside 0.382–0.618 Box'
+        : '—',
+      gannBoxSignal
     ),
   ];
 

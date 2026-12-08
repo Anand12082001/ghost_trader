@@ -14,12 +14,14 @@ import {
   fetchGrowwPublicBatchOhlc,
   fetchPublicBatchOhlc,
   fetchPublicIntradayCandles,
+  fetchPublicMarketChart,
   fetchPublicTick,
   fetchTradingViewBatchOhlc,
   fetchTradingViewTickers,
   searchGrowwNearFuture,
 } from './publicMarketFeed.js';
 import { loadSavedSheetData } from './sheetBiasService.js';
+import { analyzeSmartMoneyConcepts } from './smcIndicatorService.js';
 
 export const DEFAULT_GANN_FILE = path.join(
   path.dirname(config.sheet.dataFile),
@@ -102,6 +104,18 @@ const inFlightGannScans = new Map();
 const inFlightIndexGannScans = new Map();
 const growwForbiddenUntilByToken = new Map();
 const nearFutureContractCache = new Map();
+const smcChartCache = new Map();
+const SMC_CHART_TTL_MS = 3 * 60_000;
+
+function resolveSmcChartTarget(row, metaBySymbol) {
+  const meta = metaBySymbol?.get?.(row.symbol) || {};
+  const baseSym = String(row.symbol || '')
+    .replace(/\s+FUT$/i, '')
+    .trim()
+    .toUpperCase();
+  const exchange = meta.exchange || row.exchange || (baseSym === 'SENSEX' ? 'BSE' : 'NSE');
+  return { tradingSymbol: baseSym, exchange };
+}
 
 function isGrowwLiveDataBlockedError(err) {
   const status = Number(err?.statusCode ?? 0);
@@ -828,6 +842,12 @@ export function evaluateStockGannEntry(stock, prevState = null, { nowIso = new D
     primaryTrack = trackEntries[0] || null;
   }
 
+  const volume = Number(stock.volume ?? 0);
+  const relativeVolume =
+    stock.relativeVolume != null && Number.isFinite(Number(stock.relativeVolume))
+      ? round2(stock.relativeVolume)
+      : null;
+
   return {
     symbol,
     indexGroup,
@@ -836,6 +856,8 @@ export function evaluateStockGannEntry(stock, prevState = null, { nowIso = new D
     high,
     low,
     ltp,
+    ...(volume > 0 ? { volume } : {}),
+    ...(relativeVolume != null ? { relativeVolume } : {}),
     pctChange,
     buyEntry,
     buyTargets,
@@ -1224,11 +1246,64 @@ async function finalizeAndPersistGannScan({
                 row.durationMs = Math.max(0, endMs - eMs);
               }
             }
+            row._intraday1mCandles = candles;
           } catch {
             // Graceful fallback to session scan timestamps if intraday chart endpoint is unavailable
           }
         })
       );
+    }
+  }
+
+  // Enrich active Gann filtered scripts (`sellSuggested` & `buySuggested`) with Smart Money Concepts (SMC)
+  const smcTargets = evaluated.filter((row) => row.isTriggered).slice(0, 18);
+  const allowMemCache = fetchImpl === fetch;
+  if (smcTargets.length > 0) {
+    const smcConcurrency = 4;
+    for (let i = 0; i < smcTargets.length; i += smcConcurrency) {
+      const batch = smcTargets.slice(i, i + smcConcurrency);
+      await Promise.allSettled(
+        batch.map(async (row) => {
+          let chart15m = [];
+          const { tradingSymbol, exchange } = resolveSmcChartTarget(row, metaBySymbol);
+          const cacheKey = `${exchange}:${tradingSymbol}`;
+          const cached = allowMemCache ? smcChartCache.get(cacheKey) : null;
+          if (cached && cached.expiresAt > nowMs) {
+            chart15m = cached.candles;
+          } else {
+            try {
+              const resChart = await fetchPublicMarketChart(
+                { tradingSymbol, exchange, intervalInMinutes: 15 },
+                fetchImpl
+              );
+              if (Array.isArray(resChart?.candles) && resChart.candles.length >= 8) {
+                chart15m = resChart.candles;
+                if (allowMemCache) {
+                  smcChartCache.set(cacheKey, {
+                    candles: chart15m,
+                    expiresAt: nowMs + SMC_CHART_TTL_MS,
+                  });
+                }
+              }
+            } catch {
+              // Fallback cleanly to already-fetched 1m intraday candles when available
+            }
+          }
+          if (chart15m.length < 8 && Array.isArray(row._intraday1mCandles) && row._intraday1mCandles.length >= 8) {
+            chart15m = row._intraday1mCandles;
+          }
+          row.smc = analyzeSmartMoneyConcepts({
+            intradayCandles: chart15m,
+            livePrice: row.ltp,
+            tradeDirection: row.direction,
+          });
+        })
+      );
+    }
+  }
+  for (const row of evaluated) {
+    if (Object.prototype.hasOwnProperty.call(row, '_intraday1mCandles')) {
+      delete row._intraday1mCandles;
     }
   }
 
@@ -1245,6 +1320,7 @@ async function finalizeAndPersistGannScan({
       if (rec) {
         endToEndTrack.push({
           ...rec,
+          ...(liveRow?.smc ? { smc: liveRow.smc } : {}),
           ...(meta.displayName ? { displayName: meta.displayName } : {}),
           ...(meta.contractSymbol ? { contractSymbol: meta.contractSymbol } : {}),
           ...(meta.scriptType ? { scriptType: meta.scriptType } : {}),
@@ -1256,6 +1332,7 @@ async function finalizeAndPersistGannScan({
       if (rec) {
         endToEndTrack.push({
           ...rec,
+          ...(liveRow?.smc ? { smc: liveRow.smc } : {}),
           ...(meta.displayName ? { displayName: meta.displayName } : {}),
           ...(meta.contractSymbol ? { contractSymbol: meta.contractSymbol } : {}),
           ...(meta.scriptType ? { scriptType: meta.scriptType } : {}),

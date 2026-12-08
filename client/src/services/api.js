@@ -216,17 +216,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ manualSell, manualBuy }),
     }),
-  getNiftyHedge: ({ indicatorInterval = 15, manualSell, manualBuy } = {}) => {
+  getNiftyHedge: ({ indicatorInterval = 15 } = {}) => {
     const params = new URLSearchParams({
       indicatorInterval: String(indicatorInterval),
       _: String(Date.now()),
     });
-    if (manualSell !== undefined && manualSell !== '') {
-      params.set('manualSell', String(manualSell));
-    }
-    if (manualBuy !== undefined && manualBuy !== '') {
-      params.set('manualBuy', String(manualBuy));
-    }
     return apiFetch(`/api/bias/hedge?${params.toString()}`);
   },
   getStrategyBuilderChain: (symbol = 'NIFTY', expiry = '') =>
@@ -297,6 +291,17 @@ export const api = {
     apiFetch(
       `/api/my-view?force=${force ? 'true' : 'false'}&indicatorInterval=${indicatorInterval}&_=${Date.now()}`
     ),
+  getExclusiveNifty: ({ force = false, tolerancePct = 0.002, days = 5 } = {}) =>
+    apiFetch(
+      `/api/exclusive-nifty?force=${force ? 'true' : 'false'}&tolerancePct=${encodeURIComponent(
+        tolerancePct
+      )}&days=${encodeURIComponent(days)}&_=${Date.now()}`
+    ),
+  resetExclusiveNifty: ({ tolerancePct = 0.002, days = 5 } = {}) =>
+    apiFetch('/api/exclusive-nifty/reset', {
+      method: 'POST',
+      body: JSON.stringify({ tolerancePct, days }),
+    }),
   getTipsReport: ({ date = '', refresh = false } = {}) => {
     const params = new URLSearchParams({
       refresh: refresh ? 'true' : 'false',

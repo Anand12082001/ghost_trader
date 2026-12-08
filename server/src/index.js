@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { config } from './config/env.js';
 import { createClientAuthService } from './services/clientAuthService.js';
+import { startExclusiveNiftyScheduler } from './services/exclusiveNiftyService.js';
 import { exchangeAccessToken } from './services/growwClient.js';
 import { startGannAutoScheduler } from './services/gannSq9Service.js';
 import { startDailyHistoryScheduler } from './services/historyService.js';
@@ -67,6 +68,12 @@ momentumMonitor.start();
 const gannScheduler = startGannAutoScheduler({
   getAccessToken: () => sessionStore.getAccessToken(),
   startupDelayMs: 12_000,
+  intervalMs: 120_000,
+});
+
+startExclusiveNiftyScheduler({
+  getAccessToken: () => sessionStore.getAccessToken(),
+  startupDelayMs: 32_000,
   intervalMs: 120_000,
 });
 

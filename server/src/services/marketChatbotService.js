@@ -1136,7 +1136,6 @@ function buildMarketOverviewResponse({ biasData, oiData, historyRecords, isGreet
   const nb = biasData?.niftyBias || { buyPct: 0, sellPct: 0, dominant: 'NEUTRAL', leadPct: 0 };
   const ind = biasData?.weights?.indicators || {};
   const excelW = biasData?.weights?.excel || {};
-  const manualW = biasData?.weights?.manual || {};
   const indices = oiData?.indices || [];
 
   const indexSummaries = indices.map((i) => ({
@@ -1163,7 +1162,7 @@ function buildMarketOverviewResponse({ biasData, oiData, historyRecords, isGreet
   }
 
   lines.push(
-    `• Weighted NIFTY Bias: ${nb.dominant} (${nb.sellPct}% SELL vs ${nb.buyPct}% BUY · Excel ${excelW.sellPct ?? 0}%/${excelW.buyPct ?? 0}% + Indicators ${ind.sellPct ?? 0}%/${ind.buyPct ?? 0}% + Manual ${manualW.sellPct ?? 0}%/${manualW.buyPct ?? 0}%).`
+    `• Weighted NIFTY Bias: ${nb.dominant} (${nb.sellPct}% SELL vs ${nb.buyPct}% BUY · Excel ${excelW.sellPct ?? 0}%/${excelW.buyPct ?? 0}% + Indicators ${ind.sellPct ?? 0}%/${ind.buyPct ?? 0}%).`
   );
 
   if (biasData?.breakdown) {
