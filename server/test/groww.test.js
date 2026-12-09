@@ -5454,7 +5454,7 @@ test('51. Exclusive Nifty scans 1H Gann Sq 9 (Spot + Future), enforces ₹70–�
     spotCandles1h: spot1h,
     spotCandles15m: spot15m,
     spotCandlesDaily: spotDaily,
-    spotLivePrice: 25860,
+    spotLivePrice: 25745,
     futCandles1h: fut1h,
     futContractSymbol: 'NIFTY26DECFUT',
     futExpiry: '2026-12-29',
@@ -5473,6 +5473,32 @@ test('51. Exclusive Nifty scans 1H Gann Sq 9 (Spot + Future), enforces ₹70–�
   }
 
   // 3) Full Express HTTP route test: GET /api/exclusive-nifty & POST /api/exclusive-nifty/reset
+  const { getIstClock } = await import('../src/services/historyService.js');
+  const httpAnchorDay = new Date();
+  while (!getIstClock(httpAnchorDay).isWeekday) {
+    httpAnchorDay.setUTCDate(httpAnchorDay.getUTCDate() - 1);
+  }
+  const httpDateKey = getIstClock(httpAnchorDay).dateKey;
+  const httpTBase = Math.floor(Date.parse(`${httpDateKey}T03:45:00Z`) / 1000);
+  const httpSpot1h = [
+    [httpTBase, 25720, 25790, 25705, 25780, 0],
+    [httpTBase + 3600, 25782, Number((exactResR0 - 0.19).toFixed(2)), 25740, 25750, 0],
+    [httpTBase + 7200, 25750, 25775, 25710, 25735, 0],
+  ];
+  const httpFut1h = [
+    [httpTBase, 25810, 25860, 25805, 25830, 550000],
+    [httpTBase + 3600, 25828, 25865, Number((exactSupS0 + 0.11).toFixed(2)), 25855, 680000],
+    [httpTBase + 7200, 25855, 25920, 25845, 25905, 720000],
+  ];
+  const httpSpot15m = Array.from({ length: 40 }, (_, idx) => {
+    const close = 25700 + idx * 4;
+    return [httpTBase - (40 - idx) * 900, close - 3, close + 6, close - 5, close, 0];
+  });
+  const httpSpotDaily = Array.from({ length: 15 }, (_, idx) => {
+    const close = 25400 + idx * 30;
+    return [httpTBase - (15 - idx) * 86400, close - 20, close + 35, close - 30, close, 0];
+  });
+
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-exclusive-nifty-'));
   const exclusiveFile = path.join(tmpDir, 'exclusive-nifty.json');
 
@@ -5491,17 +5517,17 @@ test('51. Exclusive Nifty scans 1H Gann Sq 9 (Spot + Future), enforces ₹70–�
       });
     }
     if (s.includes('/segment/CASH/NIFTY')) {
-      return makeJson({ candles: spot1h });
+      return makeJson({ candles: httpSpot1h });
     }
     if (s.includes('/chart/exchange/NSE/segment/FNO/NIFTY26DECFUT')) {
-      return makeJson({ candles: fut1h });
+      return makeJson({ candles: httpFut1h });
     }
     if (s.includes('/tr_live_prices/exchange/NSE/segment/FNO/NIFTY26DECFUT')) {
       return makeJson({ ltp: 25905, close: 25800, open: 25810, high: 25920, low: 25800, openInterest: 185000 });
     }
     if (s.includes('scanner.tradingview.com')) {
       return makeJson({
-        data: [{ s: 'NSE:NIFTY', d: ['NIFTY', 25860, 25720, 25870, 25705, 25710] }],
+        data: [{ s: 'NSE:NIFTY', d: ['NIFTY', 25745, 25720, 25795, 25705, 25710] }],
       });
     }
     if (s.includes('/option_chain_service/v1/option_chain/nifty')) {
@@ -5518,7 +5544,7 @@ test('51. Exclusive Nifty scans 1H Gann Sq 9 (Spot + Future), enforces ₹70–�
     }
     if (s.includes('INDIAVIX')) {
       return makeJson({
-        chart: { result: [{ meta: { regularMarketPrice: 14.2, previousClose: 14.5 }, timestamp: [tBase], indicators: { quote: [{ open: [14.5], high: [14.6], low: [14.1], close: [14.2], volume: [0] }] } }] },
+        chart: { result: [{ meta: { regularMarketPrice: 14.2, previousClose: 14.5 }, timestamp: [httpTBase], indicators: { quote: [{ open: [14.5], high: [14.6], low: [14.1], close: [14.2], volume: [0] }] } }] },
       });
     }
     if (s.includes('interval=1d')) {
@@ -5526,8 +5552,8 @@ test('51. Exclusive Nifty scans 1H Gann Sq 9 (Spot + Future), enforces ₹70–�
         chart: {
           result: [{
             meta: { regularMarketPrice: 25860, previousClose: 25710 },
-            timestamp: spotDaily.map((c) => c[0]),
-            indicators: { quote: [{ open: spotDaily.map((c) => c[1]), high: spotDaily.map((c) => c[2]), low: spotDaily.map((c) => c[3]), close: spotDaily.map((c) => c[4]), volume: spotDaily.map((c) => c[5]) }] },
+            timestamp: httpSpotDaily.map((c) => c[0]),
+            indicators: { quote: [{ open: httpSpotDaily.map((c) => c[1]), high: httpSpotDaily.map((c) => c[2]), low: httpSpotDaily.map((c) => c[3]), close: httpSpotDaily.map((c) => c[4]), volume: httpSpotDaily.map((c) => c[5]) }] },
           }],
         },
       });
@@ -5536,8 +5562,8 @@ test('51. Exclusive Nifty scans 1H Gann Sq 9 (Spot + Future), enforces ₹70–�
       chart: {
         result: [{
           meta: { regularMarketPrice: 25860, previousClose: 25710 },
-          timestamp: spot15m.map((c) => c[0]),
-          indicators: { quote: [{ open: spot15m.map((c) => c[1]), high: spot15m.map((c) => c[2]), low: spot15m.map((c) => c[3]), close: spot15m.map((c) => c[4]), volume: spot15m.map((c) => c[5]) }] },
+          timestamp: httpSpot15m.map((c) => c[0]),
+          indicators: { quote: [{ open: httpSpot15m.map((c) => c[1]), high: httpSpot15m.map((c) => c[2]), low: httpSpot15m.map((c) => c[3]), close: httpSpot15m.map((c) => c[4]), volume: httpSpot15m.map((c) => c[5]) }] },
         }],
       },
     });
@@ -5778,9 +5804,9 @@ test('53. Exclusive Nifty & My View accuracy filters enforce wick rejection, Dua
     spotLivePrice: 25915,
     futCandles1h: futBullDual1h,
     futLivePrice: 25932,
-    optionChain: { ...chainClear, expiry: '2026-12-10' },
+    optionChain: { ...chainClear, expiry: '2026-12-08' },
     tolerancePct: 0.002,
-    nowIso: '2026-12-10T08:55:00Z', // 14:25 IST on Expiry Day
+    nowIso: '2026-12-08T08:55:00Z', // 14:25 IST on Expiry Day
   });
   assert.equal(blockedExpiry.tips[0].eligibilityStatus, 'SESSION_WINDOW_BLOCKED');
 
@@ -6143,6 +6169,146 @@ test('54. SMC Indicator engine detects BOS/CHoCH, Order Blocks, FVG & Liquidity 
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('55. Exclusive Nifty strictly projects NO tips without an unbroken today Gann hit, excludes broken hits, maps Low->CE / High->PE, and attaches Generated Time & 1H Batch', async () => {
+  const { buildExclusiveNiftyAnalysis } = await import('../src/services/exclusiveNiftyService.js');
+  const { calculateGannSquareOf9 } = await import('../src/services/gannSq9Service.js');
+
+  const day1Open = Math.floor(Date.parse('2026-12-08T03:45:00Z') / 1000); // 09:15 IST Dec 8
+  const day2Open = Math.floor(Date.parse('2026-12-09T03:45:00Z') / 1000); // 09:15 IST Dec 9
+
+  const g25830 = calculateGannSquareOf9(25830, { includeGrid: false });
+  const exactSupS0 = g25830.sellEntry; // 25800.39
+  const g25780 = calculateGannSquareOf9(25780, { includeGrid: false });
+  const exactResR0 = g25780.buyEntry; // 25800.39
+
+  const chain = {
+    expiry: '2026-12-15',
+    lotSize: 65,
+    spotPrice: 25860,
+    pcr: 1.12,
+    oiSentiment: 'BULLISH',
+    levels: { support: 25700, resistance: 26100, maxPain: 25850 },
+    allStrikes: [{ strike: 25850, ceLtp: 95.5, ceOi: 220000, ceVol: 2500000, peLtp: 88.2, peOi: 210000, peVol: 2400000 }],
+  };
+  const m15 = Array.from({ length: 30 }, (_, i) => {
+    const c = 25800 + i * 3;
+    return [day2Open - (30 - i) * 900, c - 3, c + 5, c - 4, c, 120000];
+  });
+  const daily = Array.from({ length: 15 }, (_, i) => {
+    const c = 25450 + i * 30;
+    return [day2Open - (15 - i) * 86400, c - 20, c + 35, c - 25, c, 0];
+  });
+
+  // 1) Yesterday (Dec 8) hit existed + strong indicators, TODAY (Dec 9) has 0 hits -> NO tips projected & indicatorWatchSetup null
+  const day1HitOnlyCandles = [
+    [day1Open, 25810, 25845, 25805, 25830, 0],
+    [day1Open + 3600, 25828, 25860, Number((exactSupS0 + 0.1).toFixed(2)), 25855, 0], // Dec 8 kept LOW
+    [day2Open, 25870, 25930, 25860, 25915, 0],
+    [day2Open + 3600, 25915, 25960, 25895, 25940, 0], // Dec 9 no Gann match
+  ];
+  const noTodayHit = buildExclusiveNiftyAnalysis({
+    spotCandles1h: day1HitOnlyCandles,
+    spotCandles15m: m15,
+    spotCandlesDaily: daily,
+    spotLivePrice: 25940,
+    optionChain: chain,
+    tolerancePct: 0.002,
+    nowIso: '2026-12-09T05:30:00Z',
+  });
+  assert.equal(noTodayHit.tips.length, 0);
+  assert.equal(noTodayHit.gannSatisfiedForTips, false);
+  assert.equal(noTodayHit.indicatorWatchSetup, null);
+  assert.ok(noTodayHit.noTipReason.includes('no option tips projected'));
+  assert.ok(noTodayHit.notedHits.some((h) => h.dateKey === '2026-12-08'));
+
+  // 2) Today (Dec 9) Low hit happened in 10:15 candle, then later candle BROKE below kept Low -> excluded from tips!
+  const brokenTodayLowCandles = [
+    [day2Open, 25810, 25845, 25805, 25830, 0],
+    [day2Open + 3600, 25828, 25860, Number((exactSupS0 + 0.1).toFixed(2)), 25852, 0], // Matched Low ~25800.49
+    [day2Open + 7200, 25850, 25858, 25770, 25785, 0], // Broke below kept Low 25800.49
+  ];
+  const brokenToday = buildExclusiveNiftyAnalysis({
+    spotCandles1h: brokenTodayLowCandles,
+    spotCandles15m: m15,
+    spotCandlesDaily: daily,
+    spotLivePrice: 25785,
+    optionChain: chain,
+    tolerancePct: 0.002,
+    nowIso: '2026-12-09T06:00:00Z',
+  });
+  assert.equal(brokenToday.tips.length, 0);
+  assert.equal(brokenToday.todayBrokenCount, 1);
+  assert.equal(brokenToday.notedHits[0].status, 'KEPT_LOW_BROKEN');
+
+  // 3) Reconcile stale intrabar ledger hit if later price ran past kept extreme (High taken, then live broke higher)
+  const staleStoredHigh = [
+    {
+      id: `2026-12-09|NIFTY|${day2Open + 3600}|HIGH|R0`,
+      instrument: 'NIFTY',
+      dateKey: '2026-12-09',
+      matchType: 'HIGH_AT_RESISTANCE',
+      suggestedSide: 'PE',
+      prevCandleTs: day2Open,
+      prevClose: 25780,
+      nextCandleTs: day2Open + 3600,
+      keptExtreme: exactResR0,
+      keptBroken: false,
+      status: 'ACTIVE',
+      errPct: 0.0005,
+      matchedLevelId: 'R0',
+      matchedLevelName: 'Rec Buy Above (R0)',
+      matchedLevelPrice: exactResR0,
+    },
+  ];
+  const staleBrokenRes = buildExclusiveNiftyAnalysis({
+    spotCandles1h: [
+      [day2Open, 25720, 25790, 25705, 25780, 0],
+      [day2Open + 3600, 25782, 25845, 25775, 25838, 0], // Candle pushed far above exactResR0 (without hitting S0)
+    ],
+    spotCandles15m: m15,
+    spotCandlesDaily: daily,
+    spotLivePrice: 25842,
+    optionChain: chain,
+    storedLedger: staleStoredHigh,
+    nowIso: '2026-12-09T05:10:00Z',
+  });
+  assert.equal(staleBrokenRes.tips.length, 0);
+  assert.equal(staleBrokenRes.notedHits[0].status, 'KEPT_HIGH_BROKEN');
+
+  // 4) Low Taken (holding) -> CALL (CE) & High Taken (holding) -> PUT (PE) + Generated Time & 1H Batch metadata
+  const holdLowAndHigh = buildExclusiveNiftyAnalysis({
+    spotCandles1h: [
+      [day2Open, 25810, 25845, 25805, 25830, 0],
+      [day2Open + 3600, 25828, 25860, Number((exactSupS0 + 0.1).toFixed(2)), 25852, 0], // Low taken -> CE
+      [day2Open + 7200, 25852, 25895, 25830, 25885, 0],
+    ],
+    futCandles1h: [
+      [day2Open, 25720, 25790, 25705, 25780, 100000],
+      [day2Open + 3600, 25782, Number((exactResR0 - 0.12).toFixed(2)), 25740, 25748, 120000], // High taken -> PE
+      [day2Open + 7200, 25748, 25770, 25715, 25725, 110000],
+    ],
+    spotCandles15m: m15,
+    spotCandlesDaily: daily,
+    spotLivePrice: 25885,
+    futLivePrice: 25725,
+    optionChain: chain,
+    tolerancePct: 0.002,
+    nowIso: '2026-12-09T06:00:00Z',
+  });
+  assert.equal(holdLowAndHigh.tips.length, 2);
+  const lowCeTip = holdLowAndHigh.tips.find((t) => t.instrument === 'NIFTY');
+  const highPeTip = holdLowAndHigh.tips.find((t) => t.instrument === 'NIFTY FUT');
+  assert.equal(lowCeTip.optionType, 'CE');
+  assert.equal(lowCeTip.triggerDirectionRule, 'LOW TAKEN → CALL (CE)');
+  assert.ok(lowCeTip.generatedTimeIst.includes('IST'));
+  assert.ok(lowCeTip.candleBatchLabel.includes('–') && lowCeTip.candleBatchLabel.includes('IST'));
+  assert.equal(highPeTip.optionType, 'PE');
+  assert.equal(highPeTip.triggerDirectionRule, 'HIGH TAKEN → PUT (PE)');
+  assert.ok(highPeTip.generatedTimeIst.includes('IST'));
+  assert.ok(highPeTip.candleBatchLabel.includes('–') && highPeTip.candleBatchLabel.includes('IST'));
+});
+
 
 
 

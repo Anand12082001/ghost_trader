@@ -6,7 +6,6 @@ import {
   Clock,
   Crown,
   Filter,
-  Flame,
   Gauge,
   Grid3x3,
   Layers,
@@ -243,6 +242,7 @@ export default function ExclusiveNiftyPage() {
   const [days, setDays] = useState(5);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [auditTab, setAuditTab] = useState('noted');
+  const [showStrikePool, setShowStrikePool] = useState(false);
 
   const loadSnapshot = useCallback(
     async ({ force = false, tol = tolerancePct, lookbackDays = days } = {}) => {
@@ -407,10 +407,21 @@ export default function ExclusiveNiftyPage() {
               <Filter className="h-3.5 w-3.5" />
               Active Strategy Filters &amp; Trade Gatekeepers
             </span>
-            <span className="text-slate-400">
-              {data?.generatedAt ? `Synced ${formatDateTime(data.generatedAt)}` : 'Initializing scanner...'}
-              {data?.cachedSnapshot ? ' · Cached Snapshot' : ''}
-            </span>
+            <div className="flex flex-wrap items-center gap-2 text-slate-300">
+              {data?.activeCandleBatchLabel && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                  <Clock className="h-3 w-3" />
+                  1H Batch: {data.activeCandleBatchLabel}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                <Sparkles className="h-3 w-3" />
+                Generated:{' '}
+                {data?.generatedTimeIst ||
+                  (data?.generatedAt ? formatDateTime(data.generatedAt) : 'Initializing...')}
+                {data?.cachedSnapshot ? ' · Cached' : ''}
+              </span>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {(data?.filterRules || []).map((rule) => (
@@ -473,12 +484,22 @@ export default function ExclusiveNiftyPage() {
                 </div>
                 <p className="mt-0.5 text-xs text-slate-400">
                   Expiry: <b className="text-slate-200">{data?.optionsPool?.expiry || '—'}</b> · Lot Size:{' '}
-                  <b className="text-slate-200">{data?.optionsPool?.lotSize || 65}</b> · Driven by 1H Gann Noted Entries &amp; Technical Confluence
+                  <b className="text-slate-200">{data?.optionsPool?.lotSize || 65}</b> · Strictly projected only when a 1H Gann Sq 9 level from prior candle close is satisfied &amp; kept (Low→Call CE · High→Put PE)
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {data?.activeCandleBatchLabel && (
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 font-bold text-cyan-200">
+                    <Clock className="h-3.5 w-3.5" />
+                    Batch: {data.activeCandleBatchLabel}
+                  </span>
+                )}
+                <span className="rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-200">
+                  Generated: {data?.generatedTimeIst || (data?.generatedAt ? formatDateTime(data.generatedAt) : '—')}
+                </span>
                 <span className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1 font-bold text-amber-200">
-                  {data?.todayNotedCount ?? 0} Today 1H Hits · {notedHits.length} Total Noted
+                  {data?.activeHoldingHitsCount ?? tips.length} Holding 1H Tips ·{' '}
+                  {data?.todayBrokenCount ?? 0} Broken
                 </span>
               </div>
             </div>
@@ -491,6 +512,14 @@ export default function ExclusiveNiftyPage() {
                   const dirMeta = directionColors(tip.optionType);
                   const DirIcon = dirMeta.Icon;
                   const stMeta = statusBadgeMeta(tip.eligibilityStatus);
+                  const dirRuleLabel =
+                    tip.triggerDirectionRule ||
+                    (tip.optionType === 'CE' ? 'LOW TAKEN → CALL (CE)' : 'HIGH TAKEN → PUT (PE)');
+                  const genLabel =
+                    tip.generatedTimeIst ||
+                    (tip.generatedAt ? formatDateTime(tip.generatedAt) : data?.generatedTimeIst || '—');
+                  const batchLabel =
+                    tip.candleBatchLabel || trig?.candleBatchLabel || data?.activeCandleBatchLabel || '—';
                   return (
                     <div
                       key={tip.id}
@@ -503,7 +532,7 @@ export default function ExclusiveNiftyPage() {
                               className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-black uppercase ${dirMeta.pill}`}
                             >
                               <DirIcon className="h-3 w-3" />
-                              BUY {tip.optionType}
+                              {dirRuleLabel}
                             </span>
                             <span className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                               {tip.instrument} 1H
@@ -524,6 +553,15 @@ export default function ExclusiveNiftyPage() {
                                 {tip.setupGrade} · {tip.accuracyScorePct ?? 0}%
                               </span>
                             )}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                              <Clock className="h-3 w-3" />
+                              Generated Time: {genLabel}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-md border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200">
+                              1H Batch: {batchLabel}
+                            </span>
                           </div>
                           <h4 className="mt-2 text-base font-black text-white">
                             {opt ? opt.symbol : `NIFTY ${tip.optionType} (Outside ₹70–₹120)`}
@@ -645,38 +683,50 @@ export default function ExclusiveNiftyPage() {
               </div>
             ) : (
               <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 text-xs text-amber-100">
-                <div className="flex items-center gap-2 font-bold">
-                  <Clock className="h-4 w-4 text-amber-300" />
-                  <span>
-                    No exact 1-hour Gann Sq 9 High/Low hit within ≤ {tolerancePct}% in the current scan window.
-                  </span>
-                </div>
-                {data?.indicatorWatchSetup && (
-                  <p className="mt-1.5 text-slate-200">{data.indicatorWatchSetup.note}</p>
-                )}
-              </div>
-            )}
-
-            {/* Indicator Confluence Watch Card when awaiting Gann trigger */}
-            {data?.indicatorWatchSetup?.optionContract && (
-              <div className="mt-4 rounded-2xl border border-cyan-400/25 bg-cyan-500/8 p-3.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-extrabold text-cyan-200">
-                    <Flame className="h-4 w-4 text-amber-300" />
-                    Technical Indicator Readiness ({data.indicatorWatchSetup.optionType} Standby Pick inside ₹70–₹120)
+                  <div className="flex items-center gap-2 font-bold">
+                    <Clock className="h-4 w-4 shrink-0 text-amber-300" />
+                    <span>
+                      {data?.noTipReason ||
+                        `No Option Tips Projected — NIFTY Index & NIFTY Future have not kept a 1H Gann Sq 9 High/Low level within ≤ ${tolerancePct}% from the prior candle close today.`}
+                    </span>
                   </div>
-                  <span className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-black text-cyan-100">
-                    {data.indicatorWatchSetup.optionContract.symbol} @{' '}
-                    {formatINR(data.indicatorWatchSetup.optionContract.ltp)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-bold text-cyan-200">
+                      Checked: {data?.generatedTimeIst || '—'}
+                    </span>
+                    {data?.activeCandleBatchLabel && (
+                      <span className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-bold text-amber-200">
+                        1H Batch: {data.activeCandleBatchLabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-300">
-                  {data.indicatorWatchSetup.note}
+                <p className="mt-2 text-[11px] text-slate-300">
+                  Tips appear automatically only when a 1H Gann level holds: <b className="text-emerald-300">Low taken → CALL (CE)</b> ·{' '}
+                  <b className="text-rose-300">High taken → PUT (PE)</b> (₹70–₹120 current week). Broken levels are excluded from tips.
                 </p>
               </div>
             )}
 
-            {/* Eligible Current-Week CE & PE Pool (₹70 - ₹120 Only) */}
+            {/* Eligible Current-Week CE & PE Strikes (₹70 - ₹120 Reference Pool) */}
+            {tips.length === 0 ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/25 px-4 py-2.5 text-xs">
+                <span className="text-slate-400">
+                  Reference Option Chain Pool (₹70–₹120): <b className="text-emerald-300">{cePool.length} CE</b> &amp;{' '}
+                  <b className="text-rose-300">{pePool.length} PE</b> strikes available (no picks projected until Gann triggers).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowStrikePool((v) => !v)}
+                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-white/10"
+                >
+                  {showStrikePool ? 'Hide Chain Reference' : 'View Chain Reference'}
+                </button>
+              </div>
+            ) : null}
+
+            {(tips.length > 0 || showStrikePool) && (
             <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="rounded-2xl border border-emerald-400/25 bg-black/35 p-3.5">
                 <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-emerald-300">
@@ -692,7 +742,7 @@ export default function ExclusiveNiftyPage() {
                       >
                         <div className="flex items-center gap-2">
                           <span className="font-black text-white">{opt.strike} CE</span>
-                          {idx === 0 && (
+                          {tips.length > 0 && idx === 0 && (
                             <span className="rounded bg-emerald-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
                               TOP CE PICK
                             </span>
@@ -726,7 +776,7 @@ export default function ExclusiveNiftyPage() {
                       >
                         <div className="flex items-center gap-2">
                           <span className="font-black text-white">{opt.strike} PE</span>
-                          {idx === 0 && (
+                          {tips.length > 0 && idx === 0 && (
                             <span className="rounded bg-rose-400 px-1.5 py-0.5 text-[9px] font-black text-slate-950">
                               TOP PE PICK
                             </span>
@@ -746,6 +796,7 @@ export default function ExclusiveNiftyPage() {
                 )}
               </div>
             </div>
+            )}
           </section>
 
           {/* TECHNICAL INDICATORS & OI CONFLUENCE SCOREBOARD */}
@@ -877,6 +928,7 @@ export default function ExclusiveNiftyPage() {
                         <th className="py-2 pr-3">Before 1H Close</th>
                         <th className="py-2 pr-3">Gann Rec Value</th>
                         <th className="py-2 pr-3">Next 1H Candle H/L</th>
+                        <th className="py-2 pr-3">Generated Time &amp; Batch</th>
                         <th className="py-2 pr-3">Accuracy</th>
                         <th className="py-2 pr-3">Option Side</th>
                         <th className="py-2">Status</th>
@@ -906,6 +958,14 @@ export default function ExclusiveNiftyPage() {
                                 {formatINR(hit.actualExtremePrice)}
                               </div>
                               <div className="text-[10px] text-slate-400">{hit.nextCandleTimeIst}</div>
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="font-bold text-slate-200">
+                                {hit.generatedTimeIst || (hit.notedAt ? formatDateTime(hit.notedAt) : '—')}
+                              </div>
+                              <div className="text-[10px] text-fuchsia-300">
+                                {hit.candleBatchLabel || '—'}
+                              </div>
                             </td>
                             <td className="py-2.5 pr-3">
                               <div className="font-bold text-emerald-300">{hit.errPct}%</div>
@@ -960,6 +1020,11 @@ export default function ExclusiveNiftyPage() {
                           </td>
                           <td className="py-2.5 pr-3">
                             <div className="font-semibold text-slate-200">{tr.nextCandleTimeIst}</div>
+                            {tr.candleBatchLabel && (
+                              <div className="text-[10px] font-semibold text-fuchsia-300">
+                                Batch: {tr.candleBatchLabel}
+                              </div>
+                            )}
                             <div className="text-[10px] text-slate-400">
                               H {formatINR(tr.nextHigh)} · L {formatINR(tr.nextLow)} · C {formatINR(tr.nextClose)}
                             </div>

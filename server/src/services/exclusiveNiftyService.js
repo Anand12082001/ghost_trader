@@ -120,6 +120,30 @@ const IST_SHORT_LABEL_FMT = new Intl.DateTimeFormat('en-IN', {
   hour12: true,
 });
 
+const IST_TIME_ONLY_FMT = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: true,
+});
+
+function formatIstTimestampLabel(isoOrMs) {
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${IST_SHORT_LABEL_FMT.format(d)} IST`;
+}
+
+function formatHourlyBatchLabel(candleTsSec) {
+  const ts = Number(candleTsSec);
+  if (!Number.isFinite(ts) || ts <= 0) return '—';
+  const ist = getIstPartsFromSec(ts);
+  const minOfDay = ist.hour * 60 + ist.minute;
+  const durationMin = minOfDay >= 15 * 60 + 15 && minOfDay < 15 * 60 + 30 ? 15 : 60;
+  const startLabel = IST_TIME_ONLY_FMT.format(new Date(ts * 1000));
+  const endLabel = IST_TIME_ONLY_FMT.format(new Date((ts + durationMin * 60) * 1000));
+  return `${startLabel} – ${endLabel} IST`;
+}
+
 let lastExclusiveCache = { key: '', timestamp: 0, payload: null };
 let cachedNiftyNearFuture = { expiresAt: 0, contract: null };
 const inFlightScans = new Map();
@@ -327,6 +351,7 @@ export function scanHourlyGannTransitions({
       nextCandleTs: next[0],
       nextCandleTimeIst: nextIst.label,
       nextDateKey: nextIst.dateKey,
+      candleBatchLabel: formatHourlyBatchLabel(next[0]),
       nextOpen: round2(next[1]),
       nextHigh,
       nextLow,
@@ -367,7 +392,8 @@ export function scanHourlyGannTransitions({
         dateKey: nextIst.dateKey,
         matchType: 'HIGH_AT_RESISTANCE',
         suggestedSide: 'PE',
-        signalLabel: 'SELL / Bearish PE',
+        signalLabel: 'HIGH TAKEN → PUT (PE)',
+        candleBatchLabel: formatHourlyBatchLabel(next[0]),
         prevCandleTs: prev[0],
         prevCandleTimeIst: prevIst.label,
         prevClose,
@@ -425,7 +451,8 @@ export function scanHourlyGannTransitions({
         dateKey: nextIst.dateKey,
         matchType: 'LOW_AT_SUPPORT',
         suggestedSide: 'CE',
-        signalLabel: 'BUY / Bullish CE',
+        signalLabel: 'LOW TAKEN → CALL (CE)',
+        candleBatchLabel: formatHourlyBatchLabel(next[0]),
         prevCandleTs: prev[0],
         prevCandleTimeIst: prevIst.label,
         prevClose,
@@ -471,6 +498,9 @@ export function scanHourlyGannTransitions({
     contractSymbol,
     candleCount: normalized.length,
     livePrice: liveAnchor,
+    latestCandleTs: currentBar[0],
+    latestCandleDateKey: currentBarIst.dateKey,
+    activeCandleBatchLabel: formatHourlyBatchLabel(currentBar[0]),
     latestSetup: latestTransition,
     liveCandleGannPreview: {
       candleTimeIst: currentBarIst.label,
@@ -669,7 +699,8 @@ export function buildExclusiveNiftyAnalysis({
   storedLedger = [],
   nowIso = new Date().toISOString(),
 } = {}) {
-  const todayDateKey = getIstClock(new Date(nowIso)).dateKey;
+  const nowClock = getIstClock(new Date(nowIso));
+  const todayDateKey = nowClock.dateKey;
 
   const spotEffectivePrice = round2(
     spotLivePrice || (spotCandles1h.length ? spotCandles1h[spotCandles1h.length - 1][4] : 0)
@@ -678,12 +709,15 @@ export function buildExclusiveNiftyAnalysis({
     futLivePrice || (futCandles1h.length ? futCandles1h[futCandles1h.length - 1][4] : 0)
   );
 
+  const spotNormalized1h = normalizeHourlyCandles(spotCandles1h);
+  const futNormalized1h = normalizeHourlyCandles(futCandles1h);
+
   // 1) Scan both NIFTY Index & NIFTY Future across every 1-hour candle
   const spotScan = scanHourlyGannTransitions({
     instrument: 'NIFTY',
     displayName: 'NIFTY 50 Index',
     contractSymbol: 'NIFTY',
-    candles: spotCandles1h,
+    candles: spotNormalized1h,
     liveLtp: spotEffectivePrice,
     tolerancePct,
   });
@@ -692,22 +726,63 @@ export function buildExclusiveNiftyAnalysis({
     instrument: 'NIFTY FUT',
     displayName: 'NIFTY Near Future',
     contractSymbol: futContractSymbol,
-    candles: futCandles1h,
+    candles: futNormalized1h,
     liveLtp: futEffectivePrice,
     tolerancePct,
   });
 
-  // Merge freshly computed 1H hits with persisted ledger (deduped by id, updating live status)
+  // Merge freshly computed 1H hits with persisted ledger (deduped by id, reconciling live H/L breaks)
+  const freshById = new Map();
+  for (const fresh of [...spotScan.notedHits, ...futScan.notedHits]) {
+    freshById.set(fresh.id, fresh);
+  }
   const mergedById = new Map();
   for (const prev of Array.isArray(storedLedger) ? storedLedger : []) {
-    if (prev?.id) mergedById.set(prev.id, { ...prev });
+    if (!prev?.id) continue;
+    const copy = { ...prev };
+    // If an earlier intrabar or prior hit dropped out of fresh hits, verify whether later price broke its kept extreme
+    if (!freshById.has(copy.id) && !copy.keptBroken) {
+      const candlesForInst = copy.instrument === 'NIFTY FUT' ? futNormalized1h : spotNormalized1h;
+      const liveForInst = copy.instrument === 'NIFTY FUT' ? futEffectivePrice : spotEffectivePrice;
+      const relevantBars = candlesForInst.filter((c) => Number(c[0]) >= Number(copy.nextCandleTs || 0));
+      const keptExtreme = Number(copy.keptExtreme || 0);
+      if (copy.matchType === 'HIGH_AT_RESISTANCE' && keptExtreme > 0) {
+        const maxHighSeen = Math.max(
+          ...relevantBars.map((c) => Number(c[2])),
+          Number(liveForInst || 0)
+        );
+        if (maxHighSeen > keptExtreme) {
+          copy.keptBroken = true;
+          copy.status = 'KEPT_HIGH_BROKEN';
+        }
+      } else if (copy.matchType === 'LOW_AT_SUPPORT' && keptExtreme > 0) {
+        const lowCandidates = relevantBars.map((c) => Number(c[3]));
+        if (liveForInst > 0) lowCandidates.push(Number(liveForInst));
+        const minLowSeen = lowCandidates.length ? Math.min(...lowCandidates) : keptExtreme;
+        if (minLowSeen < keptExtreme) {
+          copy.keptBroken = true;
+          copy.status = 'KEPT_LOW_BROKEN';
+        }
+      }
+    }
+    if (!copy.candleBatchLabel && copy.nextCandleTs) {
+      copy.candleBatchLabel = formatHourlyBatchLabel(copy.nextCandleTs);
+    }
+    if (!copy.generatedTimeIst) {
+      copy.generatedTimeIst = formatIstTimestampLabel(copy.generatedAt || copy.notedAt || nowIso);
+    }
+    mergedById.set(copy.id, copy);
   }
-  for (const fresh of [...spotScan.notedHits, ...futScan.notedHits]) {
+  for (const fresh of freshById.values()) {
     const existing = mergedById.get(fresh.id);
+    const firstNotedAt = existing?.generatedAt || existing?.notedAt || nowIso;
     mergedById.set(fresh.id, {
       ...(existing || {}),
       ...fresh,
-      notedAt: existing?.notedAt || nowIso,
+      notedAt: firstNotedAt,
+      generatedAt: firstNotedAt,
+      generatedTimeIst: existing?.generatedTimeIst || formatIstTimestampLabel(firstNotedAt),
+      candleBatchLabel: fresh.candleBatchLabel || formatHourlyBatchLabel(fresh.nextCandleTs),
       lastUpdatedAt: nowIso,
     });
   }
@@ -780,17 +855,23 @@ export function buildExclusiveNiftyAnalysis({
   // 3) Current-Week NIFTY Option Selection strictly in ₹70 – ₹120 & Session Window Filter
   const optionsPool = selectExclusiveNiftyOptions(optionChain);
   const sessionWindow = evaluateSessionWindowFilter({ nowIso, expiry: optionsPool.expiry });
-  const ceTipPlanBase = buildOptionTipPlan(optionsPool.recommendedCe);
-  const peTipPlanBase = buildOptionTipPlan(optionsPool.recommendedPe);
 
   const callWall = Number(optionChain?.levels?.resistance ?? 0);
   const putWall = Number(optionChain?.levels?.support ?? 0);
 
-  // 4) Build Actionable NIFTY Option Tips with 6-Gate Pro Accuracy Filters
-  const todayNoted = allNotedHits.filter((h) => h.dateKey === todayDateKey);
-  const activeOrRecentHits = (todayNoted.length > 0 ? todayNoted : allNotedHits).slice(0, 8);
+  // 4) Strict Gate: ONLY project option tips when TODAY has an unbroken 1H Gann Sq 9 hit on NIFTY or NIFTY FUT
+  const latestCandleDateKey =
+    [spotScan.latestCandleDateKey, futScan.latestCandleDateKey].filter(Boolean).sort().pop() || '';
+  const activeSessionDateKey = nowClock.isWeekday ? todayDateKey : latestCandleDateKey || todayDateKey;
+  const todayNoted = allNotedHits.filter((h) => h.dateKey === activeSessionDateKey);
+  const activeTodayHits = todayNoted
+    .filter((h) => !h.keptBroken && !String(h.status || '').includes('BROKEN'))
+    .slice(0, 8);
+  const todayBrokenCount = todayNoted.filter(
+    (h) => h.keptBroken || String(h.status || '').includes('BROKEN')
+  ).length;
 
-  const tips = activeOrRecentHits.map((hit) => {
+  const tips = activeTodayHits.map((hit) => {
     const isBullish = hit.suggestedSide === 'CE';
     const rawPoolPick = isBullish ? optionsPool.recommendedCe : optionsPool.recommendedPe;
     const optionPlan = rawPoolPick
@@ -910,11 +991,21 @@ export function buildExclusiveNiftyAnalysis({
               ? 'CONFIRMED_PRO_TIP'
               : 'GANN_ENTRY_WATCH';
 
+    const generatedAt = hit.generatedAt || hit.notedAt || nowIso;
+    const generatedTimeIst = hit.generatedTimeIst || formatIstTimestampLabel(generatedAt);
+    const candleBatchLabel = hit.candleBatchLabel || formatHourlyBatchLabel(hit.nextCandleTs);
+
     return {
       id: `tip|${hit.id}`,
       sourceType: 'GANN_1H_CONCEPT',
       instrument: hit.instrument,
       dateKey: hit.dateKey,
+      generatedAt,
+      generatedTimeIst,
+      candleBatchLabel,
+      triggerDirectionRule: isBullish ? 'LOW TAKEN → CALL (CE)' : 'HIGH TAKEN → PUT (PE)',
+      gannLevelSatisfied: true,
+      gannLevelKept: true,
       direction: isBullish ? 'BUY' : 'SELL',
       optionType: hit.suggestedSide,
       optionContract: optionPlan,
@@ -941,6 +1032,7 @@ export function buildExclusiveNiftyAnalysis({
         prevCandleTimeIst: hit.prevCandleTimeIst,
         prevClose: hit.prevClose,
         nextCandleTimeIst: hit.nextCandleTimeIst,
+        candleBatchLabel,
         actualExtremePrice: hit.actualExtremePrice,
         diffPts: hit.diffPts,
         errPct: hit.errPct,
@@ -961,43 +1053,59 @@ export function buildExclusiveNiftyAnalysis({
       },
       eligibilityStatus,
       summary: optionPlan
-        ? `[${setupGrade} · ${accuracyScorePct}%] ${hit.instrument} 1H ${hit.nextCandleTimeIst} matched ${hit.matchedLevelName} (${hit.matchedLevelPrice}) -> BUY ${optionPlan.symbol} @ ₹${optionPlan.entryPrice} (SL ₹${optionPlan.stopLoss}, T1 ₹${optionPlan.target1}, T2 ₹${optionPlan.target2} · Gann SL ${hit.gannStopLoss})`
-        : `${hit.instrument} 1H Gann ${hit.suggestedSide} trigger noted (${hit.matchedLevelName}), awaiting a NIFTY current-week ${hit.suggestedSide} strike in ₹70–₹120.`,
+        ? `[${setupGrade} · ${accuracyScorePct}%] ${
+            isBullish ? 'LOW TAKEN → CALL (CE)' : 'HIGH TAKEN → PUT (PE)'
+          } | ${hit.instrument} ${candleBatchLabel} matched ${hit.matchedLevelName} (${
+            hit.matchedLevelPrice
+          }) -> BUY ${optionPlan.symbol} @ ₹${optionPlan.entryPrice} (SL ₹${
+            optionPlan.stopLoss
+          }, T1 ₹${optionPlan.target1}, T2 ₹${optionPlan.target2} · Gann SL ${
+            hit.gannStopLoss
+          }) · Generated ${generatedTimeIst}`
+        : `${hit.instrument} 1H Gann ${
+            isBullish ? 'LOW TAKEN → CE' : 'HIGH TAKEN → PE'
+          } trigger noted (${hit.matchedLevelName} · ${candleBatchLabel}), awaiting a NIFTY current-week ${
+            hit.suggestedSide
+          } strike in ₹70–₹120.`,
     };
   });
 
-  // Fallback technical indicator watchlist card when today has 0 exact Gann hits yet
-  let indicatorWatchSetup = null;
-  if (technicalDirection !== 'NEUTRAL') {
-    const watchSide = technicalDirection === 'BULLISH' ? 'CE' : 'PE';
-    const watchPlan = watchSide === 'CE' ? ceTipPlanBase : peTipPlanBase;
-    indicatorWatchSetup = {
-      sourceType: 'TECHNICAL_CONFLUENCE_ONLY',
-      direction: technicalDirection === 'BULLISH' ? 'BUY' : 'SELL',
-      optionType: watchSide,
-      optionContract: watchPlan,
-      h1Score: `${indicators1h.buyCount}B / ${indicators1h.sellCount}S`,
-      m15Score: `${indicators15m.buyCount}B / ${indicators15m.sellCount}S`,
-      futBias: futIndicators1h.bias,
-      oiSentiment: optionChain?.oiSentiment || 'NEUTRAL',
-      pcr: optionChain?.pcr ?? null,
-      note: watchPlan
-        ? `Indicators favor ${technicalDirection} (${watchSide} Candidate: ${watchPlan.symbol} @ ₹${watchPlan.ltp}). Waiting for next exact 1H Gann Square of 9 High/Low entry to fire confirmed Exclusive Nifty Tip.`
-        : `Indicators favor ${technicalDirection} (${watchSide}), no current-week strike currently inside ₹70–₹120.`,
-    };
-  }
+  // Never project standby option tips when no kept 1H Gann recommendation level exists today
+  const indicatorWatchSetup = null;
+  const activeCandleBatchLabel =
+    spotScan.activeCandleBatchLabel || futScan.activeCandleBatchLabel || '—';
+  const noTipReason =
+    tips.length > 0
+      ? null
+      : todayBrokenCount > 0
+        ? `${todayBrokenCount} 1H Gann hit(s) today broke the kept High/Low level — no option tips projected.`
+        : 'NIFTY Index & NIFTY Future have not kept a 1H Gann recommendation level from the previous candle close today — no option tips projected.';
 
   return {
     generatedAt: nowIso,
-    generatedTimeIst: getIstPartsFromSec(Math.floor(Date.parse(nowIso) / 1000)).label,
+    generatedTimeIst: formatIstTimestampLabel(nowIso),
+    activeCandleBatchLabel,
     todayDateKey,
+    activeSessionDateKey,
     tolerancePct,
     sessionWindow,
+    gannSatisfiedForTips: tips.length > 0,
+    todayBrokenCount,
+    noTipReason,
     premiumRange: {
       min: EXCLUSIVE_OPTION_MIN_PREMIUM,
       max: EXCLUSIVE_OPTION_MAX_PREMIUM,
     },
     filterRules: [
+      {
+        id: 'strict_gann_kept_gate',
+        label: 'No Tip Unless 1H Gann Level Kept (Low→CE · High→PE)',
+        active: true,
+        detail:
+          tips.length > 0
+            ? `${tips.length} active unbroken tip(s) · Batch ${activeCandleBatchLabel}`
+            : 'Standing by — awaiting kept 1H Gann level',
+      },
       {
         id: 'current_week_expiry',
         label: 'NIFTY Current Week Expiry Only',
@@ -1088,6 +1196,7 @@ export function buildExclusiveNiftyAnalysis({
     indicatorWatchSetup,
     notedHits: allNotedHits,
     todayNotedCount: todayNoted.length,
+    activeHoldingHitsCount: activeTodayHits.length,
   };
 }
 
@@ -1189,12 +1298,20 @@ export async function getExclusiveNiftySnapshot({
   const allowCache = fetchImpl === fetch;
   const marketOpen = Boolean(isMarketOpenFn());
   const cacheKey = `${cleanTol}:${cleanDays}:${dataFile}`;
+  const nowClock = getIstClock(new Date());
+  const cachedIsFreshSession = (cached) =>
+    Boolean(
+      cached &&
+        'gannSatisfiedForTips' in cached &&
+        (!nowClock.isWeekday || cached.todayDateKey === nowClock.dateKey)
+    );
 
   if (
     allowCache &&
     !force &&
     lastExclusiveCache.payload &&
     lastExclusiveCache.key === cacheKey &&
+    cachedIsFreshSession(lastExclusiveCache.payload) &&
     (!marketOpen || Date.now() - lastExclusiveCache.timestamp < EXCLUSIVE_CACHE_TTL_MS)
   ) {
     return {
@@ -1210,7 +1327,13 @@ export async function getExclusiveNiftySnapshot({
   const job = (async () => {
     const ledgerDoc = await readLedgerStore(dataFile, storeImpl);
 
-    if (!force && !marketOpen && ledgerDoc?.lastPayload && ledgerDoc.lastPayload.tolerancePct === cleanTol) {
+    if (
+      !force &&
+      !marketOpen &&
+      ledgerDoc?.lastPayload &&
+      ledgerDoc.lastPayload.tolerancePct === cleanTol &&
+      cachedIsFreshSession(ledgerDoc.lastPayload)
+    ) {
       const next = { ...ledgerDoc.lastPayload, marketClosed: true, cachedSnapshot: true };
       if (allowCache) {
         lastExclusiveCache = { key: cacheKey, timestamp: Date.now(), payload: next };
