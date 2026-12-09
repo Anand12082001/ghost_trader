@@ -6,6 +6,7 @@
 
 [build.environment]
   NODE_VERSION = "20"
+  VITE_API_BASE_URL = "https://ghost-trader-official.onrender.com"
 
 # Single Page Application routing fallback (keep direct links & reloads working)
 [[redirects]]

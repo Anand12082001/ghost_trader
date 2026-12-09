@@ -3261,13 +3261,13 @@ test('33. strict Google Mail OTP refuses signup when Gmail SMTP is unconfigured 
 test('34. deployment config normalizes multi-origin CORS lists and cross-site HTTPS cookies', () => {
   assert.deepEqual(
     parseAllowedOrigins('https://ghost-trader.netlify.app/, http://localhost:5173/ , ', [
-      'https://ghost-trader-2.onrender.com/',
+      'https://ghost-trader-official.onrender.com/',
       'https://ghost-trader.netlify.app',
     ]),
     [
       'https://ghost-trader.netlify.app',
       'http://localhost:5173',
-      'https://ghost-trader-2.onrender.com',
+      'https://ghost-trader-official.onrender.com',
     ]
   );
 
