@@ -188,7 +188,7 @@ export default function App() {
     try {
       const [clientRes, status, wl, biasRes] = await Promise.all([
         api.getClientAuthStatus().catch(() => ({ authenticated: false, user: null })),
-        api.getAuthStatus(),
+        api.getAuthStatus().catch(() => ({ connected: false })),
         api.getWatchlist().catch(() => ({ items: [] })),
         api.getBias(false).catch(() => null),
       ]);
@@ -965,8 +965,28 @@ export default function App() {
         )}
 
         {errorMsg && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
-            {errorMsg}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{errorMsg}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => loadData(false)}
+                className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/30"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => setErrorMsg('')}
+                aria-label="Dismiss error"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-white/15 bg-black/30 text-slate-300 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
 

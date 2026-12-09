@@ -45,14 +45,30 @@ async function apiFetch(url, options = {}) {
   };
 
   let res;
-  const maxAttempts = options.retryOnNetworkError === false ? 1 : 2;
+  const methodUpper = String(fetchOptions.method || 'GET').toUpperCase();
+  const isIdempotentRead = methodUpper === 'GET' || methodUpper === 'HEAD';
+  const maxAttempts =
+    options.retryOnNetworkError === false
+      ? 1
+      : isIdempotentRead
+        ? 3
+        : 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       res = await fetch(targetUrl, fetchOptions);
+      if (
+        (res.status === 502 || res.status === 503 || res.status === 504) &&
+        isIdempotentRead &&
+        options.retryOnGatewayError !== false &&
+        attempt < maxAttempts
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1200));
+        continue;
+      }
       break;
     } catch (networkErr) {
       if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
         continue;
       }
       const hostHint =
@@ -74,7 +90,11 @@ async function apiFetch(url, options = {}) {
         window.dispatchEvent(new CustomEvent('gt:client-auth-required', { detail: data }));
       }
     }
-    const err = new Error(data?.message || `HTTP ${res.status}`);
+    const friendlyGatewayMsg =
+      !data?.message && (res.status === 502 || res.status === 503 || res.status === 504)
+        ? `Ghost Trader backend is restarting or temporarily unavailable (HTTP ${res.status}). Please retry in a few seconds.`
+        : '';
+    const err = new Error(data?.message || friendlyGatewayMsg || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = data?.code;
     err.data = data;
