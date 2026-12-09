@@ -569,13 +569,13 @@ export function buildNiftyHedgeStrategy({
  */
 export async function getNiftyHedgingSuggestion({
   accessToken = '',
-  indicatorInterval = 15,
+  indicatorInterval = 5,
   dataFile = config.sheet.dataFile,
   liveFile = path.join(path.dirname(dataFile), 'live-bias-snapshot.json'),
   historyFile = path.join(path.dirname(dataFile), 'bias-history.json'),
   fetchImpl = fetch,
 } = {}) {
-  const intv = Number(indicatorInterval) === 5 ? 5 : 15;
+  const intv = Number(indicatorInterval) === 15 ? 15 : 5;
   const niftyOiCfg = OI_INDEX_CONFIGS.find((c) => c.symbol === 'NIFTY');
 
   const [biasSettled, candlesSettled, vixSettled, ocSettled] = await Promise.allSettled([

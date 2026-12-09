@@ -8,13 +8,13 @@ import { isNseMarketOpen, upsertDailyHistory } from './historyService.js';
 import {
   fetchGrowwPublicBatchOhlc,
   fetchIndiaVix,
+  fetchNiftyFutureVolumeCandles,
   fetchNiftyIndicatorCandles,
   fetchPublicBatchOhlc,
   fetchTradingViewTickers,
 } from './publicMarketFeed.js';
 import {
   evaluateNifty10Indicators,
-  evaluateVixIndicator,
 } from './technicalIndicators.js';
 
 const LIVE_BIAS_CACHE_TTL_MS = 10_000;
@@ -334,10 +334,10 @@ async function fetchPublicUniverseAccurateOhlc(symbols = [], fetchImpl = fetch) 
 
 async function fetchNiftyCandlesWithGrowwFallback({
   accessToken,
-  indicatorInterval = 15,
+  indicatorInterval = 5,
   fetchImpl,
 }) {
-  const intv = Number(indicatorInterval) === 5 ? 5 : 15;
+  const intv = Number(indicatorInterval) === 15 ? 15 : 5;
   if (accessToken) {
     try {
       const now = new Date();
@@ -348,7 +348,7 @@ async function fetchNiftyCandlesWithGrowwFallback({
         ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
           d.getMinutes()
         ).padStart(2, '0')}:00`;
-      const [intradayRes, dailyRes] = await Promise.all([
+      const [intradayRes, hourlyRes, dailyRes, volumeCandles] = await Promise.all([
         fetchHistoricalCandles(
           accessToken,
           {
@@ -369,10 +369,23 @@ async function fetchNiftyCandlesWithGrowwFallback({
             tradingSymbol: 'NIFTY',
             startTime: fmt(start30d),
             endTime: fmt(now),
+            intervalInMinutes: 60,
+          },
+          fetchImpl
+        ).catch(() => null),
+        fetchHistoricalCandles(
+          accessToken,
+          {
+            exchange: 'NSE',
+            segment: 'CASH',
+            tradingSymbol: 'NIFTY',
+            startTime: fmt(start30d),
+            endTime: fmt(now),
             intervalInMinutes: 1440,
           },
           fetchImpl
         ).catch(() => null),
+        fetchNiftyFutureVolumeCandles(intv, fetchImpl).catch(() => []),
       ]);
 
       const intradayCandles = intradayRes?.payload?.candles || [];
@@ -380,7 +393,9 @@ async function fetchNiftyCandlesWithGrowwFallback({
         return {
           source: 'groww_api',
           intradayCandles,
+          hourlyCandles: hourlyRes?.payload?.candles || [],
           dailyCandles: dailyRes?.payload?.candles || [],
+          volumeCandles: Array.isArray(volumeCandles) ? volumeCandles : [],
           livePrice: Number(intradayCandles[intradayCandles.length - 1][4]),
           timeframeLabel: `${intv}m`,
         };
@@ -400,13 +415,13 @@ async function fetchNiftyCandlesWithGrowwFallback({
 /**
  * Computes weighted NIFTY BIAS locally:
  *   50% Excel 50-stock NIFTY Bias (raw / 2)
- * + 50% 10 live NIFTY 50 technical indicators (5% each)
+ * + 50% 10 live NIFTY 50 technical indicators (weighted 7.5% / 5% / 2.5%, net -50..+50)
  */
 export async function getBuySellBias({
   refresh = true,
   force = false,
   accessToken = '',
-  indicatorInterval = 15,
+  indicatorInterval = 5,
   dataFile = config.sheet.dataFile,
   liveFile = path.join(path.dirname(dataFile), 'live-bias-snapshot.json'),
   historyFile = path.join(path.dirname(dataFile), 'bias-history.json'),
@@ -414,7 +429,7 @@ export async function getBuySellBias({
   fetchImpl = fetch,
   isMarketOpenFn = isNseMarketOpen,
 } = {}) {
-  const intv = Number(indicatorInterval) === 5 ? 5 : 15;
+  const intv = Number(indicatorInterval) === 15 ? 15 : 5;
   const cacheKey = `${accessToken ? 'auth' : 'anon'}:${symbols.length}:${intv}`;
   const allowMemCache = fetchImpl === fetch;
   const marketOpen = Boolean(isMarketOpenFn());
@@ -505,6 +520,8 @@ export async function getBuySellBias({
     indicatorsResult = {
       ...evaluateNifty10Indicators({
         intradayCandles: cData.intradayCandles,
+        volumeCandles: cData.volumeCandles || [],
+        hourlyCandles: cData.hourlyCandles || [],
         dailyCandles: cData.dailyCandles,
         livePrice: cData.livePrice,
         vix: vixData,
@@ -514,24 +531,10 @@ export async function getBuySellBias({
     };
   } else {
     const savedLive = await loadSavedSheetData(liveFile);
-    indicatorsResult = savedLive?.weights?.indicators || evaluateNifty10Indicators({});
-    if (Array.isArray(indicatorsResult.items) && indicatorsResult.items.some((i) => i.id === 'atr')) {
-      const upgradedItems = indicatorsResult.items.map((i) =>
-        i.id === 'atr' ? evaluateVixIndicator(vixData) : i
-      );
-      const buyCount = upgradedItems.filter((i) => i.signal === 'BUY').length;
-      const sellCount = upgradedItems.filter((i) => i.signal === 'SELL').length;
-      const neutralCount = upgradedItems.filter((i) => i.signal === 'NEUTRAL').length;
-      indicatorsResult = {
-        ...indicatorsResult,
-        items: upgradedItems,
-        buyCount,
-        sellCount,
-        neutralCount,
-        buyPct: buyCount * 5,
-        sellPct: sellCount * 5,
-      };
-    }
+    indicatorsResult =
+      savedLive?.weights?.indicators?.schemaVersion === 2
+        ? savedLive.weights.indicators
+        : evaluateNifty10Indicators({ vix: vixData, timeframeLabel: `${intv}m` });
   }
 
   const weighted = composeWeightedNiftyBias({

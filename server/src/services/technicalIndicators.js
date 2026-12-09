@@ -349,7 +349,19 @@ export function evaluateVixIndicator(vix = null) {
 /**
  * Evaluates all 10 requested NIFTY indicators (5% weightage each = 50% max total).
  */
-export function evaluateNifty10Indicators({
+export {
+  calcAdxSeries,
+  calcVwapSeries,
+  evaluateNoTradeFilters,
+} from './nifty10IndicatorEngine.js';
+import { evaluateNifty10DashboardIndicators } from './nifty10IndicatorEngine.js';
+
+export function evaluateNifty10Indicators(params = {}) {
+  return evaluateNifty10DashboardIndicators(params);
+}
+
+// Superseded by nifty10IndicatorEngine.js
+function _legacyEvaluateNifty10Indicators({
   intradayCandles = [],
   dailyCandles = [],
   livePrice = null,

@@ -416,54 +416,215 @@ test('calculateExcelNiftyBias matches all 50 saved Excel sheet rows with 0 misma
   assert.equal(calc.breakdown.buyStoploss, saved.data.summary.entries.buyStoploss);
 });
 
-test('evaluateNifty10Indicators computes all 10 indicators (with EMA Crossover & Gann Box) and composeWeightedNiftyBias aligns 50%+50%', async () => {
-  const { calcGannBox } = await import('../src/services/technicalIndicators.js');
-  const baseTs = Math.floor(Date.parse('2026-11-26T04:00:00Z') / 1000);
-  const candles = [];
-  for (let i = 0; i < 140; i++) {
-    const ts = i < 70 ? baseTs + i * 900 : baseTs + 86400 + (i - 70) * 900;
-    const close = 25000 + i * 4 + i * i * 0.04;
-    candles.push([ts, close - 2, close + 4, close - 4, close, 10000 + i * 10]);
+test('13. evaluateNifty10Indicators computes the 10 5m weighted indicators, -50..+50 scoring, Data unavailable guards, and all 5 No-Trade Filters', async () => {
+  const { calcGannBox, calcAdxSeries } = await import('../src/services/technicalIndicators.js');
+
+  // Construct 5m candles across 2 trading days (2026-12-08 & 2026-12-09 IST) ending 10:15 IST
+  // 2026-12-09 09:15 IST = 03:45 UTC; 10:15 IST = 04:45 UTC
+  const day1Open = Math.floor(Date.parse('2026-12-08T03:45:00Z') / 1000);
+  const day2Open = Math.floor(Date.parse('2026-12-09T03:45:00Z') / 1000);
+  const candles5m = [];
+  for (let i = 0; i < 40; i += 1) {
+    const c = 25000 + i * 2;
+    candles5m.push([day1Open + i * 300, c - 3, c + 4, c - 5, c, 100000]);
   }
-  const latestClose = candles[candles.length - 1][4];
+  for (let i = 0; i <= 12; i += 1) {
+    // 09:15, 09:20, 09:25 Opening Range stays around 25100..25120, then moderate steady breakout up to 25165 (without pushing RSI > 75 if slight pullbacks)
+    const wiggle = i % 3 === 1 ? -1.5 : 4.5;
+    const prevC = candles5m[candles5m.length - 1][4];
+    const open = i < 3 ? 25105 : prevC;
+    const close = i < 3 ? 25108 + i * 2 : Number((open + wiggle).toFixed(2));
+    const vol = i === 12 ? 240000 : 100000;
+    candles5m.push([
+      day2Open + i * 300,
+      open,
+      Math.max(open, close) + 4,
+      Math.min(open, close) - 3,
+      close,
+      vol,
+    ]);
+  }
+  const latestClose = candles5m[candles5m.length - 1][4];
+
+  // Construct 65 hourly candles with crisp uptrend (price > EMA20 > EMA50)
+  const hStart = day1Open - 70 * 3600;
+  const hourlyCandles = [];
+  for (let i = 0; i < 65; i += 1) {
+    const c = 24700 + i * 7;
+    hourlyCandles.push([hStart + i * 3600, c - 4, c + 6, c - 6, c, 500000]);
+  }
+
+  // Completed previous day (2026-12-08) daily bar strictly below latestClose (outside CPR & > PDH)
   const dailyCandles = [
-    [baseTs, 24980, 25360, 24970, 25345, 500000],
-    [candles[candles.length - 1][0], 25350, latestClose + 15, 25340, latestClose, 600000],
+    [day1Open, 24980, 25120, 24960, 25060, 500000],
+    [day2Open, 25100, latestClose + 5, 25095, latestClose, 600000],
   ];
 
-  const box = calcGannBox(dailyCandles, candles);
+  const box = calcGannBox(dailyCandles, candles5m);
   assert.ok(box && box.high > box.low);
   assert.ok(box.level618 > box.level50 && box.level50 > box.level382);
 
+  const adxCheck = calcAdxSeries(candles5m, 14);
+  assert.ok(adxCheck && adxCheck.adx > 20 && adxCheck.plusDi > adxCheck.minusDi);
+
+  // Use 10:15 IST (04:45 UTC) on 2026-12-09 so session time filter is clear
   const ind = evaluateNifty10Indicators({
-    intradayCandles: candles,
+    intradayCandles: candles5m,
+    hourlyCandles,
     dailyCandles,
-    livePrice: latestClose,
-    vix: { value: 13.2, change: -0.45, changePct: -3.3, regime: 'LOW VOL (Calm)' },
-    timeframeLabel: '15m',
+    livePrice: latestClose + 30, // Well above OR high, CPR TC, PDH, and >0.1% from VWAP
+    vix: { value: 13.2, change: -0.45, changePct: -3.3 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
   });
 
   assert.equal(ind.items.length, 10);
-  assert.equal(ind.items.find((i) => i.id === 'vix')?.name, 'India VIX');
+  const weightSum = ind.items.reduce((s, i) => s + i.weightPct, 0);
+  assert.equal(weightSum, 50);
+  assert.equal(ind.items.find((i) => i.id === 'vwap')?.signal, 'BUY');
+  assert.equal(ind.items.find((i) => i.id === 'openingRange')?.signal, 'BUY');
+  assert.equal(ind.items.find((i) => i.id === 'adx14')?.signal, 'BUY');
+  assert.equal(ind.items.find((i) => i.id === 'volumeRatio')?.signal, 'BUY');
+  assert.equal(ind.items.find((i) => i.id === 'cpr')?.signal, 'BUY');
+  assert.equal(ind.items.find((i) => i.id === 'pdhPdl')?.signal, 'BUY');
+  assert.equal(ind.items.find((i) => i.id === 'htfEmaTrend')?.signal, 'BUY');
   assert.equal(ind.items.find((i) => i.id === 'vix')?.signal, 'BUY');
-  assert.equal(ind.items.find((i) => i.id === 'emaCrossover')?.signal, 'BUY');
-  assert.equal(ind.items.find((i) => i.id === 'gannBox')?.name, 'Gann Box');
-  assert.equal(ind.items.find((i) => i.id === 'gannBox')?.signal, 'BUY');
-  assert.equal(ind.items.some((i) => i.id === 'ema100' || i.id === 'ema30' || i.id === 'atr'), false);
-  assert.equal(ind.buyCount, 10);
-  assert.equal(ind.buyPct, 50);
-  assert.equal(ind.sellPct, 0);
+  assert.equal(ind.items.find((i) => i.id === 'atr14')?.isDirectional, false);
+  assert.equal(ind.items.find((i) => i.id === 'atr14')?.buyPct, 0);
+  assert.ok(ind.score >= 20, `expected bullish score >= 20, got ${ind.score}`);
+  assert.equal(ind.dashboardVerdict, 'LONG BIAS');
+  assert.equal(ind.noTradeFilters.active, false);
+  assert.equal(ind.verdict, 'LONG BIAS');
 
-  // Neutral inside Gann Box 0.382..0.618, Bearish below 0.382
-  const indInsideBox = evaluateNifty10Indicators({
-    intradayCandles: candles,
-    dailyCandles,
-    livePrice: box.level50,
-    vix: { value: 19.4, change: 0.65, changePct: 3.47, regime: 'ELEVATED VOL' },
-    timeframeLabel: '15m',
+  // Verify Overbought RSI (>= 75) flags NEUTRAL instead of BUY
+  const parabolic5m = Array.from({ length: 40 }, (_, i) => {
+    const c = 25000 + i * 18;
+    return [day2Open + i * 300, c - 10, c + 12, c - 10, c, 120000];
   });
-  assert.equal(indInsideBox.items.find((i) => i.id === 'vix')?.signal, 'SELL');
-  assert.equal(indInsideBox.items.find((i) => i.id === 'gannBox')?.signal, 'NEUTRAL');
+  const obInd = evaluateNifty10Indicators({
+    intradayCandles: parabolic5m,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: parabolic5m[parabolic5m.length - 1][4],
+    vix: { value: 19.4, change: 0.65, changePct: 3.47 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
+  });
+  assert.equal(obInd.items.find((i) => i.id === 'rsi14')?.signal, 'NEUTRAL');
+  assert.equal(obInd.items.find((i) => i.id === 'rsi14')?.meta?.overbought, true);
+  assert.equal(obInd.items.find((i) => i.id === 'vix')?.signal, 'SELL');
+
+  // Verify ATR LOW VOL (<70% avg) and HIGH VOL (>150% avg) remain non-directional (0 score impact)
+  const atrTransitionBars = [];
+  for (let i = 0; i < 42; i += 1) {
+    const c = 25000;
+    const spread = i < 25 ? 45 : 1;
+    atrTransitionBars.push([day2Open + i * 300, c, c + spread, c - spread, c + 0.2, 100000]);
+  }
+  const lowVolInd = evaluateNifty10Indicators({
+    intradayCandles: atrTransitionBars,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: 25020,
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
+  });
+  const atrLow = lowVolInd.items.find((i) => i.id === 'atr14');
+  assert.equal(atrLow?.signal, 'LOW VOL');
+  assert.equal(atrLow?.scoreContribution, 0);
+
+  const highVolBars = [];
+  for (let i = 0; i < 40; i += 1) {
+    const c = 25000;
+    const spread = i < 35 ? 4 : 45;
+    highVolBars.push([day2Open + i * 300, c, c + spread, c - spread, c + 2, 100000]);
+  }
+  const highVolInd = evaluateNifty10Indicators({
+    intradayCandles: highVolBars,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: 25020,
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
+  });
+  const atrHigh = highVolInd.items.find((i) => i.id === 'atr14');
+  assert.equal(atrHigh?.signal, 'HIGH VOL');
+  assert.equal(atrHigh?.scoreContribution, 0);
+
+  // Verify Missing Live Data outputs 'Data unavailable' instead of fake numbers
+  const emptyInd = evaluateNifty10Indicators({ timeframeLabel: '5m' });
+  assert.equal(emptyInd.score, 0);
+  assert.equal(emptyInd.items.find((i) => i.id === 'vwap')?.valueLabel, 'Data unavailable');
+  assert.equal(emptyInd.items.find((i) => i.id === 'volumeRatio')?.valueLabel, 'Data unavailable');
+  assert.equal(emptyInd.items.find((i) => i.id === 'vix')?.valueLabel, 'Data unavailable');
+
+  // Verify No-Trade Filters override verdict to 'WAIT':
+  // 1) Inside CPR
+  const cprMeta = ind.items.find((i) => i.id === 'cpr')?.meta;
+  const insideCprInd = evaluateNifty10Indicators({
+    intradayCandles: candles5m,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: cprMeta.pivot,
+    vix: { value: 13.2, change: -0.45, changePct: -3.3 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
+  });
+  assert.equal(insideCprInd.noTradeFilters.checks.insideCpr, true);
+  assert.equal(insideCprInd.verdict, 'WAIT');
+
+  // 2) Within 0.1% of VWAP chop zone
+  const vwapVal = ind.items.find((i) => i.id === 'vwap')?.meta?.vwap;
+  const vwapChopInd = evaluateNifty10Indicators({
+    intradayCandles: candles5m,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: vwapVal * 1.0004,
+    vix: { value: 13.2, change: -0.45, changePct: -3.3 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
+  });
+  assert.equal(vwapChopInd.noTradeFilters.checks.nearVwapChop, true);
+  assert.equal(vwapChopInd.verdict, 'WAIT');
+
+  // 3) Opening 09:15-09:30 IST forces Opening Range NEUTRAL & No-Trade WAIT
+  const openChaosInd = evaluateNifty10Indicators({
+    intradayCandles: candles5m,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: latestClose + 30,
+    vix: { value: 13.2, change: -0.45, changePct: -3.3 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T03:50:00.000Z', // 09:20 IST
+  });
+  assert.equal(openChaosInd.items.find((i) => i.id === 'openingRange')?.signal, 'NEUTRAL');
+  assert.equal(openChaosInd.noTradeFilters.checks.inOpeningChaos, true);
+  assert.equal(openChaosInd.verdict, 'WAIT');
+
+  // 4) Midday 11:30-13:30 IST & After 15:00 IST force No-Trade WAIT
+  const middayInd = evaluateNifty10Indicators({
+    intradayCandles: candles5m,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: latestClose + 30,
+    vix: { value: 13.2, change: -0.45, changePct: -3.3 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T06:45:00.000Z', // 12:15 IST
+  });
+  assert.equal(middayInd.noTradeFilters.checks.inMiddayChop, true);
+  assert.equal(middayInd.verdict, 'WAIT');
+
+  const lateInd = evaluateNifty10Indicators({
+    intradayCandles: candles5m,
+    hourlyCandles,
+    dailyCandles,
+    livePrice: latestClose + 30,
+    vix: { value: 13.2, change: -0.45, changePct: -3.3 },
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T09:40:00.000Z', // 15:10 IST
+  });
+  assert.equal(lateInd.noTradeFilters.checks.after1500, true);
+  assert.equal(lateInd.verdict, 'WAIT');
 
   const weighted = composeWeightedNiftyBias({
     excelRawBias: { sellPct: 36, buyPct: 34 },
@@ -476,7 +637,7 @@ test('evaluateNifty10Indicators computes all 10 indicators (with EMA Crossover &
   assert.equal(weighted.weights.excel.maxWeight, 50);
   assert.equal('manual' in weighted.weights, false);
   assert.equal(weighted.niftyBias.sellPct, 18);
-  assert.equal(weighted.niftyBias.buyPct, 67);
+  assert.equal(weighted.niftyBias.buyPct, Number((17 + ind.buyPct).toFixed(2)));
 });
 
 test('/api/bias computes weighted NIFTY BIAS locally via Groww API when authorized', async () => {
@@ -3537,29 +3698,62 @@ test('37. NIFTY 500 universe has 500 unique active tickers, indexGroup labels, a
   assert.equal(tvRows[1].prevClose, 10550);
 });
 
-test('38. EMA (30/100) Crossover & Gann Box evaluate bullish/bearish/neutral accurately and Final NIFTY Bias uses 50% Excel + 50% Indicators without manual weight', async () => {
-  // Downtrend bars => EMA 30 crosses below EMA 100 (SELL) and price below Gann Box 0.382 (SELL)
-  const baseTs = Math.floor(Date.parse('2026-12-01T04:00:00Z') / 1000);
+test('38. New 10 NIFTY 5m technical indicators evaluate bearish SHORT BIAS accurately and Final NIFTY Bias uses 50% Excel + 50% Indicators without manual weight', async () => {
+  const day1Open = Math.floor(Date.parse('2026-12-08T03:45:00Z') / 1000);
+  const day2Open = Math.floor(Date.parse('2026-12-09T03:45:00Z') / 1000);
   const bearCandles = [];
-  for (let i = 0; i < 140; i++) {
-    const ts = i < 70 ? baseTs + i * 900 : baseTs + 86400 + (i - 70) * 900;
-    const close = 26200 - i * 4 - i * i * 0.03;
-    bearCandles.push([ts, close + 2, close + 4, close - 4, close, 10000]);
+  for (let i = 0; i < 40; i += 1) {
+    const c = 26200 - i * 2;
+    bearCandles.push([day1Open + i * 300, c + 3, c + 5, c - 4, c, 100000]);
+  }
+  for (let i = 0; i <= 12; i += 1) {
+    const step = i % 3 === 1 ? 1.5 : -5;
+    const prevC = bearCandles[bearCandles.length - 1][4];
+    const open = i < 3 ? 26105 : prevC;
+    const close = i < 3 ? 26100 - i * 2 : Number((open + step).toFixed(2));
+    const vol = i === 12 ? 250000 : 100000;
+    bearCandles.push([
+      day2Open + i * 300,
+      open,
+      Math.max(open, close) + 3,
+      Math.min(open, close) - 4,
+      close,
+      vol,
+    ]);
   }
   const lastBear = bearCandles[bearCandles.length - 1][4];
+
+  const hStart = day1Open - 70 * 3600;
+  const hourlyBear = [];
+  for (let i = 0; i < 65; i += 1) {
+    const c = 26500 - i * 7;
+    hourlyBear.push([hStart + i * 3600, c + 4, c + 6, c - 6, c, 500000]);
+  }
+
   const dailyBear = [
-    [baseTs, 26100, 26300, 25900, 26000, 500000],
-    [baseTs + 86400, 26000, 26020, lastBear - 10, lastBear, 550000],
+    [day1Open, 26100, 26300, 26080, 26200, 550000],
+    [day2Open, 26090, 26120, lastBear - 35, lastBear - 30, 580000],
   ];
   const bearInd = evaluateNifty10Indicators({
     intradayCandles: bearCandles,
+    hourlyCandles: hourlyBear,
     dailyCandles: dailyBear,
-    livePrice: lastBear,
+    livePrice: lastBear - 30,
     vix: { value: 19.5, changePct: 2.5 },
-    timeframeLabel: '15m',
+    timeframeLabel: '5m',
+    nowIso: '2026-12-09T04:45:00.000Z',
   });
-  assert.equal(bearInd.items.find((i) => i.id === 'emaCrossover')?.signal, 'SELL');
-  assert.equal(bearInd.items.find((i) => i.id === 'gannBox')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'vwap')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'openingRange')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'adx14')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'volumeRatio')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'cpr')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'pdhPdl')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'htfEmaTrend')?.signal, 'SELL');
+  assert.equal(bearInd.items.find((i) => i.id === 'vix')?.signal, 'SELL');
+  assert.ok(bearInd.score <= -20, `expected bearish score <= -20, got ${bearInd.score}`);
+  assert.equal(bearInd.dashboardVerdict, 'SHORT BIAS');
+  assert.equal(bearInd.verdict, 'SHORT BIAS');
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-bias-50-50-'));
   const dataFile = path.join(tmpDir, 'sheet-data.json');

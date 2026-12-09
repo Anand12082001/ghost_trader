@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Calculator,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   Scale,
   Search,
+  ShieldCheck,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -184,16 +186,46 @@ export function BiasGaugeMeter({ label, percentage, variant = 'buy', size = 'lg'
   );
 }
 
+function formatUpdatedIst(input) {
+  if (!input) return '—';
+  const date = typeof input === 'number' ? new Date(input < 1e12 ? input * 1000 : input) : new Date(input);
+  if (Number.isNaN(date.getTime())) return String(input);
+  const formatted = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+  return `${formatted} IST`;
+}
+
+function formatSignedValue(n, decimals = 1) {
+  const num = Number(n ?? 0);
+  if (!Number.isFinite(num)) return '0';
+  const fixed = Number(num.toFixed(decimals));
+  const text = Number.isInteger(fixed) ? String(fixed) : fixed.toFixed(decimals).replace(/\.0$/, '');
+  return `${fixed > 0 ? '+' : ''}${text}`;
+}
+
+function verdictBadgeClass(verdict) {
+  if (verdict === 'LONG BIAS') return 'border-emerald-500/45 bg-emerald-500/20 text-emerald-300';
+  if (verdict === 'SHORT BIAS') return 'border-rose-500/45 bg-rose-500/20 text-rose-300';
+  if (verdict === 'WAIT') return 'border-amber-500/45 bg-amber-500/20 text-amber-200';
+  return 'border-slate-600/60 bg-slate-800/70 text-slate-300';
+}
+
 function signalBadgeClass(signal) {
-  if (signal === 'SELL TARGET' || signal === 'SELL')
+  if (signal === 'SELL TARGET' || signal === 'SELL' || signal === 'SHORT BIAS')
     return 'border-rose-500/40 bg-rose-500/20 text-rose-300';
   if (signal === 'SELL STOPLOSS') return 'border-rose-500/30 bg-rose-950/50 text-rose-200';
-  if (signal === 'BUY TARGET' || signal === 'BUY')
+  if (signal === 'BUY TARGET' || signal === 'BUY' || signal === 'LONG BIAS')
     return 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300';
   if (signal === 'BUY STOPLOSS') return 'border-emerald-500/30 bg-emerald-950/50 text-emerald-200';
+  if (signal === 'LOW VOL') return 'border-sky-500/40 bg-sky-500/15 text-sky-300';
+  if (signal === 'HIGH VOL') return 'border-amber-500/40 bg-amber-500/15 text-amber-300';
+  if (signal === 'WAIT') return 'border-amber-400/40 bg-amber-500/15 text-amber-200';
   if (signal === 'GAP UP') return 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300';
   if (signal === 'GAP DOWN') return 'border-amber-500/35 bg-amber-500/15 text-amber-300';
-  return 'border-slate-700 bg-slate-800/60 text-slate-400';
+  return 'border-slate-600/60 bg-slate-800/70 text-slate-300';
 }
 
 function NiftyBiasCard({ biasData, source }) {
@@ -251,11 +283,42 @@ export default function BuySellBiasSection({
   const [syncing, setSyncing] = useState(false);
   const [autoSync, setAutoSync] = useState(true);
   const marketOpen = useNseMarketOpen();
-  const [indicatorInterval, setIndicatorInterval] = useState(15);
+  const [indicatorInterval, setIndicatorInterval] = useState(5);
   const [showTable, setShowTable] = useState(false);
   const [filterType, setFilterType] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [otherScoreInput, setOtherScoreInput] = useState(() => {
+    try {
+      return window.localStorage.getItem('gt_other_setups_score') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const upgradedSchemaRef = useRef(false);
+
+  const handleOtherScoreChange = (rawVal) => {
+    const cleaned = String(rawVal ?? '').replace(/[^\d.-]/g, '');
+    if (cleaned === '' || cleaned === '-' || cleaned === '.' || cleaned === '-.') {
+      setOtherScoreInput(cleaned);
+      try {
+        window.localStorage.setItem('gt_other_setups_score', cleaned);
+      } catch {
+        // ignore storage restrictions
+      }
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(-50, Math.min(50, parsed));
+    const nextStr = String(clamped);
+    setOtherScoreInput(nextStr);
+    try {
+      window.localStorage.setItem('gt_other_setups_score', nextStr);
+    } catch {
+      // ignore storage restrictions
+    }
+  };
 
   const applyServerBias = useCallback(
     (data) => {
@@ -272,6 +335,15 @@ export default function BuySellBiasSection({
       try {
         const data = await api.getBias(refresh, intv);
         applyServerBias(data);
+        if (
+          !upgradedSchemaRef.current &&
+          data?.weights?.indicators &&
+          data.weights.indicators.schemaVersion !== 2
+        ) {
+          upgradedSchemaRef.current = true;
+          const fresh = await api.syncBias(intv).catch(() => null);
+          if (fresh) applyServerBias(fresh);
+        }
       } catch (err) {
         setErrorMsg(err.message || 'Unable to compute NIFTY Bias.');
       } finally {
@@ -304,7 +376,7 @@ export default function BuySellBiasSection({
       if (document.visibilityState === 'visible') {
         loadBias(true, indicatorInterval);
       }
-    }, 15_000);
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [autoSync, compact, indicatorInterval, loadBias, marketOpen]);
 
@@ -426,7 +498,7 @@ export default function BuySellBiasSection({
               <>
                 <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
                 <Pause className="h-3 w-3" />
-                Auto (15s)
+                Auto (60s)
               </>
             ) : (
               <>
@@ -535,12 +607,12 @@ export default function BuySellBiasSection({
                   2. 10 NIFTY Indicators
                 </span>
                 <span className="rounded-full border border-blue-400/30 bg-blue-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300">
-                  Max 50% Weight (5% ea)
+                  Max 50% Weight
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-slate-400">
                 NIFTY CMP: <strong className="text-white">{formatINR(indW?.livePrice)}</strong> ·{' '}
-                {indW?.timeframe || '15m'} ({indW?.candleCount || 0} bars)
+                {indW?.timeframe || '5m'} ({indW?.candleCount || 0} bars)
               </p>
 
               <div className="mt-4 grid grid-cols-2 gap-3 text-center">
@@ -567,61 +639,274 @@ export default function BuySellBiasSection({
           </div>
 
           {/* 10 LIVE TECHNICAL INDICATORS SCORECARD */}
-          {Array.isArray(indW?.items) && indW.items.length > 0 && (
-            <section className="glass-panel mx-auto max-w-6xl rounded-2xl p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-cyan-400 text-white">
-                    <Activity className="h-4 w-4" />
+          {Array.isArray(indW?.items) && indW.items.length > 0 && (() => {
+            const dashScore = Number(
+              indW.score ?? Number((Number(indW.buyPct || 0) - Number(indW.sellPct || 0)).toFixed(2))
+            );
+            const dashScorePct = Number(indW.scorePct ?? Number(((dashScore / 50) * 100).toFixed(2)));
+            const hasOtherScore =
+              otherScoreInput.trim() !== '' &&
+              otherScoreInput.trim() !== '-' &&
+              otherScoreInput.trim() !== '.' &&
+              otherScoreInput.trim() !== '-.' &&
+              Number.isFinite(Number(otherScoreInput));
+            const otherScore = hasOtherScore
+              ? Math.max(-50, Math.min(50, Number(otherScoreInput)))
+              : 0;
+            const combinedScore = Number((dashScore + otherScore).toFixed(2));
+            const rawDashVerdict =
+              indW.dashboardVerdict ||
+              (dashScore >= 20 ? 'LONG BIAS' : dashScore <= -20 ? 'SHORT BIAS' : 'NO TRADE / WAIT');
+            const rawCombinedVerdict =
+              combinedScore >= 40
+                ? 'LONG BIAS'
+                : combinedScore <= -40
+                  ? 'SHORT BIAS'
+                  : 'NO TRADE / WAIT';
+            const ntf = indW.noTradeFilters || { active: false, reasons: [], checks: {} };
+            const noTradeActive = Boolean(ntf.active);
+            const effectiveDashVerdict = noTradeActive ? 'WAIT' : rawDashVerdict;
+            const effectiveCombinedVerdict = noTradeActive ? 'WAIT' : rawCombinedVerdict;
+            const filterChips = [
+              { key: 'adx', label: 'ADX ≥ 20', blocked: Boolean(ntf.checks?.adxBelow20) },
+              { key: 'cpr', label: 'Outside CPR', blocked: Boolean(ntf.checks?.insideCpr) },
+              { key: 'vwap', label: 'VWAP > 0.1% away', blocked: Boolean(ntf.checks?.nearVwapChop) },
+              {
+                key: 'window',
+                label: 'Outside 9:15–9:30 / 11:30–13:30 IST',
+                blocked: Boolean(ntf.checks?.inOpeningChaos || ntf.checks?.inMiddayChop),
+              },
+              { key: 'eod', label: 'Before 15:00 IST', blocked: Boolean(ntf.checks?.after1500) },
+            ];
+
+            return (
+              <section className="glass-panel mx-auto max-w-6xl space-y-4 rounded-2xl p-5">
+                {/* Header Card */}
+                <div className="rounded-2xl border border-blue-400/20 bg-[#050a1c]/90 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-cyan-400 text-white">
+                        <Activity className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-white">
+                          10 Live NIFTY 50 Technical Indicators
+                        </h3>
+                        <p className="text-xs text-slate-400">
+                          {indW.timeframe || '5m'} candles · Auto-refresh every 60s · Non-redundant 50% weighted desk
+                        </p>
+                      </div>
+                    </div>
+                    <span className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-xs font-medium text-slate-300">
+                      Updated: {formatUpdatedIst(bias?.syncedAt || new Date())}
+                    </span>
                   </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">
-                      10 Live NIFTY 50 Technical Indicators (5% Weight Each)
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Auto-calculated from live {indW.timeframe} NIFTY candles · {indW.buyCount} BUY (
-                      {indW.buyPct}%) · {indW.sellCount} SELL ({indW.sellPct}%) · {indW.neutralCount}{' '}
-                      Neutral
-                    </p>
+
+                  {/* Header Score Bar + Manual Other Setups Score + Combined Score */}
+                  <div className="mt-4 grid gap-3 lg:grid-cols-12">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 lg:col-span-5">
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Dashboard score
+                        </div>
+                        <div className="mt-0.5 flex items-baseline gap-2">
+                          <span
+                            className={`text-xl font-extrabold tabular-nums ${
+                              dashScore > 0
+                                ? 'text-emerald-400'
+                                : dashScore < 0
+                                  ? 'text-rose-400'
+                                  : 'text-slate-200'
+                            }`}
+                          >
+                            {formatSignedValue(dashScore, 1)} / 50
+                          </span>
+                          <span className="text-xs font-semibold text-cyan-300 tabular-nums">
+                            ({formatSignedValue(dashScorePct, 1)}%)
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-slate-300 tabular-nums">
+                          {indW.buyCount} BUY / {indW.sellCount} SELL / {indW.neutralCount} NEUTRAL
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                          Dashboard Verdict
+                        </div>
+                        <span
+                          className={`mt-1 inline-block rounded-full border px-3 py-0.5 text-xs font-extrabold ${verdictBadgeClass(
+                            effectiveDashVerdict
+                          )}`}
+                        >
+                          {effectiveDashVerdict}
+                        </span>
+                        {noTradeActive && (
+                          <div className="mt-1 text-[10px] text-slate-500">
+                            Raw: {rawDashVerdict}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 lg:col-span-3">
+                      <label htmlFor="other-setups-score" className="block w-full">
+                        <span className="block text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Other setups score (-50 to +50)
+                        </span>
+                        <input
+                          id="other-setups-score"
+                          type="number"
+                          min={-50}
+                          max={50}
+                          step="0.5"
+                          placeholder="e.g. 25 or -15"
+                          value={otherScoreInput}
+                          onChange={(e) => handleOtherScoreChange(e.target.value)}
+                          className="mt-1.5 w-full rounded-lg border border-blue-500/30 bg-[#040714] px-3 py-1.5 font-mono text-sm font-bold text-cyan-300 placeholder:text-slate-600 focus:border-cyan-400 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 lg:col-span-4">
+                      <div>
+                        <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                          Combined score (-100 to +100)
+                        </div>
+                        <div className="mt-0.5 text-xl font-extrabold text-white tabular-nums">
+                          {hasOtherScore ? (
+                            <span
+                              className={
+                                combinedScore > 0
+                                  ? 'text-emerald-400'
+                                  : combinedScore < 0
+                                    ? 'text-rose-400'
+                                    : 'text-slate-200'
+                              }
+                            >
+                              {formatSignedValue(combinedScore, 1)} / 100
+                            </span>
+                          ) : (
+                            <span className="text-sm font-medium text-slate-500">
+                              Enter other setups score
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-400">
+                          {hasOtherScore
+                            ? `${formatSignedValue(dashScore, 1)} dashboard + ${formatSignedValue(
+                                otherScore,
+                                1
+                              )} other`
+                            : '≥ +40 LONG BIAS · ≤ -40 SHORT BIAS'}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                          Combined Verdict
+                        </div>
+                        <span
+                          className={`mt-1 inline-block rounded-full border px-3 py-0.5 text-xs font-extrabold ${verdictBadgeClass(
+                            hasOtherScore ? effectiveCombinedVerdict : 'NEUTRAL'
+                          )}`}
+                        >
+                          {hasOtherScore ? effectiveCombinedVerdict : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* No-Trade Filters Banner & Status Pills */}
+                  <div
+                    className={`mt-3 rounded-xl border px-3.5 py-2.5 ${
+                      noTradeActive
+                        ? 'border-amber-500/45 bg-amber-950/30'
+                        : 'border-emerald-500/25 bg-emerald-950/15'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold">
+                        {noTradeActive ? (
+                          <>
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                            <span className="text-amber-200">
+                              NO-TRADE FILTER ACTIVE (Verdict overridden to WAIT):{' '}
+                              <span className="font-semibold text-amber-100">
+                                {ntf.reasons.join(' · ')}
+                              </span>
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                            <span className="text-emerald-300">
+                              NO-TRADE FILTERS CLEAR ({ntf.istTimeLabel || 'IST'}) — Verdict active
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {filterChips.map((chip) => (
+                          <span
+                            key={chip.key}
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                              chip.blocked
+                                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300/90'
+                            }`}
+                          >
+                            {chip.blocked ? '✕' : '✓'} {chip.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
-                {bias?.syncedAt && (
-                  <span className="text-xs text-slate-400">
-                    Updated: {formatDateTime(bias.syncedAt)}
-                  </span>
-                )}
-              </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                {indW.items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-blue-400/15 bg-[#050a1c]/85 p-3.5 transition hover:border-blue-400/35"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{item.name}</span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${signalBadgeClass(
-                          item.signal
-                        )}`}
+                {/* 5x2 Grid of Indicator Cards */}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {indW.items.map((item) => {
+                    const isMissing = item.valueLabel === 'Data unavailable';
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col justify-between rounded-xl border border-blue-400/15 bg-[#050a1c]/85 p-3.5 transition hover:border-blue-400/35"
                       >
-                        {item.signal}
-                      </span>
-                    </div>
-                    <div className="mt-2 font-mono text-sm font-extrabold text-cyan-300 tabular-nums">
-                      {item.valueLabel}
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                      <span>{item.ruleSummary}</span>
-                      <span className="font-semibold text-slate-300">
-                        {item.signal === 'NEUTRAL' ? '0%' : '+5%'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-bold leading-snug text-white">
+                              {item.name}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${signalBadgeClass(
+                                item.signal
+                              )}`}
+                            >
+                              {item.signal}
+                            </span>
+                          </div>
+                          <div
+                            className={`mt-2 font-mono text-sm font-extrabold tabular-nums ${
+                              isMissing ? 'text-amber-300/80' : 'text-cyan-300'
+                            }`}
+                          >
+                            {item.valueLabel}
+                          </div>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[10px] text-slate-400">
+                          <span className="truncate" title={item.ruleSummary}>
+                            {item.ruleSummary}
+                          </span>
+                          <span className="shrink-0 font-mono font-bold text-slate-300">
+                            {item.weightPct ?? 5}%
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })()}
 
           {/* NIFTY OPTION HEDGING STRATEGY */}
           <NiftyHedgePanel

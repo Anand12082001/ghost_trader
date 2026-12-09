@@ -858,7 +858,7 @@ export function createGrowwRouter({
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const refresh = req.query.refresh !== 'false';
       const force = req.query.force === 'true';
-      const indicatorInterval = Number(req.query.indicatorInterval || 15);
+      const indicatorInterval = Number(req.query.indicatorInterval || 5);
       const bias = await getBuySellBias({
         refresh,
         force,
@@ -883,7 +883,7 @@ export function createGrowwRouter({
         });
         return res.json(redactManualBiasForViewer(extractBuySellBias(snapshot, 'live_sheet')));
       }
-      const indicatorInterval = Number(req.body?.indicatorInterval || req.query.indicatorInterval || 15);
+      const indicatorInterval = Number(req.body?.indicatorInterval || req.query.indicatorInterval || 5);
       const bias = await getBuySellBias({
         refresh: true,
         force: true,
@@ -911,7 +911,7 @@ export function createGrowwRouter({
   router.get('/bias/hedge', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const indicatorInterval = Number(req.query.indicatorInterval || 15);
+      const indicatorInterval = Number(req.query.indicatorInterval || 5);
       const data = await getNiftyHedgingSuggestion({
         accessToken: store.getAccessToken(),
         indicatorInterval,
@@ -1207,7 +1207,7 @@ export function createGrowwRouter({
         (sheetOptions.dataFile
           ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'bias-history.json')
           : DEFAULT_HISTORY_FILE);
-      const indicatorInterval = Number(req.body?.indicatorInterval || 15);
+      const indicatorInterval = Number(req.body?.indicatorInterval || 5);
       const fresh = await getBuySellBias({
         refresh: true,
         force: true,

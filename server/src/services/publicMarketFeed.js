@@ -561,15 +561,52 @@ export async function fetchPublicBatchOhlc(symbols = [], fetchImpl = fetch, chun
   return allStocks;
 }
 
-export async function fetchNiftyIndicatorCandles(intervalMinutes = 15, fetchImpl = fetch) {
-  const intvStr = Number(intervalMinutes) === 5 ? '5m' : '15m';
-  const [intradayRes, dailyRes] = await Promise.all([
+export async function fetchNiftyFutureVolumeCandles(intervalMinutes = 5, fetchImpl = fetch) {
+  const fut = await searchGrowwNearFuture('NIFTY', fetchImpl).catch(() => null);
+  if (!fut?.contractSymbol) return [];
+  const intv = Number(intervalMinutes) === 15 ? 15 : 5;
+  const endMs = Date.now();
+  const startMs = endMs - 6 * 24 * 60 * 60 * 1000;
+  const url = `https://groww.in/v1/api/stocks_fo_data/v4/charting_service/chart/exchange/${encodeURIComponent(
+    fut.exchange || 'NSE'
+  )}/segment/FNO/${encodeURIComponent(
+    fut.contractSymbol
+  )}?endTimeInMillis=${endMs}&intervalInMinutes=${intv}&startTimeInMillis=${startMs}`;
+
+  const res = await fetchImpl(url, {
+    cache: 'no-store',
+    headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) return [];
+  const json = await res.json().catch(() => null);
+  const raw = Array.isArray(json?.candles) ? json.candles : [];
+  return raw
+    .map((c) => [
+      Number(c[0]) > 1e12 ? Math.floor(Number(c[0]) / 1000) : Math.floor(Number(c[0])),
+      Number(c[1]),
+      Number(c[2]),
+      Number(c[3]),
+      Number(c[4]),
+      Number(c[5] ?? 0) || 0,
+    ])
+    .filter((c) => Number.isFinite(c[0]) && Number.isFinite(c[4]) && c[4] > 0);
+}
+
+export async function fetchNiftyIndicatorCandles(intervalMinutes = 5, fetchImpl = fetch) {
+  const intv = Number(intervalMinutes) === 15 ? 15 : 5;
+  const intvStr = intv === 15 ? '15m' : '5m';
+  const [intradayRes, hourlyRes, dailyRes, futVolCandles] = await Promise.all([
     fetchYahooChartRaw('^NSEI', intvStr, '1mo', fetchImpl),
+    fetchYahooChartRaw('^NSEI', '60m', '3mo', fetchImpl).catch(() => null),
     fetchYahooChartRaw('^NSEI', '1d', '1mo', fetchImpl).catch(() => null),
+    fetchNiftyFutureVolumeCandles(intv, fetchImpl).catch(() => []),
   ]);
 
   const intradayCandles = extractCandlesFromYahooResult(intradayRes);
+  const hourlyCandles = hourlyRes ? extractCandlesFromYahooResult(hourlyRes) : [];
   const dailyCandles = dailyRes ? extractCandlesFromYahooResult(dailyRes) : [];
+  const volumeCandles = Array.isArray(futVolCandles) ? futVolCandles : [];
   const livePrice = Number(
     intradayRes?.meta?.regularMarketPrice ??
       (intradayCandles.length ? intradayCandles[intradayCandles.length - 1][4] : 0)
@@ -577,7 +614,9 @@ export async function fetchNiftyIndicatorCandles(intervalMinutes = 15, fetchImpl
 
   return {
     intradayCandles,
+    hourlyCandles,
     dailyCandles,
+    volumeCandles,
     livePrice,
     timeframeLabel: intvStr,
   };
