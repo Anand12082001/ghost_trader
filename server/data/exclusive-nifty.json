@@ -1,0 +1,3467 @@
+{
+  "updatedAt": "2026-12-09T05:54:10.006Z",
+  "notedHits": [
+    {
+      "id": "2026-12-04|NIFTY FUT|1796377500|HIGH|R0",
+      "instrument": "NIFTY FUT",
+      "displayName": "NIFTY Near Future",
+      "contractSymbol": "NIFTY26DECFUT",
+      "dateKey": "2026-12-04",
+      "matchType": "HIGH_AT_RESISTANCE",
+      "suggestedSide": "PE",
+      "signalLabel": "HIGH TAKEN → PUT (PE)",
+      "prevCandleTs": 1796373900,
+      "prevCandleTimeIst": "04 Dec, 02:15 pm IST",
+      "prevClose": 25880,
+      "nextCandleTs": 1796377500,
+      "nextCandleTimeIst": "04 Dec, 03:15 pm IST",
+      "candleHigh": 25881,
+      "candleLow": 25825.4,
+      "candleClose": 25830.8,
+      "matchedLevelId": "R0",
+      "matchedLevelName": "Rec Buy Above (R0)",
+      "matchedLevelPrice": 25880.77,
+      "actualExtremePrice": 25881,
+      "diffPts": 0.23,
+      "errPct": 0.0009,
+      "gannStopLoss": 25880.77,
+      "gannTargets": [
+        25813.29,
+        25773.13,
+        25733,
+        25692.9
+      ],
+      "keptExtreme": 25881,
+      "keptBroken": true,
+      "targetsHit": [
+        "T1"
+      ],
+      "status": "KEPT_HIGH_BROKEN",
+      "noteReason": "NIFTY FUT 1H (04 Dec, 03:15 pm IST) High 25881.00 matched Rec Buy Above (R0) 25880.77 (from prior 1H Close 25880.00, Err 0.0009%)",
+      "notedAt": "2026-12-08T08:41:04.806Z",
+      "lastUpdatedAt": "2026-12-09T05:54:10.006Z",
+      "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+      "generatedTimeIst": "08 Dec, 02:11 pm IST",
+      "candleOpen": 25881,
+      "wickPct": 0,
+      "closeRejected": true,
+      "wickRejectionConfirmed": false,
+      "generatedAt": "2026-12-08T08:41:04.806Z"
+    },
+    {
+      "id": "2026-12-04|NIFTY FUT|1796366700|LOW|S0",
+      "instrument": "NIFTY FUT",
+      "displayName": "NIFTY Near Future",
+      "contractSymbol": "NIFTY26DECFUT",
+      "dateKey": "2026-12-04",
+      "matchType": "LOW_AT_SUPPORT",
+      "suggestedSide": "CE",
+      "signalLabel": "LOW TAKEN → CALL (CE)",
+      "prevCandleTs": 1796363100,
+      "prevCandleTimeIst": "04 Dec, 11:15 am IST",
+      "prevClose": 25830,
+      "nextCandleTs": 1796366700,
+      "nextCandleTimeIst": "04 Dec, 12:15 pm IST",
+      "candleHigh": 25876.8,
+      "candleLow": 25800,
+      "candleClose": 25870,
+      "matchedLevelId": "S0",
+      "matchedLevelName": "Rec Sell Below (S0)",
+      "matchedLevelPrice": 25800.39,
+      "actualExtremePrice": 25800,
+      "diffPts": 0.39,
+      "errPct": 0.0015,
+      "gannStopLoss": 25800.39,
+      "gannTargets": [
+        25867.83,
+        25908.04,
+        25948.28,
+        25988.56
+      ],
+      "keptExtreme": 25800,
+      "keptBroken": true,
+      "targetsHit": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "status": "KEPT_LOW_BROKEN",
+      "noteReason": "NIFTY FUT 1H (04 Dec, 12:15 pm IST) Low 25800.00 matched Rec Sell Below (S0) 25800.39 (from prior 1H Close 25830.00, Err 0.0015%)",
+      "notedAt": "2026-12-08T08:41:04.806Z",
+      "lastUpdatedAt": "2026-12-09T05:54:10.006Z",
+      "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+      "generatedTimeIst": "08 Dec, 02:11 pm IST",
+      "candleOpen": 25825,
+      "wickPct": 32.55,
+      "closeRejected": true,
+      "wickRejectionConfirmed": true,
+      "generatedAt": "2026-12-08T08:41:04.806Z"
+    },
+    {
+      "id": "2026-12-03|NIFTY FUT|1796291100|HIGH|R0",
+      "instrument": "NIFTY FUT",
+      "displayName": "NIFTY Near Future",
+      "contractSymbol": "NIFTY26DECFUT",
+      "dateKey": "2026-12-03",
+      "matchType": "HIGH_AT_RESISTANCE",
+      "suggestedSide": "PE",
+      "signalLabel": "SELL / Bearish PE",
+      "prevCandleTs": 1796287500,
+      "prevCandleTimeIst": "03 Dec, 02:15 pm IST",
+      "prevClose": 25780,
+      "nextCandleTs": 1796291100,
+      "nextCandleTimeIst": "03 Dec, 03:15 pm IST",
+      "candleHigh": 25800,
+      "candleLow": 25771.8,
+      "candleClose": 25781.1,
+      "matchedLevelId": "R0",
+      "matchedLevelName": "Rec Buy Above (R0)",
+      "matchedLevelPrice": 25800.39,
+      "actualExtremePrice": 25800,
+      "diffPts": 0.39,
+      "errPct": 0.0015,
+      "gannStopLoss": 25800.39,
+      "gannTargets": [
+        25733,
+        25692.9,
+        25652.84,
+        25612.8
+      ],
+      "keptExtreme": 25800,
+      "keptBroken": true,
+      "targetsHit": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "status": "KEPT_HIGH_BROKEN",
+      "noteReason": "NIFTY FUT 1H (03 Dec, 03:15 pm IST) High 25800.00 matched Rec Buy Above (R0) 25800.39 (from prior 1H Close 25780.00, Err 0.0015%)",
+      "notedAt": "2026-12-08T08:41:04.806Z",
+      "lastUpdatedAt": "2026-12-08T08:41:04.806Z",
+      "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+      "generatedTimeIst": "08 Dec, 02:11 pm IST"
+    },
+    {
+      "id": "2026-12-01|NIFTY|1796118300|LOW|S2",
+      "instrument": "NIFTY",
+      "displayName": "NIFTY 50 Index",
+      "contractSymbol": "NIFTY",
+      "dateKey": "2026-12-01",
+      "matchType": "LOW_AT_SUPPORT",
+      "suggestedSide": "CE",
+      "signalLabel": "BUY / Bullish CE",
+      "prevCandleTs": 1796114700,
+      "prevCandleTimeIst": "01 Dec, 02:15 pm IST",
+      "prevClose": 25989.7,
+      "nextCandleTs": 1796118300,
+      "nextCandleTimeIst": "01 Dec, 03:15 pm IST",
+      "candleHigh": 25989.7,
+      "candleLow": 25893.25,
+      "candleClose": 25893.25,
+      "matchedLevelId": "S2",
+      "matchedLevelName": "Rec Sell T2 (S2)",
+      "matchedLevelPrice": 25893.71,
+      "actualExtremePrice": 25893.25,
+      "diffPts": 0.46,
+      "errPct": 0.0018,
+      "gannStopLoss": 25961.27,
+      "gannTargets": [
+        26028.87,
+        26069.21,
+        26109.58,
+        26149.98
+      ],
+      "keptExtreme": 25893.25,
+      "keptBroken": true,
+      "targetsHit": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "status": "KEPT_LOW_BROKEN",
+      "noteReason": "NIFTY 1H (01 Dec, 03:15 pm IST) Low 25893.25 matched Rec Sell T2 (S2) 25893.71 (from prior 1H Close 25989.70, Err 0.0018%)",
+      "notedAt": "2026-12-08T09:38:57.973Z",
+      "lastUpdatedAt": "2026-12-08T09:54:33.226Z",
+      "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+      "generatedTimeIst": "08 Dec, 03:08 pm IST"
+    }
+  ],
+  "lastPayload": {
+    "generatedAt": "2026-12-09T05:54:10.006Z",
+    "generatedTimeIst": "09 Dec, 11:24 am IST",
+    "activeCandleBatchLabel": "11:15 am – 12:15 pm IST",
+    "todayDateKey": "2026-12-09",
+    "activeSessionDateKey": "2026-12-09",
+    "tolerancePct": 0.002,
+    "sessionWindow": {
+      "status": "PRIME_WINDOW",
+      "label": "Morning Momentum Window (09:30–11:59 IST)",
+      "primeEntryAllowed": true,
+      "blocksEntry": false,
+      "penaltyPts": 0,
+      "isExpiryDay": false,
+      "timeIst": "11:24 IST"
+    },
+    "gannSatisfiedForTips": false,
+    "todayBrokenCount": 0,
+    "noTipReason": "NIFTY Index & NIFTY Future have not kept a 1H Gann recommendation level from the previous candle close today — no option tips projected.",
+    "premiumRange": {
+      "min": 70,
+      "max": 120
+    },
+    "filterRules": [
+      {
+        "id": "strict_gann_kept_gate",
+        "label": "No Tip Unless 1H Gann Level Kept (Low→CE · High→PE)",
+        "active": true,
+        "detail": "Standing by — awaiting kept 1H Gann level"
+      },
+      {
+        "id": "current_week_expiry",
+        "label": "NIFTY Current Week Expiry Only",
+        "active": true,
+        "detail": "Expiry 2026-12-15"
+      },
+      {
+        "id": "premium_band",
+        "label": "Option Premium Strictly ₹70 – ₹120",
+        "active": true,
+        "detail": "3 CE & 3 PE eligible"
+      },
+      {
+        "id": "dual_1h_gann_scan",
+        "label": "Dual 1H Gann Sq 9 Scan (NIFTY Index + Future)",
+        "active": true,
+        "detail": "NIFTY (21 bars) & NIFTY26DECFUT (22 bars) @ ≤ 0.002%"
+      },
+      {
+        "id": "wick_close_rejection",
+        "label": "1H Wick Rejection (≥ 15%) & Close Filter",
+        "active": true,
+        "detail": "Requires 1H close beyond Gann level + rejection wick"
+      },
+      {
+        "id": "dual_lock_confluence",
+        "label": "Dual-Lock Spot + Futures OI & Trend Filter",
+        "active": true,
+        "detail": "FUT: BULLISH · OI: SHORT BUILDUP"
+      },
+      {
+        "id": "m15_vwap_trigger",
+        "label": "15m VWAP & Breakout Confirmation",
+        "active": true,
+        "detail": "15m VWAP 25948.71"
+      },
+      {
+        "id": "oi_wall_clearance",
+        "label": "OI Wall Clearance (≥ 40 pts Buffer)",
+        "active": true,
+        "detail": "Sup 25900 · Res 26000"
+      },
+      {
+        "id": "session_theta_window",
+        "label": "Session & Expiry Theta Window Guard",
+        "active": true,
+        "detail": "Morning Momentum Window (09:30–11:59 IST)"
+      }
+    ],
+    "underlying": {
+      "spot": {
+        "symbol": "NIFTY",
+        "price": 25901.75,
+        "vwap15m": 25948.71,
+        "scan": {
+          "instrument": "NIFTY",
+          "displayName": "NIFTY 50 Index",
+          "contractSymbol": "NIFTY",
+          "candleCount": 21,
+          "livePrice": 25901.75,
+          "latestCandleTs": 1796795100,
+          "latestCandleDateKey": "2026-12-09",
+          "activeCandleBatchLabel": "11:15 am – 12:15 pm IST",
+          "latestSetup": {
+            "instrument": "NIFTY",
+            "displayName": "NIFTY 50 Index",
+            "contractSymbol": "NIFTY",
+            "prevCandleTs": 1796791500,
+            "prevCandleTimeIst": "09 Dec, 10:15 am IST",
+            "prevDateKey": "2026-12-09",
+            "prevClose": 25902.5,
+            "nextCandleTs": 1796795100,
+            "nextCandleTimeIst": "09 Dec, 11:15 am IST",
+            "nextDateKey": "2026-12-09",
+            "candleBatchLabel": "11:15 am – 12:15 pm IST",
+            "nextOpen": 25903.85,
+            "nextHigh": 25945.2,
+            "nextLow": 25900.1,
+            "nextClose": 25938.6,
+            "isCurrentCandle": true,
+            "gannRecommendation": {
+              "buyAbove": 25921,
+              "buyTargets": [
+                25948.28,
+                25988.56,
+                26028.87,
+                26069.21
+              ],
+              "buyStoploss": 25880.77,
+              "sellBelow": 25880.77,
+              "sellTargets": [
+                25853.48,
+                25813.29,
+                25773.13,
+                25733
+              ],
+              "sellStoploss": 25921
+            },
+            "bestHighMatch": {
+              "id": "R1",
+              "name": "Rec Buy T1 (R1)",
+              "price": 25948.28,
+              "extremePrice": 25945.2,
+              "diff": 3.08,
+              "errPct": 0.0119
+            },
+            "bestLowMatch": {
+              "id": "S0",
+              "name": "Rec Sell Below (S0)",
+              "price": 25880.77,
+              "extremePrice": 25900.1,
+              "diff": 19.33,
+              "errPct": 0.0747
+            },
+            "highAccurate": false,
+            "lowAccurate": false,
+            "upperWickPct": 14.63,
+            "lowerWickPct": 8.31
+          },
+          "liveCandleGannPreview": {
+            "candleTimeIst": "09 Dec, 11:15 am IST",
+            "closeRef": 25938.6,
+            "buyAbove": 25961.27,
+            "buyTargets": [
+              25988.56,
+              26028.87,
+              26069.21,
+              26109.58
+            ],
+            "buyStoploss": 25921,
+            "sellBelow": 25921,
+            "sellTargets": [
+              25893.71,
+              25853.48,
+              25813.29,
+              25773.13
+            ],
+            "sellStoploss": 25961.27
+          },
+          "transitions": [
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796791500,
+              "prevCandleTimeIst": "09 Dec, 10:15 am IST",
+              "prevDateKey": "2026-12-09",
+              "prevClose": 25902.5,
+              "nextCandleTs": 1796795100,
+              "nextCandleTimeIst": "09 Dec, 11:15 am IST",
+              "nextDateKey": "2026-12-09",
+              "candleBatchLabel": "11:15 am – 12:15 pm IST",
+              "nextOpen": 25903.85,
+              "nextHigh": 25945.2,
+              "nextLow": 25900.1,
+              "nextClose": 25938.6,
+              "isCurrentCandle": true,
+              "gannRecommendation": {
+                "buyAbove": 25921,
+                "buyTargets": [
+                  25948.28,
+                  25988.56,
+                  26028.87,
+                  26069.21
+                ],
+                "buyStoploss": 25880.77,
+                "sellBelow": 25880.77,
+                "sellTargets": [
+                  25853.48,
+                  25813.29,
+                  25773.13,
+                  25733
+                ],
+                "sellStoploss": 25921
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25948.28,
+                "extremePrice": 25945.2,
+                "diff": 3.08,
+                "errPct": 0.0119
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25880.77,
+                "extremePrice": 25900.1,
+                "diff": 19.33,
+                "errPct": 0.0747
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 14.63,
+              "lowerWickPct": 8.31
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796787900,
+              "prevCandleTimeIst": "09 Dec, 09:15 am IST",
+              "prevDateKey": "2026-12-09",
+              "prevClose": 25988.7,
+              "nextCandleTs": 1796791500,
+              "nextCandleTimeIst": "09 Dec, 10:15 am IST",
+              "nextDateKey": "2026-12-09",
+              "candleBatchLabel": "10:15 am – 11:15 am IST",
+              "nextOpen": 25989.1,
+              "nextHigh": 25993.1,
+              "nextLow": 25887.2,
+              "nextClose": 25902.5,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26001.56,
+                "buyTargets": [
+                  26028.87,
+                  26069.21,
+                  26109.58,
+                  26149.98
+                ],
+                "buyStoploss": 25961.27,
+                "sellBelow": 25961.27,
+                "sellTargets": [
+                  25933.96,
+                  25893.71,
+                  25853.48,
+                  25813.29
+                ],
+                "sellStoploss": 26001.56
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26001.56,
+                "extremePrice": 25993.1,
+                "diff": 8.46,
+                "errPct": 0.0325
+              },
+              "bestLowMatch": {
+                "id": "S2",
+                "name": "Rec Sell T2 (S2)",
+                "price": 25893.71,
+                "extremePrice": 25887.2,
+                "diff": 6.51,
+                "errPct": 0.0251
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 3.78,
+              "lowerWickPct": 14.45
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796723100,
+              "prevCandleTimeIst": "08 Dec, 03:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 25931.2,
+              "nextCandleTs": 1796787900,
+              "nextCandleTimeIst": "09 Dec, 09:15 am IST",
+              "nextDateKey": "2026-12-09",
+              "candleBatchLabel": "09:15 am – 10:15 am IST",
+              "nextOpen": 25937.9,
+              "nextHigh": 26041.85,
+              "nextLow": 25913.3,
+              "nextClose": 25988.7,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25961.27,
+                "buyTargets": [
+                  25988.56,
+                  26028.87,
+                  26069.21,
+                  26109.58
+                ],
+                "buyStoploss": 25921,
+                "sellBelow": 25921,
+                "sellTargets": [
+                  25893.71,
+                  25853.48,
+                  25813.29,
+                  25773.13
+                ],
+                "sellStoploss": 25961.27
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 26028.87,
+                "extremePrice": 26041.85,
+                "diff": 12.98,
+                "errPct": 0.0499
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25921,
+                "extremePrice": 25913.3,
+                "diff": 7.7,
+                "errPct": 0.0297
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 41.35,
+              "lowerWickPct": 19.14
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796719500,
+              "prevCandleTimeIst": "08 Dec, 02:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 25938.45,
+              "nextCandleTs": 1796723100,
+              "nextCandleTimeIst": "08 Dec, 03:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "nextOpen": 25938.6,
+              "nextHigh": 25943.75,
+              "nextLow": 25907.75,
+              "nextClose": 25931.2,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25961.27,
+                "buyTargets": [
+                  25988.56,
+                  26028.87,
+                  26069.21,
+                  26109.58
+                ],
+                "buyStoploss": 25921,
+                "sellBelow": 25921,
+                "sellTargets": [
+                  25893.71,
+                  25853.48,
+                  25813.29,
+                  25773.13
+                ],
+                "sellStoploss": 25961.27
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25961.27,
+                "extremePrice": 25943.75,
+                "diff": 17.52,
+                "errPct": 0.0675
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25921,
+                "extremePrice": 25907.75,
+                "diff": 13.25,
+                "errPct": 0.0511
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 14.31,
+              "lowerWickPct": 65.14
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796715900,
+              "prevCandleTimeIst": "08 Dec, 01:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 25970.8,
+              "nextCandleTs": 1796719500,
+              "nextCandleTimeIst": "08 Dec, 02:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "02:15 pm – 03:15 pm IST",
+              "nextOpen": 25970.6,
+              "nextHigh": 25998.8,
+              "nextLow": 25912.15,
+              "nextClose": 25938.45,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26001.56,
+                "buyTargets": [
+                  26028.87,
+                  26069.21,
+                  26109.58,
+                  26149.98
+                ],
+                "buyStoploss": 25961.27,
+                "sellBelow": 25961.27,
+                "sellTargets": [
+                  25933.96,
+                  25893.71,
+                  25853.48,
+                  25813.29
+                ],
+                "sellStoploss": 26001.56
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26001.56,
+                "extremePrice": 25998.8,
+                "diff": 2.76,
+                "errPct": 0.0106
+              },
+              "bestLowMatch": {
+                "id": "S2",
+                "name": "Rec Sell T2 (S2)",
+                "price": 25893.71,
+                "extremePrice": 25912.15,
+                "diff": 18.44,
+                "errPct": 0.0712
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 32.54,
+              "lowerWickPct": 30.35
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796712300,
+              "prevCandleTimeIst": "08 Dec, 12:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26037.75,
+              "nextCandleTs": 1796715900,
+              "nextCandleTimeIst": "08 Dec, 01:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "01:15 pm – 02:15 pm IST",
+              "nextOpen": 26036.9,
+              "nextHigh": 26051.1,
+              "nextLow": 25966.15,
+              "nextClose": 25970.8,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26041.89,
+                "buyTargets": [
+                  26069.21,
+                  26109.58,
+                  26149.98,
+                  26190.41
+                ],
+                "buyStoploss": 26001.56,
+                "sellBelow": 26001.56,
+                "sellTargets": [
+                  25974.25,
+                  25933.96,
+                  25893.71,
+                  25853.48
+                ],
+                "sellStoploss": 26041.89
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26041.89,
+                "extremePrice": 26051.1,
+                "diff": 9.21,
+                "errPct": 0.0354
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25974.25,
+                "extremePrice": 25966.15,
+                "diff": 8.1,
+                "errPct": 0.0312
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 16.72,
+              "lowerWickPct": 5.47
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796708700,
+              "prevCandleTimeIst": "08 Dec, 11:15 am IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26033.95,
+              "nextCandleTs": 1796712300,
+              "nextCandleTimeIst": "08 Dec, 12:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+              "nextOpen": 26033.15,
+              "nextHigh": 26076.95,
+              "nextLow": 25986.95,
+              "nextClose": 26037.75,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26041.89,
+                "buyTargets": [
+                  26069.21,
+                  26109.58,
+                  26149.98,
+                  26190.41
+                ],
+                "buyStoploss": 26001.56,
+                "sellBelow": 26001.56,
+                "sellTargets": [
+                  25974.25,
+                  25933.96,
+                  25893.71,
+                  25853.48
+                ],
+                "sellStoploss": 26041.89
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 26069.21,
+                "extremePrice": 26076.95,
+                "diff": 7.74,
+                "errPct": 0.0297
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25974.25,
+                "extremePrice": 25986.95,
+                "diff": 12.7,
+                "errPct": 0.0489
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 43.56,
+              "lowerWickPct": 51.33
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796705100,
+              "prevCandleTimeIst": "08 Dec, 10:15 am IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26094.25,
+              "nextCandleTs": 1796708700,
+              "nextCandleTimeIst": "08 Dec, 11:15 am IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "11:15 am – 12:15 pm IST",
+              "nextOpen": 26093.75,
+              "nextHigh": 26142.05,
+              "nextLow": 26006.6,
+              "nextClose": 26033.95,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26122.64,
+                "buyTargets": [
+                  26149.98,
+                  26190.41,
+                  26230.88,
+                  26271.37
+                ],
+                "buyStoploss": 26082.25,
+                "sellBelow": 26082.25,
+                "sellTargets": [
+                  26054.91,
+                  26014.56,
+                  25974.25,
+                  25933.96
+                ],
+                "sellStoploss": 26122.64
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 26149.98,
+                "extremePrice": 26142.05,
+                "diff": 7.93,
+                "errPct": 0.0303
+              },
+              "bestLowMatch": {
+                "id": "S2",
+                "name": "Rec Sell T2 (S2)",
+                "price": 26014.56,
+                "extremePrice": 26006.6,
+                "diff": 7.96,
+                "errPct": 0.0306
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 35.66,
+              "lowerWickPct": 20.19
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796701500,
+              "prevCandleTimeIst": "08 Dec, 09:15 am IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26005.95,
+              "nextCandleTs": 1796705100,
+              "nextCandleTimeIst": "08 Dec, 10:15 am IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "10:15 am – 11:15 am IST",
+              "nextOpen": 26006.55,
+              "nextHigh": 26129.35,
+              "nextLow": 26005.65,
+              "nextClose": 26094.25,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26041.89,
+                "buyTargets": [
+                  26069.21,
+                  26109.58,
+                  26149.98,
+                  26190.41
+                ],
+                "buyStoploss": 26001.56,
+                "sellBelow": 26001.56,
+                "sellTargets": [
+                  25974.25,
+                  25933.96,
+                  25893.71,
+                  25853.48
+                ],
+                "sellStoploss": 26041.89
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 26109.58,
+                "extremePrice": 26129.35,
+                "diff": 19.77,
+                "errPct": 0.0757
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 26001.56,
+                "extremePrice": 26005.65,
+                "diff": 4.09,
+                "errPct": 0.0157
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 28.38,
+              "lowerWickPct": 0.73
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796636700,
+              "prevCandleTimeIst": "07 Dec, 03:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25921.2,
+              "nextCandleTs": 1796701500,
+              "nextCandleTimeIst": "08 Dec, 09:15 am IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "09:15 am – 10:15 am IST",
+              "nextOpen": 25885.15,
+              "nextHigh": 26005.95,
+              "nextLow": 25876.4,
+              "nextClose": 26005.95,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25961.27,
+                "buyTargets": [
+                  25988.56,
+                  26028.87,
+                  26069.21,
+                  26109.58
+                ],
+                "buyStoploss": 25921,
+                "sellBelow": 25921,
+                "sellTargets": [
+                  25893.71,
+                  25853.48,
+                  25813.29,
+                  25773.13
+                ],
+                "sellStoploss": 25961.27
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25988.56,
+                "extremePrice": 26005.95,
+                "diff": 17.39,
+                "errPct": 0.0669
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25893.71,
+                "extremePrice": 25876.4,
+                "diff": 17.31,
+                "errPct": 0.0669
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 0,
+              "lowerWickPct": 6.75
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796633100,
+              "prevCandleTimeIst": "07 Dec, 02:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25833.65,
+              "nextCandleTs": 1796636700,
+              "nextCandleTimeIst": "07 Dec, 03:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "nextOpen": 25833.3,
+              "nextHigh": 25921.2,
+              "nextLow": 25827.5,
+              "nextClose": 25921.2,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25840.56,
+                "buyTargets": [
+                  25867.83,
+                  25908.04,
+                  25948.28,
+                  25988.56
+                ],
+                "buyStoploss": 25800.39,
+                "sellBelow": 25800.39,
+                "sellTargets": [
+                  25773.13,
+                  25733,
+                  25692.9,
+                  25652.84
+                ],
+                "sellStoploss": 25840.56
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 25908.04,
+                "extremePrice": 25921.2,
+                "diff": 13.16,
+                "errPct": 0.0508
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25800.39,
+                "extremePrice": 25827.5,
+                "diff": 27.11,
+                "errPct": 0.1051
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 0,
+              "lowerWickPct": 6.19
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796629500,
+              "prevCandleTimeIst": "07 Dec, 01:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25753.55,
+              "nextCandleTs": 1796633100,
+              "nextCandleTimeIst": "07 Dec, 02:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "02:15 pm – 03:15 pm IST",
+              "nextOpen": 25753,
+              "nextHigh": 25845.3,
+              "nextLow": 25733.4,
+              "nextClose": 25833.65,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25760.25,
+                "buyTargets": [
+                  25787.49,
+                  25827.64,
+                  25867.83,
+                  25908.04
+                ],
+                "buyStoploss": 25720.14,
+                "sellBelow": 25720.14,
+                "sellTargets": [
+                  25692.9,
+                  25652.84,
+                  25612.8,
+                  25572.8
+                ],
+                "sellStoploss": 25760.25
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 25827.64,
+                "extremePrice": 25845.3,
+                "diff": 17.66,
+                "errPct": 0.0684
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25720.14,
+                "extremePrice": 25733.4,
+                "diff": 13.26,
+                "errPct": 0.0516
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 10.41,
+              "lowerWickPct": 17.52
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796625900,
+              "prevCandleTimeIst": "07 Dec, 12:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25763.4,
+              "nextCandleTs": 1796629500,
+              "nextCandleTimeIst": "07 Dec, 01:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "01:15 pm – 02:15 pm IST",
+              "nextOpen": 25762.95,
+              "nextHigh": 25765.9,
+              "nextLow": 25738.45,
+              "nextClose": 25753.55,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25800.39,
+                "buyTargets": [
+                  25827.64,
+                  25867.83,
+                  25908.04,
+                  25948.28
+                ],
+                "buyStoploss": 25760.25,
+                "sellBelow": 25760.25,
+                "sellTargets": [
+                  25733,
+                  25692.9,
+                  25652.84,
+                  25612.8
+                ],
+                "sellStoploss": 25800.39
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25800.39,
+                "extremePrice": 25765.9,
+                "diff": 34.49,
+                "errPct": 0.1337
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25733,
+                "extremePrice": 25738.45,
+                "diff": 5.45,
+                "errPct": 0.0212
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 10.75,
+              "lowerWickPct": 55.01
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796622300,
+              "prevCandleTimeIst": "07 Dec, 11:15 am IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25729.05,
+              "nextCandleTs": 1796625900,
+              "nextCandleTimeIst": "07 Dec, 12:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+              "nextOpen": 25728.85,
+              "nextHigh": 25776.5,
+              "nextLow": 25677.35,
+              "nextClose": 25763.4,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25760.25,
+                "buyTargets": [
+                  25787.49,
+                  25827.64,
+                  25867.83,
+                  25908.04
+                ],
+                "buyStoploss": 25720.14,
+                "sellBelow": 25720.14,
+                "sellTargets": [
+                  25692.9,
+                  25652.84,
+                  25612.8,
+                  25572.8
+                ],
+                "sellStoploss": 25760.25
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25787.49,
+                "extremePrice": 25776.5,
+                "diff": 10.99,
+                "errPct": 0.0426
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25692.9,
+                "extremePrice": 25677.35,
+                "diff": 15.55,
+                "errPct": 0.0605
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 13.21,
+              "lowerWickPct": 51.94
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796618700,
+              "prevCandleTimeIst": "07 Dec, 10:15 am IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25779.55,
+              "nextCandleTs": 1796622300,
+              "nextCandleTimeIst": "07 Dec, 11:15 am IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "11:15 am – 12:15 pm IST",
+              "nextOpen": 25779.55,
+              "nextHigh": 25794.55,
+              "nextLow": 25725.7,
+              "nextClose": 25729.05,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25800.39,
+                "buyTargets": [
+                  25827.64,
+                  25867.83,
+                  25908.04,
+                  25948.28
+                ],
+                "buyStoploss": 25760.25,
+                "sellBelow": 25760.25,
+                "sellTargets": [
+                  25733,
+                  25692.9,
+                  25652.84,
+                  25612.8
+                ],
+                "sellStoploss": 25800.39
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25800.39,
+                "extremePrice": 25794.55,
+                "diff": 5.84,
+                "errPct": 0.0226
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25733,
+                "extremePrice": 25725.7,
+                "diff": 7.3,
+                "errPct": 0.0284
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 21.79,
+              "lowerWickPct": 4.87
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796615100,
+              "prevCandleTimeIst": "07 Dec, 09:15 am IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25715.65,
+              "nextCandleTs": 1796618700,
+              "nextCandleTimeIst": "07 Dec, 10:15 am IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "10:15 am – 11:15 am IST",
+              "nextOpen": 25715.25,
+              "nextHigh": 25785.55,
+              "nextLow": 25693.1,
+              "nextClose": 25779.55,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25720.14,
+                "buyTargets": [
+                  25747.37,
+                  25787.49,
+                  25827.64,
+                  25867.83
+                ],
+                "buyStoploss": 25680.06,
+                "sellBelow": 25680.06,
+                "sellTargets": [
+                  25652.84,
+                  25612.8,
+                  25572.8,
+                  25532.82
+                ],
+                "sellStoploss": 25720.14
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 25787.49,
+                "extremePrice": 25785.55,
+                "diff": 1.94,
+                "errPct": 0.0075
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25680.06,
+                "extremePrice": 25693.1,
+                "diff": 13.04,
+                "errPct": 0.0508
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 6.49,
+              "lowerWickPct": 23.96
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796377500,
+              "prevCandleTimeIst": "04 Dec, 03:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25698.9,
+              "nextCandleTs": 1796615100,
+              "nextCandleTimeIst": "07 Dec, 09:15 am IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "09:15 am – 10:15 am IST",
+              "nextOpen": 25726.9,
+              "nextHigh": 25796.05,
+              "nextLow": 25689.2,
+              "nextClose": 25715.65,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25720.14,
+                "buyTargets": [
+                  25747.37,
+                  25787.49,
+                  25827.64,
+                  25867.83
+                ],
+                "buyStoploss": 25680.06,
+                "sellBelow": 25680.06,
+                "sellTargets": [
+                  25652.84,
+                  25612.8,
+                  25572.8,
+                  25532.82
+                ],
+                "sellStoploss": 25720.14
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 25787.49,
+                "extremePrice": 25796.05,
+                "diff": 8.56,
+                "errPct": 0.0332
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25680.06,
+                "extremePrice": 25689.2,
+                "diff": 9.14,
+                "errPct": 0.0356
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 64.72,
+              "lowerWickPct": 24.75
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796373900,
+              "prevCandleTimeIst": "04 Dec, 02:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25742.25,
+              "nextCandleTs": 1796377500,
+              "nextCandleTimeIst": "04 Dec, 03:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "nextOpen": 25741.5,
+              "nextHigh": 25741.5,
+              "nextLow": 25698.9,
+              "nextClose": 25698.9,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25760.25,
+                "buyTargets": [
+                  25787.49,
+                  25827.64,
+                  25867.83,
+                  25908.04
+                ],
+                "buyStoploss": 25720.14,
+                "sellBelow": 25720.14,
+                "sellTargets": [
+                  25692.9,
+                  25652.84,
+                  25612.8,
+                  25572.8
+                ],
+                "sellStoploss": 25760.25
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25760.25,
+                "extremePrice": 25741.5,
+                "diff": 18.75,
+                "errPct": 0.0728
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25692.9,
+                "extremePrice": 25698.9,
+                "diff": 6,
+                "errPct": 0.0234
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 0,
+              "lowerWickPct": 0
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796370300,
+              "prevCandleTimeIst": "04 Dec, 01:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25714.65,
+              "nextCandleTs": 1796373900,
+              "nextCandleTimeIst": "04 Dec, 02:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "02:15 pm – 03:15 pm IST",
+              "nextOpen": 25715,
+              "nextHigh": 25749,
+              "nextLow": 25670.7,
+              "nextClose": 25742.25,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25720.14,
+                "buyTargets": [
+                  25747.37,
+                  25787.49,
+                  25827.64,
+                  25867.83
+                ],
+                "buyStoploss": 25680.06,
+                "sellBelow": 25680.06,
+                "sellTargets": [
+                  25652.84,
+                  25612.8,
+                  25572.8,
+                  25532.82
+                ],
+                "sellStoploss": 25720.14
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25747.37,
+                "extremePrice": 25749,
+                "diff": 1.63,
+                "errPct": 0.0063
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25680.06,
+                "extremePrice": 25670.7,
+                "diff": 9.36,
+                "errPct": 0.0364
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 8.62,
+              "lowerWickPct": 56.58
+            },
+            {
+              "instrument": "NIFTY",
+              "displayName": "NIFTY 50 Index",
+              "contractSymbol": "NIFTY",
+              "prevCandleTs": 1796366700,
+              "prevCandleTimeIst": "04 Dec, 12:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25730.35,
+              "nextCandleTs": 1796370300,
+              "nextCandleTimeIst": "04 Dec, 01:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "01:15 pm – 02:15 pm IST",
+              "nextOpen": 25730.35,
+              "nextHigh": 25748.55,
+              "nextLow": 25686.75,
+              "nextClose": 25714.65,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25760.25,
+                "buyTargets": [
+                  25787.49,
+                  25827.64,
+                  25867.83,
+                  25908.04
+                ],
+                "buyStoploss": 25720.14,
+                "sellBelow": 25720.14,
+                "sellTargets": [
+                  25692.9,
+                  25652.84,
+                  25612.8,
+                  25572.8
+                ],
+                "sellStoploss": 25760.25
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25760.25,
+                "extremePrice": 25748.55,
+                "diff": 11.7,
+                "errPct": 0.0454
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25692.9,
+                "extremePrice": 25686.75,
+                "diff": 6.15,
+                "errPct": 0.0239
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 29.45,
+              "lowerWickPct": 45.15
+            }
+          ],
+          "notedHits": []
+        }
+      },
+      "future": {
+        "symbol": "NIFTY FUT",
+        "contractSymbol": "NIFTY26DECFUT",
+        "expiry": "2026-12-29",
+        "price": 26084,
+        "openInterest": 188634,
+        "oiBuildup": "SHORT BUILDUP",
+        "indicators1h": {
+          "available": true,
+          "livePrice": 26084,
+          "rsi14": 60.46,
+          "ema20": 26008.43,
+          "supertrend": {
+            "value": 25939.5,
+            "trend": "BUY"
+          },
+          "vwap": 26076.16,
+          "bullSignals": 4,
+          "bearSignals": 0,
+          "bias": "BULLISH"
+        },
+        "scan": {
+          "instrument": "NIFTY FUT",
+          "displayName": "NIFTY Near Future",
+          "contractSymbol": "NIFTY26DECFUT",
+          "candleCount": 22,
+          "livePrice": 26084,
+          "latestCandleTs": 1796795100,
+          "latestCandleDateKey": "2026-12-09",
+          "activeCandleBatchLabel": "11:15 am – 12:15 pm IST",
+          "latestSetup": {
+            "instrument": "NIFTY FUT",
+            "displayName": "NIFTY Near Future",
+            "contractSymbol": "NIFTY26DECFUT",
+            "prevCandleTs": 1796791500,
+            "prevCandleTimeIst": "09 Dec, 10:15 am IST",
+            "prevDateKey": "2026-12-09",
+            "prevClose": 26050,
+            "nextCandleTs": 1796795100,
+            "nextCandleTimeIst": "09 Dec, 11:15 am IST",
+            "nextDateKey": "2026-12-09",
+            "candleBatchLabel": "11:15 am – 12:15 pm IST",
+            "nextOpen": 26040,
+            "nextHigh": 26089.8,
+            "nextLow": 26040,
+            "nextClose": 26080,
+            "isCurrentCandle": true,
+            "gannRecommendation": {
+              "buyAbove": 26082.25,
+              "buyTargets": [
+                26109.58,
+                26149.98,
+                26190.41,
+                26230.88
+              ],
+              "buyStoploss": 26041.89,
+              "sellBelow": 26041.89,
+              "sellTargets": [
+                26014.56,
+                25974.25,
+                25933.96,
+                25893.71
+              ],
+              "sellStoploss": 26082.25
+            },
+            "bestHighMatch": {
+              "id": "R0",
+              "name": "Rec Buy Above (R0)",
+              "price": 26082.25,
+              "extremePrice": 26089.8,
+              "diff": 7.55,
+              "errPct": 0.0289
+            },
+            "bestLowMatch": {
+              "id": "S0",
+              "name": "Rec Sell Below (S0)",
+              "price": 26041.89,
+              "extremePrice": 26040,
+              "diff": 1.89,
+              "errPct": 0.0073
+            },
+            "highAccurate": false,
+            "lowAccurate": false,
+            "upperWickPct": 19.68,
+            "lowerWickPct": 0
+          },
+          "liveCandleGannPreview": {
+            "candleTimeIst": "09 Dec, 11:15 am IST",
+            "closeRef": 26080,
+            "buyAbove": 26082.25,
+            "buyTargets": [
+              26109.58,
+              26149.98,
+              26190.41,
+              26230.88
+            ],
+            "buyStoploss": 26041.89,
+            "sellBelow": 26041.89,
+            "sellTargets": [
+              26014.56,
+              25974.25,
+              25933.96,
+              25893.71
+            ],
+            "sellStoploss": 26082.25
+          },
+          "transitions": [
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796791500,
+              "prevCandleTimeIst": "09 Dec, 10:15 am IST",
+              "prevDateKey": "2026-12-09",
+              "prevClose": 26050,
+              "nextCandleTs": 1796795100,
+              "nextCandleTimeIst": "09 Dec, 11:15 am IST",
+              "nextDateKey": "2026-12-09",
+              "candleBatchLabel": "11:15 am – 12:15 pm IST",
+              "nextOpen": 26040,
+              "nextHigh": 26089.8,
+              "nextLow": 26040,
+              "nextClose": 26080,
+              "isCurrentCandle": true,
+              "gannRecommendation": {
+                "buyAbove": 26082.25,
+                "buyTargets": [
+                  26109.58,
+                  26149.98,
+                  26190.41,
+                  26230.88
+                ],
+                "buyStoploss": 26041.89,
+                "sellBelow": 26041.89,
+                "sellTargets": [
+                  26014.56,
+                  25974.25,
+                  25933.96,
+                  25893.71
+                ],
+                "sellStoploss": 26082.25
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26082.25,
+                "extremePrice": 26089.8,
+                "diff": 7.55,
+                "errPct": 0.0289
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 26041.89,
+                "extremePrice": 26040,
+                "diff": 1.89,
+                "errPct": 0.0073
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 19.68,
+              "lowerWickPct": 0
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796787900,
+              "prevCandleTimeIst": "09 Dec, 09:15 am IST",
+              "prevDateKey": "2026-12-09",
+              "prevClose": 26117.1,
+              "nextCandleTs": 1796791500,
+              "nextCandleTimeIst": "09 Dec, 10:15 am IST",
+              "nextDateKey": "2026-12-09",
+              "candleBatchLabel": "10:15 am – 11:15 am IST",
+              "nextOpen": 26116,
+              "nextHigh": 26119,
+              "nextLow": 26022,
+              "nextClose": 26050,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26122.64,
+                "buyTargets": [
+                  26149.98,
+                  26190.41,
+                  26230.88,
+                  26271.37
+                ],
+                "buyStoploss": 26082.25,
+                "sellBelow": 26082.25,
+                "sellTargets": [
+                  26054.91,
+                  26014.56,
+                  25974.25,
+                  25933.96
+                ],
+                "sellStoploss": 26122.64
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26122.64,
+                "extremePrice": 26119,
+                "diff": 3.64,
+                "errPct": 0.0139
+              },
+              "bestLowMatch": {
+                "id": "S2",
+                "name": "Rec Sell T2 (S2)",
+                "price": 26014.56,
+                "extremePrice": 26022,
+                "diff": 7.44,
+                "errPct": 0.0286
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 3.09,
+              "lowerWickPct": 28.87
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796723100,
+              "prevCandleTimeIst": "08 Dec, 03:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26095,
+              "nextCandleTs": 1796787900,
+              "nextCandleTimeIst": "09 Dec, 09:15 am IST",
+              "nextDateKey": "2026-12-09",
+              "candleBatchLabel": "09:15 am – 10:15 am IST",
+              "nextOpen": 26100,
+              "nextHigh": 26175,
+              "nextLow": 26035.9,
+              "nextClose": 26117.1,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26122.64,
+                "buyTargets": [
+                  26149.98,
+                  26190.41,
+                  26230.88,
+                  26271.37
+                ],
+                "buyStoploss": 26082.25,
+                "sellBelow": 26082.25,
+                "sellTargets": [
+                  26054.91,
+                  26014.56,
+                  25974.25,
+                  25933.96
+                ],
+                "sellStoploss": 26122.64
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 26190.41,
+                "extremePrice": 26175,
+                "diff": 15.41,
+                "errPct": 0.0588
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 26054.91,
+                "extremePrice": 26035.9,
+                "diff": 19.01,
+                "errPct": 0.073
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 41.62,
+              "lowerWickPct": 46.08
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796719500,
+              "prevCandleTimeIst": "08 Dec, 02:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26121.1,
+              "nextCandleTs": 1796723100,
+              "nextCandleTimeIst": "08 Dec, 03:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "nextOpen": 26125,
+              "nextHigh": 26127,
+              "nextLow": 26083.9,
+              "nextClose": 26095,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26122.64,
+                "buyTargets": [
+                  26149.98,
+                  26190.41,
+                  26230.88,
+                  26271.37
+                ],
+                "buyStoploss": 26082.25,
+                "sellBelow": 26082.25,
+                "sellTargets": [
+                  26054.91,
+                  26014.56,
+                  25974.25,
+                  25933.96
+                ],
+                "sellStoploss": 26122.64
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26122.64,
+                "extremePrice": 26127,
+                "diff": 4.36,
+                "errPct": 0.0167
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 26082.25,
+                "extremePrice": 26083.9,
+                "diff": 1.65,
+                "errPct": 0.0063
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 4.64,
+              "lowerWickPct": 25.75
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796715900,
+              "prevCandleTimeIst": "08 Dec, 01:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26146,
+              "nextCandleTs": 1796719500,
+              "nextCandleTimeIst": "08 Dec, 02:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "02:15 pm – 03:15 pm IST",
+              "nextOpen": 26145.8,
+              "nextHigh": 26178.5,
+              "nextLow": 26102,
+              "nextClose": 26121.1,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26163.06,
+                "buyTargets": [
+                  26190.41,
+                  26230.88,
+                  26271.37,
+                  26311.9
+                ],
+                "buyStoploss": 26122.64,
+                "sellBelow": 26122.64,
+                "sellTargets": [
+                  26095.29,
+                  26054.91,
+                  26014.56,
+                  25974.25
+                ],
+                "sellStoploss": 26163.06
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 26190.41,
+                "extremePrice": 26178.5,
+                "diff": 11.91,
+                "errPct": 0.0455
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 26095.29,
+                "extremePrice": 26102,
+                "diff": 6.71,
+                "errPct": 0.0257
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 42.75,
+              "lowerWickPct": 24.97
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796712300,
+              "prevCandleTimeIst": "08 Dec, 12:15 pm IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26212,
+              "nextCandleTs": 1796715900,
+              "nextCandleTimeIst": "08 Dec, 01:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "01:15 pm – 02:15 pm IST",
+              "nextOpen": 26216.1,
+              "nextHigh": 26226.6,
+              "nextLow": 26140,
+              "nextClose": 26146,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26244,
+                "buyTargets": [
+                  26271.37,
+                  26311.9,
+                  26352.46,
+                  26393.05
+                ],
+                "buyStoploss": 26203.52,
+                "sellBelow": 26203.52,
+                "sellTargets": [
+                  26176.14,
+                  26135.7,
+                  26095.29,
+                  26054.91
+                ],
+                "sellStoploss": 26244
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26244,
+                "extremePrice": 26226.6,
+                "diff": 17.4,
+                "errPct": 0.0663
+              },
+              "bestLowMatch": {
+                "id": "S2",
+                "name": "Rec Sell T2 (S2)",
+                "price": 26135.7,
+                "extremePrice": 26140,
+                "diff": 4.3,
+                "errPct": 0.0165
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 12.12,
+              "lowerWickPct": 6.93
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796708700,
+              "prevCandleTimeIst": "08 Dec, 11:15 am IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26198,
+              "nextCandleTs": 1796712300,
+              "nextCandleTimeIst": "08 Dec, 12:15 pm IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+              "nextOpen": 26196,
+              "nextHigh": 26244,
+              "nextLow": 26165,
+              "nextClose": 26212,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26203.52,
+                "buyTargets": [
+                  26230.88,
+                  26271.37,
+                  26311.9,
+                  26352.46
+                ],
+                "buyStoploss": 26163.06,
+                "sellBelow": 26163.06,
+                "sellTargets": [
+                  26135.7,
+                  26095.29,
+                  26054.91,
+                  26014.56
+                ],
+                "sellStoploss": 26203.52
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 26230.88,
+                "extremePrice": 26244,
+                "diff": 13.12,
+                "errPct": 0.05
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 26163.06,
+                "extremePrice": 26165,
+                "diff": 1.94,
+                "errPct": 0.0074
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 40.51,
+              "lowerWickPct": 39.24
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796705100,
+              "prevCandleTimeIst": "08 Dec, 10:15 am IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26256.5,
+              "nextCandleTs": 1796708700,
+              "nextCandleTimeIst": "08 Dec, 11:15 am IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "11:15 am – 12:15 pm IST",
+              "nextOpen": 26257.1,
+              "nextHigh": 26300,
+              "nextLow": 26166.3,
+              "nextClose": 26198,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26284.52,
+                "buyTargets": [
+                  26311.9,
+                  26352.46,
+                  26393.05,
+                  26433.67
+                ],
+                "buyStoploss": 26244,
+                "sellBelow": 26244,
+                "sellTargets": [
+                  26216.62,
+                  26176.14,
+                  26135.7,
+                  26095.29
+                ],
+                "sellStoploss": 26284.52
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 26311.9,
+                "extremePrice": 26300,
+                "diff": 11.9,
+                "errPct": 0.0452
+              },
+              "bestLowMatch": {
+                "id": "S2",
+                "name": "Rec Sell T2 (S2)",
+                "price": 26176.14,
+                "extremePrice": 26166.3,
+                "diff": 9.84,
+                "errPct": 0.0376
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 32.09,
+              "lowerWickPct": 23.71
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796701500,
+              "prevCandleTimeIst": "08 Dec, 09:15 am IST",
+              "prevDateKey": "2026-12-08",
+              "prevClose": 26143.1,
+              "nextCandleTs": 1796705100,
+              "nextCandleTimeIst": "08 Dec, 10:15 am IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "10:15 am – 11:15 am IST",
+              "nextOpen": 26144,
+              "nextHigh": 26275,
+              "nextLow": 26133.5,
+              "nextClose": 26256.5,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26163.06,
+                "buyTargets": [
+                  26190.41,
+                  26230.88,
+                  26271.37,
+                  26311.9
+                ],
+                "buyStoploss": 26122.64,
+                "sellBelow": 26122.64,
+                "sellTargets": [
+                  26095.29,
+                  26054.91,
+                  26014.56,
+                  25974.25
+                ],
+                "sellStoploss": 26163.06
+              },
+              "bestHighMatch": {
+                "id": "R3",
+                "name": "Rec Buy T3 (R3)",
+                "price": 26271.37,
+                "extremePrice": 26275,
+                "diff": 3.63,
+                "errPct": 0.0138
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 26122.64,
+                "extremePrice": 26133.5,
+                "diff": 10.86,
+                "errPct": 0.0416
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 13.07,
+              "lowerWickPct": 7.42
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796636700,
+              "prevCandleTimeIst": "07 Dec, 03:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25995,
+              "nextCandleTs": 1796701500,
+              "nextCandleTimeIst": "08 Dec, 09:15 am IST",
+              "nextDateKey": "2026-12-08",
+              "candleBatchLabel": "09:15 am – 10:15 am IST",
+              "nextOpen": 26034,
+              "nextHigh": 26143.1,
+              "nextLow": 26005.6,
+              "nextClose": 26143.1,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26001.56,
+                "buyTargets": [
+                  26028.87,
+                  26069.21,
+                  26109.58,
+                  26149.98
+                ],
+                "buyStoploss": 25961.27,
+                "sellBelow": 25961.27,
+                "sellTargets": [
+                  25933.96,
+                  25893.71,
+                  25853.48,
+                  25813.29
+                ],
+                "sellStoploss": 26001.56
+              },
+              "bestHighMatch": {
+                "id": "R4",
+                "name": "Rec Buy T4 (R4)",
+                "price": 26149.98,
+                "extremePrice": 26143.1,
+                "diff": 6.88,
+                "errPct": 0.0263
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25961.27,
+                "extremePrice": 26005.6,
+                "diff": 44.33,
+                "errPct": 0.1708
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 0,
+              "lowerWickPct": 20.65
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796633100,
+              "prevCandleTimeIst": "07 Dec, 02:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25987,
+              "nextCandleTs": 1796636700,
+              "nextCandleTimeIst": "07 Dec, 03:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "nextOpen": 25989.1,
+              "nextHigh": 26000,
+              "nextLow": 25976.1,
+              "nextClose": 25995,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 26001.56,
+                "buyTargets": [
+                  26028.87,
+                  26069.21,
+                  26109.58,
+                  26149.98
+                ],
+                "buyStoploss": 25961.27,
+                "sellBelow": 25961.27,
+                "sellTargets": [
+                  25933.96,
+                  25893.71,
+                  25853.48,
+                  25813.29
+                ],
+                "sellStoploss": 26001.56
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 26001.56,
+                "extremePrice": 26000,
+                "diff": 1.56,
+                "errPct": 0.006
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25961.27,
+                "extremePrice": 25976.1,
+                "diff": 14.83,
+                "errPct": 0.0571
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 20.92,
+              "lowerWickPct": 54.39
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796629500,
+              "prevCandleTimeIst": "07 Dec, 01:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25877,
+              "nextCandleTs": 1796633100,
+              "nextCandleTimeIst": "07 Dec, 02:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "02:15 pm – 03:15 pm IST",
+              "nextOpen": 25885,
+              "nextHigh": 26013,
+              "nextLow": 25865,
+              "nextClose": 25987,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25880.77,
+                "buyTargets": [
+                  25908.04,
+                  25948.28,
+                  25988.56,
+                  26028.87
+                ],
+                "buyStoploss": 25840.56,
+                "sellBelow": 25840.56,
+                "sellTargets": [
+                  25813.29,
+                  25773.13,
+                  25733,
+                  25692.9
+                ],
+                "sellStoploss": 25880.77
+              },
+              "bestHighMatch": {
+                "id": "R4",
+                "name": "Rec Buy T4 (R4)",
+                "price": 26028.87,
+                "extremePrice": 26013,
+                "diff": 15.87,
+                "errPct": 0.061
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25840.56,
+                "extremePrice": 25865,
+                "diff": 24.44,
+                "errPct": 0.0946
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 17.57,
+              "lowerWickPct": 13.51
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796625900,
+              "prevCandleTimeIst": "07 Dec, 12:15 pm IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25891,
+              "nextCandleTs": 1796629500,
+              "nextCandleTimeIst": "07 Dec, 01:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "01:15 pm – 02:15 pm IST",
+              "nextOpen": 25890,
+              "nextHigh": 25900,
+              "nextLow": 25861.2,
+              "nextClose": 25877,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25921,
+                "buyTargets": [
+                  25948.28,
+                  25988.56,
+                  26028.87,
+                  26069.21
+                ],
+                "buyStoploss": 25880.77,
+                "sellBelow": 25880.77,
+                "sellTargets": [
+                  25853.48,
+                  25813.29,
+                  25773.13,
+                  25733
+                ],
+                "sellStoploss": 25921
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25921,
+                "extremePrice": 25900,
+                "diff": 21,
+                "errPct": 0.081
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25853.48,
+                "extremePrice": 25861.2,
+                "diff": 7.72,
+                "errPct": 0.0299
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 25.77,
+              "lowerWickPct": 40.72
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796622300,
+              "prevCandleTimeIst": "07 Dec, 11:15 am IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25863,
+              "nextCandleTs": 1796625900,
+              "nextCandleTimeIst": "07 Dec, 12:15 pm IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+              "nextOpen": 25860,
+              "nextHigh": 25899.9,
+              "nextLow": 25806.5,
+              "nextClose": 25891,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25880.77,
+                "buyTargets": [
+                  25908.04,
+                  25948.28,
+                  25988.56,
+                  26028.87
+                ],
+                "buyStoploss": 25840.56,
+                "sellBelow": 25840.56,
+                "sellTargets": [
+                  25813.29,
+                  25773.13,
+                  25733,
+                  25692.9
+                ],
+                "sellStoploss": 25880.77
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25908.04,
+                "extremePrice": 25899.9,
+                "diff": 8.14,
+                "errPct": 0.0314
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25813.29,
+                "extremePrice": 25806.5,
+                "diff": 6.79,
+                "errPct": 0.0263
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 9.53,
+              "lowerWickPct": 57.28
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796618700,
+              "prevCandleTimeIst": "07 Dec, 10:15 am IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25901,
+              "nextCandleTs": 1796622300,
+              "nextCandleTimeIst": "07 Dec, 11:15 am IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "11:15 am – 12:15 pm IST",
+              "nextOpen": 25909,
+              "nextHigh": 25926.8,
+              "nextLow": 25863,
+              "nextClose": 25863,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25921,
+                "buyTargets": [
+                  25948.28,
+                  25988.56,
+                  26028.87,
+                  26069.21
+                ],
+                "buyStoploss": 25880.77,
+                "sellBelow": 25880.77,
+                "sellTargets": [
+                  25853.48,
+                  25813.29,
+                  25773.13,
+                  25733
+                ],
+                "sellStoploss": 25921
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25921,
+                "extremePrice": 25926.8,
+                "diff": 5.8,
+                "errPct": 0.0224
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25853.48,
+                "extremePrice": 25863,
+                "diff": 9.52,
+                "errPct": 0.0368
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 27.9,
+              "lowerWickPct": 0
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796615100,
+              "prevCandleTimeIst": "07 Dec, 09:15 am IST",
+              "prevDateKey": "2026-12-07",
+              "prevClose": 25836,
+              "nextCandleTs": 1796618700,
+              "nextCandleTimeIst": "07 Dec, 10:15 am IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "10:15 am – 11:15 am IST",
+              "nextOpen": 25830.1,
+              "nextHigh": 25910,
+              "nextLow": 25805.4,
+              "nextClose": 25901,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25840.56,
+                "buyTargets": [
+                  25867.83,
+                  25908.04,
+                  25948.28,
+                  25988.56
+                ],
+                "buyStoploss": 25800.39,
+                "sellBelow": 25800.39,
+                "sellTargets": [
+                  25773.13,
+                  25733,
+                  25692.9,
+                  25652.84
+                ],
+                "sellStoploss": 25840.56
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 25908.04,
+                "extremePrice": 25910,
+                "diff": 1.96,
+                "errPct": 0.0076
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25800.39,
+                "extremePrice": 25805.4,
+                "diff": 5.01,
+                "errPct": 0.0194
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 8.6,
+              "lowerWickPct": 23.61
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796377500,
+              "prevCandleTimeIst": "04 Dec, 03:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25830.8,
+              "nextCandleTs": 1796615100,
+              "nextCandleTimeIst": "07 Dec, 09:15 am IST",
+              "nextDateKey": "2026-12-07",
+              "candleBatchLabel": "09:15 am – 10:15 am IST",
+              "nextOpen": 25801.2,
+              "nextHigh": 25925,
+              "nextLow": 25786.1,
+              "nextClose": 25836,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25840.56,
+                "buyTargets": [
+                  25867.83,
+                  25908.04,
+                  25948.28,
+                  25988.56
+                ],
+                "buyStoploss": 25800.39,
+                "sellBelow": 25800.39,
+                "sellTargets": [
+                  25773.13,
+                  25733,
+                  25692.9,
+                  25652.84
+                ],
+                "sellStoploss": 25840.56
+              },
+              "bestHighMatch": {
+                "id": "R2",
+                "name": "Rec Buy T2 (R2)",
+                "price": 25908.04,
+                "extremePrice": 25925,
+                "diff": 16.96,
+                "errPct": 0.0655
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25773.13,
+                "extremePrice": 25786.1,
+                "diff": 12.97,
+                "errPct": 0.0503
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 64.07,
+              "lowerWickPct": 10.87
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796373900,
+              "prevCandleTimeIst": "04 Dec, 02:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25880,
+              "nextCandleTs": 1796377500,
+              "nextCandleTimeIst": "04 Dec, 03:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "nextOpen": 25881,
+              "nextHigh": 25881,
+              "nextLow": 25825.4,
+              "nextClose": 25830.8,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25880.77,
+                "buyTargets": [
+                  25908.04,
+                  25948.28,
+                  25988.56,
+                  26028.87
+                ],
+                "buyStoploss": 25840.56,
+                "sellBelow": 25840.56,
+                "sellTargets": [
+                  25813.29,
+                  25773.13,
+                  25733,
+                  25692.9
+                ],
+                "sellStoploss": 25880.77
+              },
+              "bestHighMatch": {
+                "id": "R0",
+                "name": "Rec Buy Above (R0)",
+                "price": 25880.77,
+                "extremePrice": 25881,
+                "diff": 0.23,
+                "errPct": 0.0009
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25813.29,
+                "extremePrice": 25825.4,
+                "diff": 12.11,
+                "errPct": 0.0469
+              },
+              "highAccurate": true,
+              "lowAccurate": false,
+              "upperWickPct": 0,
+              "lowerWickPct": 9.71
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796370300,
+              "prevCandleTimeIst": "04 Dec, 01:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25864.9,
+              "nextCandleTs": 1796373900,
+              "nextCandleTimeIst": "04 Dec, 02:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "02:15 pm – 03:15 pm IST",
+              "nextOpen": 25865.7,
+              "nextHigh": 25896,
+              "nextLow": 25810.3,
+              "nextClose": 25880,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25880.77,
+                "buyTargets": [
+                  25908.04,
+                  25948.28,
+                  25988.56,
+                  26028.87
+                ],
+                "buyStoploss": 25840.56,
+                "sellBelow": 25840.56,
+                "sellTargets": [
+                  25813.29,
+                  25773.13,
+                  25733,
+                  25692.9
+                ],
+                "sellStoploss": 25880.77
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25908.04,
+                "extremePrice": 25896,
+                "diff": 12.04,
+                "errPct": 0.0465
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25813.29,
+                "extremePrice": 25810.3,
+                "diff": 2.99,
+                "errPct": 0.0116
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 18.67,
+              "lowerWickPct": 64.64
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796366700,
+              "prevCandleTimeIst": "04 Dec, 12:15 pm IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25870,
+              "nextCandleTs": 1796370300,
+              "nextCandleTimeIst": "04 Dec, 01:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "01:15 pm – 02:15 pm IST",
+              "nextOpen": 25874.3,
+              "nextHigh": 25899,
+              "nextLow": 25820,
+              "nextClose": 25864.9,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25880.77,
+                "buyTargets": [
+                  25908.04,
+                  25948.28,
+                  25988.56,
+                  26028.87
+                ],
+                "buyStoploss": 25840.56,
+                "sellBelow": 25840.56,
+                "sellTargets": [
+                  25813.29,
+                  25773.13,
+                  25733,
+                  25692.9
+                ],
+                "sellStoploss": 25880.77
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25908.04,
+                "extremePrice": 25899,
+                "diff": 9.04,
+                "errPct": 0.0349
+              },
+              "bestLowMatch": {
+                "id": "S1",
+                "name": "Rec Sell T1 (S1)",
+                "price": 25813.29,
+                "extremePrice": 25820,
+                "diff": 6.71,
+                "errPct": 0.026
+              },
+              "highAccurate": false,
+              "lowAccurate": false,
+              "upperWickPct": 31.27,
+              "lowerWickPct": 56.84
+            },
+            {
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "prevCandleTs": 1796363100,
+              "prevCandleTimeIst": "04 Dec, 11:15 am IST",
+              "prevDateKey": "2026-12-04",
+              "prevClose": 25830,
+              "nextCandleTs": 1796366700,
+              "nextCandleTimeIst": "04 Dec, 12:15 pm IST",
+              "nextDateKey": "2026-12-04",
+              "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+              "nextOpen": 25825,
+              "nextHigh": 25876.8,
+              "nextLow": 25800,
+              "nextClose": 25870,
+              "isCurrentCandle": false,
+              "gannRecommendation": {
+                "buyAbove": 25840.56,
+                "buyTargets": [
+                  25867.83,
+                  25908.04,
+                  25948.28,
+                  25988.56
+                ],
+                "buyStoploss": 25800.39,
+                "sellBelow": 25800.39,
+                "sellTargets": [
+                  25773.13,
+                  25733,
+                  25692.9,
+                  25652.84
+                ],
+                "sellStoploss": 25840.56
+              },
+              "bestHighMatch": {
+                "id": "R1",
+                "name": "Rec Buy T1 (R1)",
+                "price": 25867.83,
+                "extremePrice": 25876.8,
+                "diff": 8.97,
+                "errPct": 0.0347
+              },
+              "bestLowMatch": {
+                "id": "S0",
+                "name": "Rec Sell Below (S0)",
+                "price": 25800.39,
+                "extremePrice": 25800,
+                "diff": 0.39,
+                "errPct": 0.0015
+              },
+              "highAccurate": false,
+              "lowAccurate": true,
+              "upperWickPct": 8.85,
+              "lowerWickPct": 32.55
+            }
+          ],
+          "notedHits": [
+            {
+              "id": "2026-12-04|NIFTY FUT|1796377500|HIGH|R0",
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "dateKey": "2026-12-04",
+              "matchType": "HIGH_AT_RESISTANCE",
+              "suggestedSide": "PE",
+              "signalLabel": "HIGH TAKEN → PUT (PE)",
+              "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+              "prevCandleTs": 1796373900,
+              "prevCandleTimeIst": "04 Dec, 02:15 pm IST",
+              "prevClose": 25880,
+              "nextCandleTs": 1796377500,
+              "nextCandleTimeIst": "04 Dec, 03:15 pm IST",
+              "candleOpen": 25881,
+              "candleHigh": 25881,
+              "candleLow": 25825.4,
+              "candleClose": 25830.8,
+              "wickPct": 0,
+              "closeRejected": true,
+              "wickRejectionConfirmed": false,
+              "matchedLevelId": "R0",
+              "matchedLevelName": "Rec Buy Above (R0)",
+              "matchedLevelPrice": 25880.77,
+              "actualExtremePrice": 25881,
+              "diffPts": 0.23,
+              "errPct": 0.0009,
+              "gannStopLoss": 25880.77,
+              "gannTargets": [
+                25813.29,
+                25773.13,
+                25733,
+                25692.9
+              ],
+              "keptExtreme": 25881,
+              "keptBroken": true,
+              "targetsHit": [
+                "T1"
+              ],
+              "status": "KEPT_HIGH_BROKEN",
+              "noteReason": "NIFTY FUT 1H (04 Dec, 03:15 pm IST) High 25881.00 matched Rec Buy Above (R0) 25880.77 (from prior 1H Close 25880.00, Err 0.0009%)"
+            },
+            {
+              "id": "2026-12-04|NIFTY FUT|1796366700|LOW|S0",
+              "instrument": "NIFTY FUT",
+              "displayName": "NIFTY Near Future",
+              "contractSymbol": "NIFTY26DECFUT",
+              "dateKey": "2026-12-04",
+              "matchType": "LOW_AT_SUPPORT",
+              "suggestedSide": "CE",
+              "signalLabel": "LOW TAKEN → CALL (CE)",
+              "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+              "prevCandleTs": 1796363100,
+              "prevCandleTimeIst": "04 Dec, 11:15 am IST",
+              "prevClose": 25830,
+              "nextCandleTs": 1796366700,
+              "nextCandleTimeIst": "04 Dec, 12:15 pm IST",
+              "candleOpen": 25825,
+              "candleHigh": 25876.8,
+              "candleLow": 25800,
+              "candleClose": 25870,
+              "wickPct": 32.55,
+              "closeRejected": true,
+              "wickRejectionConfirmed": true,
+              "matchedLevelId": "S0",
+              "matchedLevelName": "Rec Sell Below (S0)",
+              "matchedLevelPrice": 25800.39,
+              "actualExtremePrice": 25800,
+              "diffPts": 0.39,
+              "errPct": 0.0015,
+              "gannStopLoss": 25800.39,
+              "gannTargets": [
+                25867.83,
+                25908.04,
+                25948.28,
+                25988.56
+              ],
+              "keptExtreme": 25800,
+              "keptBroken": true,
+              "targetsHit": [
+                "T1",
+                "T2",
+                "T3",
+                "T4"
+              ],
+              "status": "KEPT_LOW_BROKEN",
+              "noteReason": "NIFTY FUT 1H (04 Dec, 12:15 pm IST) Low 25800.00 matched Rec Sell Below (S0) 25800.39 (from prior 1H Close 25830.00, Err 0.0015%)"
+            }
+          ]
+        }
+      },
+      "vix": {
+        "value": 14.52,
+        "prevClose": 14.43,
+        "change": 0.09,
+        "changePct": 0.62,
+        "regime": "MODERATE VOL (Balanced)",
+        "fetchedAt": "2026-12-09T05:54:09.837Z"
+      }
+    },
+    "indicators": {
+      "technicalDirection": "BEARISH",
+      "bullVotes": 6,
+      "bearVotes": 13,
+      "timeframe1h": {
+        "timeframe": "1H",
+        "candleCount": 21,
+        "livePrice": 25901.75,
+        "buyCount": 3,
+        "sellCount": 3,
+        "neutralCount": 4,
+        "buyPct": 15,
+        "sellPct": 15,
+        "maxWeight": 50,
+        "items": [
+          {
+            "id": "rsi14",
+            "name": "RSI (14)",
+            "valueLabel": "59.5",
+            "ruleSummary": "RSI > 52 (Bullish)",
+            "signal": "BUY",
+            "weightPct": 5,
+            "buyPct": 5,
+            "sellPct": 0
+          },
+          {
+            "id": "emaCrossover",
+            "name": "EMA (30/100) Crossover",
+            "valueLabel": "—",
+            "ruleSummary": "Insufficient bars",
+            "signal": "NEUTRAL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 0
+          },
+          {
+            "id": "vwap",
+            "name": "VWAP",
+            "valueLabel": "25945.6",
+            "ruleSummary": "Price < VWAP (Session Avg)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "supertrend",
+            "name": "Supertrend (10,3)",
+            "valueLabel": "26109.5",
+            "ruleSummary": "Price < Supertrend",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "macd",
+            "name": "MACD (12,26,9)",
+            "valueLabel": "—",
+            "ruleSummary": "—",
+            "signal": "NEUTRAL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 0
+          },
+          {
+            "id": "vix",
+            "name": "India VIX",
+            "valueLabel": "14.52 (+0.62%)",
+            "ruleSummary": "VIX Stable (Neutral)",
+            "signal": "NEUTRAL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 0
+          },
+          {
+            "id": "bollinger",
+            "name": "Bollinger Band (20,2)",
+            "valueLabel": "25625 · 25875 · 26125",
+            "ruleSummary": "Price > BB Mid",
+            "signal": "BUY",
+            "weightPct": 5,
+            "buyPct": 5,
+            "sellPct": 0
+          },
+          {
+            "id": "keltner",
+            "name": "Keltner Channel (20,2)",
+            "valueLabel": "25698 · 25871 · 26045",
+            "ruleSummary": "Price > KC Mid",
+            "signal": "BUY",
+            "weightPct": 5,
+            "buyPct": 5,
+            "sellPct": 0
+          },
+          {
+            "id": "cpr",
+            "name": "CPR (Prev-Day Range)",
+            "valueLabel": "25960 – 26008",
+            "ruleSummary": "Price < Bottom CPR",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "gannBox",
+            "name": "Gann Box",
+            "valueLabel": "25849 · 25905 · 25961",
+            "ruleSummary": "Inside 0.382–0.618 Box",
+            "signal": "NEUTRAL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 0
+          }
+        ]
+      },
+      "timeframe15m": {
+        "timeframe": "15m",
+        "candleCount": 502,
+        "livePrice": 25901.75,
+        "buyCount": 1,
+        "sellCount": 8,
+        "neutralCount": 1,
+        "buyPct": 5,
+        "sellPct": 40,
+        "maxWeight": 50,
+        "items": [
+          {
+            "id": "rsi14",
+            "name": "RSI (14)",
+            "valueLabel": "47.8",
+            "ruleSummary": "RSI < 48 (Bearish)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "emaCrossover",
+            "name": "EMA (30/100) Crossover",
+            "valueLabel": "25950.9 / 25857.5",
+            "ruleSummary": "EMA 30 > EMA 100",
+            "signal": "BUY",
+            "weightPct": 5,
+            "buyPct": 5,
+            "sellPct": 0
+          },
+          {
+            "id": "vwap",
+            "name": "VWAP",
+            "valueLabel": "25948.7",
+            "ruleSummary": "Price < VWAP (Session Avg)",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "supertrend",
+            "name": "Supertrend (10,3)",
+            "valueLabel": "26039.7",
+            "ruleSummary": "Price < Supertrend",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "macd",
+            "name": "MACD (12,26,9)",
+            "valueLabel": "-8.8 / 1.2",
+            "ruleSummary": "MACD < Signal",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "vix",
+            "name": "India VIX",
+            "valueLabel": "14.52 (+0.62%)",
+            "ruleSummary": "VIX Stable (Neutral)",
+            "signal": "NEUTRAL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 0
+          },
+          {
+            "id": "bollinger",
+            "name": "Bollinger Band (20,2)",
+            "valueLabel": "25884 · 25965 · 26046",
+            "ruleSummary": "Price < BB Mid",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "keltner",
+            "name": "Keltner Channel (20,2)",
+            "valueLabel": "25873 · 25955 · 26037",
+            "ruleSummary": "Price < KC Mid",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "cpr",
+            "name": "CPR (Prev-Day Range)",
+            "valueLabel": "25960 – 26008",
+            "ruleSummary": "Price < Bottom CPR",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          },
+          {
+            "id": "gannBox",
+            "name": "Gann Box",
+            "valueLabel": "25985 · 26015 · 26045",
+            "ruleSummary": "Price < Gann 0.382",
+            "signal": "SELL",
+            "weightPct": 5,
+            "buyPct": 0,
+            "sellPct": 5
+          }
+        ]
+      },
+      "oiSummary": {
+        "expiry": "2026-12-15",
+        "pcr": 0.82,
+        "oiSentiment": "BEARISH",
+        "support": 25900,
+        "resistance": 26000,
+        "maxPain": 26000
+      }
+    },
+    "optionsPool": {
+      "expiry": "2026-12-15",
+      "expiryDates": [
+        "2026-12-15",
+        "2026-12-22",
+        "2026-12-29",
+        "2027-01-05",
+        "2027-01-12",
+        "2027-01-25",
+        "2027-02-23"
+      ],
+      "lotSize": 65,
+      "spotPrice": 25939.7,
+      "minPremium": 70,
+      "maxPremium": 120,
+      "cePool": [
+        {
+          "symbol": "NIFTY 26200 CE",
+          "underlying": "NIFTY",
+          "expiry": "2026-12-15",
+          "strike": 26200,
+          "optionType": "CE",
+          "ltp": 103.6,
+          "oi": 104545,
+          "oiChange": 45618,
+          "volume": 42021785,
+          "iv": null,
+          "lotSize": 65,
+          "capitalPerLot": 6734,
+          "distFromSweetSpot": 8.6,
+          "atmDist": 260.3,
+          "liquidityOk": true,
+          "atmProximityOk": true
+        },
+        {
+          "symbol": "NIFTY 26250 CE",
+          "underlying": "NIFTY",
+          "expiry": "2026-12-15",
+          "strike": 26250,
+          "optionType": "CE",
+          "ltp": 88,
+          "oi": 32962,
+          "oiChange": 20560,
+          "volume": 19808620,
+          "iv": null,
+          "lotSize": 65,
+          "capitalPerLot": 5720,
+          "distFromSweetSpot": 7,
+          "atmDist": 310.3,
+          "liquidityOk": true,
+          "atmProximityOk": false
+        },
+        {
+          "symbol": "NIFTY 26300 CE",
+          "underlying": "NIFTY",
+          "expiry": "2026-12-15",
+          "strike": 26300,
+          "optionType": "CE",
+          "ltp": 73.55,
+          "oi": 110754,
+          "oiChange": 27293,
+          "volume": 35494420,
+          "iv": null,
+          "lotSize": 65,
+          "capitalPerLot": 4780.75,
+          "distFromSweetSpot": 21.45,
+          "atmDist": 360.3,
+          "liquidityOk": true,
+          "atmProximityOk": false
+        }
+      ],
+      "pePool": [
+        {
+          "symbol": "NIFTY 25750 PE",
+          "underlying": "NIFTY",
+          "expiry": "2026-12-15",
+          "strike": 25750,
+          "optionType": "PE",
+          "ltp": 93.5,
+          "oi": 30548,
+          "oiChange": 9998,
+          "volume": 21536385,
+          "iv": null,
+          "lotSize": 65,
+          "capitalPerLot": 6077.5,
+          "distFromSweetSpot": 1.5,
+          "atmDist": 189.7,
+          "liquidityOk": true,
+          "atmProximityOk": true
+        },
+        {
+          "symbol": "NIFTY 25800 PE",
+          "underlying": "NIFTY",
+          "expiry": "2026-12-15",
+          "strike": 25800,
+          "optionType": "PE",
+          "ltp": 108.55,
+          "oi": 96425,
+          "oiChange": 33428,
+          "volume": 51167155,
+          "iv": null,
+          "lotSize": 65,
+          "capitalPerLot": 7055.75,
+          "distFromSweetSpot": 13.55,
+          "atmDist": 139.7,
+          "liquidityOk": true,
+          "atmProximityOk": true
+        },
+        {
+          "symbol": "NIFTY 25700 PE",
+          "underlying": "NIFTY",
+          "expiry": "2026-12-15",
+          "strike": 25700,
+          "optionType": "PE",
+          "ltp": 79.4,
+          "oi": 101405,
+          "oiChange": 38663,
+          "volume": 38630735,
+          "iv": null,
+          "lotSize": 65,
+          "capitalPerLot": 5161,
+          "distFromSweetSpot": 15.6,
+          "atmDist": 239.7,
+          "liquidityOk": true,
+          "atmProximityOk": true
+        }
+      ],
+      "recommendedCe": {
+        "symbol": "NIFTY 26200 CE",
+        "underlying": "NIFTY",
+        "expiry": "2026-12-15",
+        "strike": 26200,
+        "optionType": "CE",
+        "ltp": 103.6,
+        "oi": 104545,
+        "oiChange": 45618,
+        "volume": 42021785,
+        "iv": null,
+        "lotSize": 65,
+        "capitalPerLot": 6734,
+        "distFromSweetSpot": 8.6,
+        "atmDist": 260.3,
+        "liquidityOk": true,
+        "atmProximityOk": true
+      },
+      "recommendedPe": {
+        "symbol": "NIFTY 25750 PE",
+        "underlying": "NIFTY",
+        "expiry": "2026-12-15",
+        "strike": 25750,
+        "optionType": "PE",
+        "ltp": 93.5,
+        "oi": 30548,
+        "oiChange": 9998,
+        "volume": 21536385,
+        "iv": null,
+        "lotSize": 65,
+        "capitalPerLot": 6077.5,
+        "distFromSweetSpot": 1.5,
+        "atmDist": 189.7,
+        "liquidityOk": true,
+        "atmProximityOk": true
+      }
+    },
+    "tips": [],
+    "indicatorWatchSetup": null,
+    "notedHits": [
+      {
+        "id": "2026-12-04|NIFTY FUT|1796377500|HIGH|R0",
+        "instrument": "NIFTY FUT",
+        "displayName": "NIFTY Near Future",
+        "contractSymbol": "NIFTY26DECFUT",
+        "dateKey": "2026-12-04",
+        "matchType": "HIGH_AT_RESISTANCE",
+        "suggestedSide": "PE",
+        "signalLabel": "HIGH TAKEN → PUT (PE)",
+        "prevCandleTs": 1796373900,
+        "prevCandleTimeIst": "04 Dec, 02:15 pm IST",
+        "prevClose": 25880,
+        "nextCandleTs": 1796377500,
+        "nextCandleTimeIst": "04 Dec, 03:15 pm IST",
+        "candleHigh": 25881,
+        "candleLow": 25825.4,
+        "candleClose": 25830.8,
+        "matchedLevelId": "R0",
+        "matchedLevelName": "Rec Buy Above (R0)",
+        "matchedLevelPrice": 25880.77,
+        "actualExtremePrice": 25881,
+        "diffPts": 0.23,
+        "errPct": 0.0009,
+        "gannStopLoss": 25880.77,
+        "gannTargets": [
+          25813.29,
+          25773.13,
+          25733,
+          25692.9
+        ],
+        "keptExtreme": 25881,
+        "keptBroken": true,
+        "targetsHit": [
+          "T1"
+        ],
+        "status": "KEPT_HIGH_BROKEN",
+        "noteReason": "NIFTY FUT 1H (04 Dec, 03:15 pm IST) High 25881.00 matched Rec Buy Above (R0) 25880.77 (from prior 1H Close 25880.00, Err 0.0009%)",
+        "notedAt": "2026-12-08T08:41:04.806Z",
+        "lastUpdatedAt": "2026-12-09T05:54:10.006Z",
+        "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+        "generatedTimeIst": "08 Dec, 02:11 pm IST",
+        "candleOpen": 25881,
+        "wickPct": 0,
+        "closeRejected": true,
+        "wickRejectionConfirmed": false,
+        "generatedAt": "2026-12-08T08:41:04.806Z"
+      },
+      {
+        "id": "2026-12-04|NIFTY FUT|1796366700|LOW|S0",
+        "instrument": "NIFTY FUT",
+        "displayName": "NIFTY Near Future",
+        "contractSymbol": "NIFTY26DECFUT",
+        "dateKey": "2026-12-04",
+        "matchType": "LOW_AT_SUPPORT",
+        "suggestedSide": "CE",
+        "signalLabel": "LOW TAKEN → CALL (CE)",
+        "prevCandleTs": 1796363100,
+        "prevCandleTimeIst": "04 Dec, 11:15 am IST",
+        "prevClose": 25830,
+        "nextCandleTs": 1796366700,
+        "nextCandleTimeIst": "04 Dec, 12:15 pm IST",
+        "candleHigh": 25876.8,
+        "candleLow": 25800,
+        "candleClose": 25870,
+        "matchedLevelId": "S0",
+        "matchedLevelName": "Rec Sell Below (S0)",
+        "matchedLevelPrice": 25800.39,
+        "actualExtremePrice": 25800,
+        "diffPts": 0.39,
+        "errPct": 0.0015,
+        "gannStopLoss": 25800.39,
+        "gannTargets": [
+          25867.83,
+          25908.04,
+          25948.28,
+          25988.56
+        ],
+        "keptExtreme": 25800,
+        "keptBroken": true,
+        "targetsHit": [
+          "T1",
+          "T2",
+          "T3",
+          "T4"
+        ],
+        "status": "KEPT_LOW_BROKEN",
+        "noteReason": "NIFTY FUT 1H (04 Dec, 12:15 pm IST) Low 25800.00 matched Rec Sell Below (S0) 25800.39 (from prior 1H Close 25830.00, Err 0.0015%)",
+        "notedAt": "2026-12-08T08:41:04.806Z",
+        "lastUpdatedAt": "2026-12-09T05:54:10.006Z",
+        "candleBatchLabel": "12:15 pm – 01:15 pm IST",
+        "generatedTimeIst": "08 Dec, 02:11 pm IST",
+        "candleOpen": 25825,
+        "wickPct": 32.55,
+        "closeRejected": true,
+        "wickRejectionConfirmed": true,
+        "generatedAt": "2026-12-08T08:41:04.806Z"
+      },
+      {
+        "id": "2026-12-03|NIFTY FUT|1796291100|HIGH|R0",
+        "instrument": "NIFTY FUT",
+        "displayName": "NIFTY Near Future",
+        "contractSymbol": "NIFTY26DECFUT",
+        "dateKey": "2026-12-03",
+        "matchType": "HIGH_AT_RESISTANCE",
+        "suggestedSide": "PE",
+        "signalLabel": "SELL / Bearish PE",
+        "prevCandleTs": 1796287500,
+        "prevCandleTimeIst": "03 Dec, 02:15 pm IST",
+        "prevClose": 25780,
+        "nextCandleTs": 1796291100,
+        "nextCandleTimeIst": "03 Dec, 03:15 pm IST",
+        "candleHigh": 25800,
+        "candleLow": 25771.8,
+        "candleClose": 25781.1,
+        "matchedLevelId": "R0",
+        "matchedLevelName": "Rec Buy Above (R0)",
+        "matchedLevelPrice": 25800.39,
+        "actualExtremePrice": 25800,
+        "diffPts": 0.39,
+        "errPct": 0.0015,
+        "gannStopLoss": 25800.39,
+        "gannTargets": [
+          25733,
+          25692.9,
+          25652.84,
+          25612.8
+        ],
+        "keptExtreme": 25800,
+        "keptBroken": true,
+        "targetsHit": [
+          "T1",
+          "T2",
+          "T3",
+          "T4"
+        ],
+        "status": "KEPT_HIGH_BROKEN",
+        "noteReason": "NIFTY FUT 1H (03 Dec, 03:15 pm IST) High 25800.00 matched Rec Buy Above (R0) 25800.39 (from prior 1H Close 25780.00, Err 0.0015%)",
+        "notedAt": "2026-12-08T08:41:04.806Z",
+        "lastUpdatedAt": "2026-12-08T08:41:04.806Z",
+        "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+        "generatedTimeIst": "08 Dec, 02:11 pm IST"
+      },
+      {
+        "id": "2026-12-01|NIFTY|1796118300|LOW|S2",
+        "instrument": "NIFTY",
+        "displayName": "NIFTY 50 Index",
+        "contractSymbol": "NIFTY",
+        "dateKey": "2026-12-01",
+        "matchType": "LOW_AT_SUPPORT",
+        "suggestedSide": "CE",
+        "signalLabel": "BUY / Bullish CE",
+        "prevCandleTs": 1796114700,
+        "prevCandleTimeIst": "01 Dec, 02:15 pm IST",
+        "prevClose": 25989.7,
+        "nextCandleTs": 1796118300,
+        "nextCandleTimeIst": "01 Dec, 03:15 pm IST",
+        "candleHigh": 25989.7,
+        "candleLow": 25893.25,
+        "candleClose": 25893.25,
+        "matchedLevelId": "S2",
+        "matchedLevelName": "Rec Sell T2 (S2)",
+        "matchedLevelPrice": 25893.71,
+        "actualExtremePrice": 25893.25,
+        "diffPts": 0.46,
+        "errPct": 0.0018,
+        "gannStopLoss": 25961.27,
+        "gannTargets": [
+          26028.87,
+          26069.21,
+          26109.58,
+          26149.98
+        ],
+        "keptExtreme": 25893.25,
+        "keptBroken": true,
+        "targetsHit": [
+          "T1",
+          "T2",
+          "T3"
+        ],
+        "status": "KEPT_LOW_BROKEN",
+        "noteReason": "NIFTY 1H (01 Dec, 03:15 pm IST) Low 25893.25 matched Rec Sell T2 (S2) 25893.71 (from prior 1H Close 25989.70, Err 0.0018%)",
+        "notedAt": "2026-12-08T09:38:57.973Z",
+        "lastUpdatedAt": "2026-12-08T09:54:33.226Z",
+        "candleBatchLabel": "03:15 pm – 03:30 pm IST",
+        "generatedTimeIst": "08 Dec, 03:08 pm IST"
+      }
+    ],
+    "todayNotedCount": 0,
+    "activeHoldingHitsCount": 0
+  }
+}
