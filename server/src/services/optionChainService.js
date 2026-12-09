@@ -686,7 +686,38 @@ export async function getOptionChainForInstrument({
     }
   }
 
-  const publicOc = await fetchPublicGrowwOptionChain(publicSlug, fetchImpl);
+  let publicOc = null;
+  try {
+    publicOc = await fetchPublicGrowwOptionChain(publicSlug, fetchImpl);
+  } catch {
+    publicOc = null;
+  }
+
+  // Fallback cleanly to Groww SSR multi-expiry option page if public JSON endpoint is temporarily blocked/throttled
+  if (!publicOc?.strikes?.length) {
+    try {
+      const ssrOc = await fetchGrowwSsrOptionChain({
+        urlPathPrefix: 'options',
+        slug: publicSlug,
+        requestedExpiry: '',
+        fetchImpl,
+      });
+      if (ssrOc?.strikes?.length) {
+        publicOc = {
+          expiry: ssrOc.expiry,
+          expiryDates: ssrOc.expiryDates,
+          lotSize: ssrOc.lotSize,
+          strikes: ssrOc.strikes,
+        };
+        if (!effectiveSpot && ssrOc.spotPrice) {
+          effectiveSpot = ssrOc.spotPrice;
+        }
+      }
+    } catch {
+      // Leave null cleanly if both public & SSR Groww feeds are unreachable
+    }
+  }
+
   if (!publicOc?.strikes?.length) {
     return null;
   }

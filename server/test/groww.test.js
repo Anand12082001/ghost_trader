@@ -6309,6 +6309,186 @@ test('55. Exclusive Nifty strictly projects NO tips without an unbroken today Ga
   assert.ok(highPeTip.candleBatchLabel.includes('–') && highPeTip.candleBatchLabel.includes('IST'));
 });
 
+test('56. When a Gann level breaks after tips were generated, Exclusive Nifty & Origin 4/5 trackers issue immediate exit on provided tips', async () => {
+  const { buildExclusiveNiftyAnalysis } = await import('../src/services/exclusiveNiftyService.js');
+  const { calculateGannSquareOf9 } = await import('../src/services/gannSq9Service.js');
+  const { recordAndFollowExclusiveTips, recordAndFollowDailyTips, getDailyTipsReport } = await import(
+    '../src/services/tipsTrackerService.js'
+  );
+
+  const dayOpen = Math.floor(Date.parse('2026-12-09T03:45:00Z') / 1000);
+  const g25830 = calculateGannSquareOf9(25830, { includeGrid: false });
+  const exactSupS0 = g25830.sellEntry; // 25800.39
+  const matchedLow = Number((exactSupS0 + 0.11).toFixed(2));
+
+  const spotHolding = [
+    [dayOpen, 25810, 25845, 25805, 25830, 0],
+    [dayOpen + 3600, 25828, 25864, matchedLow, 25861, 0], // Low taken with rejection wick & close above S0
+  ];
+  const futHolding = [
+    [dayOpen, 25820, 25855, 25810, 25830, 400000],
+    [dayOpen + 3600, 25830, 25892, matchedLow, 25882, 650000],
+  ];
+  const m15 = Array.from({ length: 30 }, (_, i) => {
+    const c = 25800 + i * 4;
+    return [dayOpen - (30 - i) * 900, c - 3, c + 5, c - 4, c, 120000];
+  });
+  const daily = Array.from({ length: 15 }, (_, i) => {
+    const c = 25450 + i * 30;
+    return [dayOpen - (15 - i) * 86400, c - 20, c + 35, c - 25, c, 0];
+  });
+  const chainAtEntry = {
+    expiry: '2026-12-15',
+    lotSize: 65,
+    spotPrice: 25864,
+    pcr: 1.25,
+    oiSentiment: 'BULLISH',
+    levels: { support: 25700, resistance: 26100, maxPain: 25850 },
+    allStrikes: [{ strike: 25850, ceLtp: 96, ceOi: 220000, ceVol: 2500000, peLtp: 82, peOi: 200000, peVol: 2200000 }],
+  };
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-gann-imm-exit-'));
+  try {
+    const reportFile = path.join(tmpDir, 'tips-eod-report.json');
+
+    // Step 1: Tip generated and confirmed while Low holds -> tracked ACTIVE in Origin 5
+    const step1 = buildExclusiveNiftyAnalysis({
+      spotCandles1h: spotHolding,
+      futCandles1h: futHolding,
+      spotCandles15m: m15,
+      spotCandlesDaily: daily,
+      spotLivePrice: 25864,
+      futLivePrice: 25882,
+      futOpenInterest: 520000,
+      futPrevOpenInterest: 450000,
+      futDayChange: 52,
+      optionChain: chainAtEntry,
+      tolerancePct: 0.002,
+      nowIso: '2026-12-09T05:00:00Z',
+    });
+    assert.equal(step1.tips.length, 2);
+    assert.equal(step1.exitedTips.length, 0);
+    assert.equal(step1.tips[0].eligibilityStatus, 'CONFIRMED_PRO_TIP');
+
+    await recordAndFollowExclusiveTips({
+      tips: step1.tips,
+      exitedTips: step1.exitedTips,
+      optionChain: chainAtEntry,
+      now: new Date('2026-12-09T05:00:00Z'),
+      reportFile,
+    });
+
+    // Step 2: Subsequent price breaks BELOW kept Low (25780 < 25800.50) -> must IMMEDIATELY EXIT provided tips!
+    const chainAfterBreak = {
+      ...chainAtEntry,
+      spotPrice: 25780,
+      allStrikes: [{ strike: 25850, ceLtp: 78, ceOi: 215000, ceVol: 2700000, peLtp: 112, peOi: 205000, peVol: 2300000 }],
+    };
+    const spotBroken = [
+      ...spotHolding,
+      [dayOpen + 7200, 25855, 25860, 25775, 25780, 0],
+    ];
+    const futBroken = [
+      ...futHolding,
+      [dayOpen + 7200, 25880, 25884, 25782, 25785, 690000],
+    ];
+    const step2 = buildExclusiveNiftyAnalysis({
+      spotCandles1h: spotBroken,
+      futCandles1h: futBroken,
+      spotCandles15m: m15,
+      spotCandlesDaily: daily,
+      spotLivePrice: 25780,
+      futLivePrice: 25785,
+      optionChain: chainAfterBreak,
+      tolerancePct: 0.002,
+      storedLedger: step1.notedHits,
+      nowIso: '2026-12-09T06:00:00Z',
+    });
+
+    assert.equal(step2.tips.length, 0);
+    assert.equal(step2.exitedTips.length, 2);
+    assert.equal(step2.exitedTips[0].eligibilityStatus, 'IMMEDIATE_EXIT_GANN_BROKEN');
+    assert.equal(step2.exitedTips[0].immediateExitRequired, true);
+    assert.equal(step2.exitedTips[0].tipProvidedBeforeBreak, true);
+    assert.equal(step2.exitedTips[0].optionContract.symbol, 'NIFTY 25850 CE');
+    assert.equal(step2.exitedTips[0].optionContract.exitLtp, 78);
+    assert.ok(step2.exitedTips[0].exitReason.includes('IMMEDIATE EXIT'));
+
+    await recordAndFollowExclusiveTips({
+      tips: step2.tips,
+      exitedTips: step2.exitedTips,
+      optionChain: chainAfterBreak,
+      now: new Date('2026-12-09T06:00:00Z'),
+      reportFile,
+    });
+
+    // Origin 4 equity Gann tip also receives IMMEDIATE EXIT when stock breaks kept Gann level into removedStocks
+    await recordAndFollowDailyTips({
+      sections: {
+        equityTips: { items: [] },
+        indexOptions: { items: [] },
+        futuresEntries: { items: [] },
+        gannRecommendations: {
+          items: [
+            {
+              symbol: 'RELIANCE',
+              direction: 'BUY',
+              ltp: 1410,
+              entryPrice: 1400,
+              stopLoss: 1380,
+              target1: 1430,
+              target2: 1460,
+              reason: 'Gann Support Low held',
+            },
+          ],
+        },
+      },
+      now: new Date('2026-12-09T05:15:00Z'),
+      reportFile,
+    });
+
+    await recordAndFollowDailyTips({
+      sections: {
+        equityTips: { items: [] },
+        indexOptions: { items: [] },
+        futuresEntries: { items: [] },
+        gannRecommendations: { items: [] },
+      },
+      gannData: {
+        stocks: [{ symbol: 'RELIANCE', ltp: 1392 }],
+        removedStocks: [
+          {
+            symbol: 'RELIANCE',
+            signal: 'REMOVED (BROKE LOW)',
+            ltp: 1392,
+            accurateReason: 'Broke kept Low ₹1400.00 (now LTP ₹1392.00)',
+          },
+        ],
+      },
+      now: new Date('2026-12-09T05:45:00Z'),
+      reportFile,
+    });
+
+    const report = await getDailyTipsReport({
+      date: '2026-12-09',
+      refresh: false,
+      now: new Date('2026-12-09T06:00:00Z'),
+      reportFile,
+    });
+    const exitedOrigin5 = report.items.filter((i) => i.origin === 'EXCLUSIVE_NIFTY_PRO');
+    const exitedOrigin4 = report.items.find((i) => i.origin === 'GANN_SQ9_FILTER' && i.symbol === 'RELIANCE');
+    assert.equal(exitedOrigin5.length, 2);
+    assert.ok(exitedOrigin5.every((r) => r.status === 'IMMEDIATE EXIT' && r.outcome === 'EXIT' && r.completed === true && r.completedLtp === 78));
+    assert.equal(exitedOrigin4.status, 'IMMEDIATE EXIT');
+    assert.equal(exitedOrigin4.outcome, 'EXIT');
+    assert.equal(exitedOrigin4.completedLtp, 1392);
+    assert.equal(report.summary.immediateExitCount, 3);
+    assert.equal(report.summary.activeCount, 0);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 
 

@@ -175,12 +175,54 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
   return record;
 }
 
+export function applyImmediateGannExit(record, currentLtp, exitReason = '', now = new Date()) {
+  if (!record || record.completed) return record;
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowIso = nowDate.toISOString();
+  const nowIst = formatIstTimeLabel(nowDate);
+  const livePrice = Number(currentLtp);
+  const exitPrice =
+    Number.isFinite(livePrice) && livePrice > 0
+      ? round2(livePrice)
+      : round2(record.currentLtp || record.entryPrice || 0);
+  const bearish = isBearishDirection(record.direction);
+  const cleanReason =
+    String(exitReason || '').trim() ||
+    'Gann kept High/Low level broke after tip generation — immediate exit triggered.';
+
+  record.status = 'IMMEDIATE EXIT';
+  record.outcome = 'EXIT';
+  record.completed = true;
+  record.immediateExit = true;
+  record.exitReason = cleanReason;
+  record.completedAt = nowIso;
+  record.completedTimeIst = nowIst;
+  record.completedLtp = exitPrice;
+  record.currentLtp = exitPrice;
+  record.lastCheckedAt = nowIso;
+  record.lastCheckedTimeIst = nowIst;
+
+  const pnlPts = round2(bearish ? record.entryPrice - exitPrice : exitPrice - record.entryPrice);
+  const pnlPct = record.entryPrice > 0 ? round2((pnlPts / record.entryPrice) * 100) : 0;
+  record.pnlPts = pnlPts;
+  record.pnlPct = pnlPct;
+  if (!String(record.reason || '').includes('IMMEDIATE EXIT')) {
+    record.reason = record.reason
+      ? `${record.reason} | [IMMEDIATE EXIT @ ${nowIst}: ${cleanReason}]`
+      : cleanReason;
+  }
+  return record;
+}
+
 export function buildDayReportSummary(items = []) {
   const totalTips = items.length;
   const target2HitCount = items.filter((i) => i.status === 'TARGET 2 HIT').length;
   const target1HitCount = items.filter((i) => i.status === 'TARGET 1 HIT').length;
   const targetsCompletedCount = target1HitCount + target2HitCount;
   const stoplossHitCount = items.filter((i) => i.status === 'STOPLOSS HIT').length;
+  const immediateExitCount = items.filter(
+    (i) => i.outcome === 'EXIT' || String(i.status || '').toUpperCase().startsWith('IMMEDIATE EXIT')
+  ).length;
   const activeCount = items.filter((i) => i.status === 'ACTIVE').length;
   const decided = targetsCompletedCount + stoplossHitCount;
   const winRatePct = decided > 0 ? round2((targetsCompletedCount / decided) * 100) : 0;
@@ -244,6 +286,7 @@ export function buildDayReportSummary(items = []) {
       target2HitCount,
       targetsCompletedCount,
       stoplossHitCount,
+      immediateExitCount,
       winRatePct,
       avgPnlPct,
       trailedToCostCount,
@@ -509,8 +552,34 @@ export async function recordAndFollowDailyTips({
     tip.ref.trailingStopLoss = rec.trailingStopLoss ?? null;
   }
 
-  // Also follow any earlier calls generated today that are not in the current snapshot
+  // Also follow any earlier calls generated today that are not in the current snapshot,
+  // and immediately exit any Origin 4 Gann Sq 9 tip if its kept High/Low level broke
+  const removedGannList = Array.isArray(gannData?.removedStocks) ? gannData.removedStocks : [];
   for (const rec of dayBucket.items) {
+    if (rec.origin === 'GANN_SQ9_FILTER' && !rec.completed && removedGannList.length > 0) {
+      const brokenMatch = removedGannList.find((rm) => {
+        if (String(rm?.symbol || '').toUpperCase() !== String(rec.symbol || '').toUpperCase()) {
+          return false;
+        }
+        const rmSide = String(rm?.signal || '').includes('CROSSED HIGH')
+          ? 'SELL'
+          : String(rm?.signal || '').includes('BROKE LOW')
+            ? 'BUY'
+            : rm?.direction || '';
+        return !rmSide || rmSide === rec.direction;
+      });
+      if (brokenMatch) {
+        const exitPrice =
+          Number(brokenMatch.ltp) || lookupPriceForRecord(rec, lookup) || rec.currentLtp;
+        applyImmediateGannExit(
+          rec,
+          exitPrice,
+          brokenMatch.accurateReason || brokenMatch.reason || 'Kept Gann High/Low broken — exit immediately.',
+          now
+        );
+        continue;
+      }
+    }
     if (seenKeysThisPass.has(rec.callKey)) continue;
     const freshPrice = lookupPriceForRecord(rec, lookup);
     if (freshPrice != null) {
@@ -534,6 +603,7 @@ export async function recordAndFollowDailyTips({
  */
 export async function recordAndFollowExclusiveTips({
   tips = [],
+  exitedTips = [],
   optionChain = null,
   now = new Date(),
   reportFile = DEFAULT_TIPS_REPORT_FILE,
@@ -549,6 +619,7 @@ export async function recordAndFollowExclusiveTips({
       t?.optionContract?.symbol &&
       Number(t?.optionContract?.entryPrice) > 0
   );
+  const brokenExits = Array.isArray(exitedTips) ? exitedTips : [];
   const hasExistingExclusive = Boolean(
     dayBucket?.items?.some((item) => item.origin === 'EXCLUSIVE_NIFTY_PRO')
   );
@@ -582,6 +653,9 @@ export async function recordAndFollowExclusiveTips({
     if (!rec) {
       rec = {
         callKey,
+        hitId: tip.hitId || null,
+        instrument: tip.instrument || null,
+        matchedLevelId: tip.underlyingTrigger?.matchedLevelId || null,
         origin: 'EXCLUSIVE_NIFTY_PRO',
         originLabel: 'Origin 5 · Exclusive Nifty PRO (1H Gann + ₹70–₹120)',
         instrumentType: 'EXCLUSIVE_NIFTY_OPTION',
@@ -646,7 +720,24 @@ export async function recordAndFollowExclusiveTips({
 
   for (const rec of activeDay.items) {
     if (rec.origin !== 'EXCLUSIVE_NIFTY_PRO' || rec.completed) continue;
+    const brokenExit = brokenExits.find((ex) => {
+      if (rec.hitId && ex.hitId && rec.hitId === ex.hitId) return true;
+      if (ex.optionContract?.symbol && rec.symbol === ex.optionContract.symbol) return true;
+      return Boolean(
+        rec.instrument &&
+          ex.instrument &&
+          rec.instrument === ex.instrument &&
+          ((rec.matchedLevelId && ex.matchedLevelId && rec.matchedLevelId === ex.matchedLevelId) ||
+            (rec.optionType && ex.optionType && rec.optionType === ex.optionType))
+      );
+    });
     const freshPrice = lookup.optionPrices.get(rec.symbol) ?? null;
+    if (brokenExit) {
+      const exitPrice =
+        freshPrice ?? brokenExit.optionContract?.exitLtp ?? rec.currentLtp ?? rec.entryPrice;
+      applyImmediateGannExit(rec, exitPrice, brokenExit.exitReason, now);
+      continue;
+    }
     if (freshPrice != null) {
       evaluateTipLifecycle(rec, freshPrice, now);
     }

@@ -416,6 +416,7 @@ export function scanHourlyGannTransitions({
         gannTargets: targets,
         keptExtreme: nextHigh,
         keptBroken,
+        brokenByPrice: keptBroken ? round2(maxAfterHigh) : null,
         targetsHit,
         status,
         noteReason: `${instrument} 1H (${nextIst.label}) High ${nextHigh.toFixed(
@@ -475,6 +476,7 @@ export function scanHourlyGannTransitions({
         gannTargets: targets,
         keptExtreme: nextLow,
         keptBroken,
+        brokenByPrice: keptBroken ? round2(minAfterLow) : null,
         targetsHit,
         status,
         noteReason: `${instrument} 1H (${nextIst.label}) Low ${nextLow.toFixed(
@@ -754,6 +756,9 @@ export function buildExclusiveNiftyAnalysis({
         if (maxHighSeen > keptExtreme) {
           copy.keptBroken = true;
           copy.status = 'KEPT_HIGH_BROKEN';
+          copy.brokenAt = copy.brokenAt || nowIso;
+          copy.brokenTimeIst = copy.brokenTimeIst || formatIstTimestampLabel(nowIso);
+          copy.brokenByPrice = round2(maxHighSeen);
         }
       } else if (copy.matchType === 'LOW_AT_SUPPORT' && keptExtreme > 0) {
         const lowCandidates = relevantBars.map((c) => Number(c[3]));
@@ -762,8 +767,15 @@ export function buildExclusiveNiftyAnalysis({
         if (minLowSeen < keptExtreme) {
           copy.keptBroken = true;
           copy.status = 'KEPT_LOW_BROKEN';
+          copy.brokenAt = copy.brokenAt || nowIso;
+          copy.brokenTimeIst = copy.brokenTimeIst || formatIstTimestampLabel(nowIso);
+          copy.brokenByPrice = round2(minLowSeen);
         }
       }
+    }
+    if (copy.keptBroken && !copy.brokenAt) {
+      copy.brokenAt = nowIso;
+      copy.brokenTimeIst = formatIstTimestampLabel(nowIso);
     }
     if (!copy.candleBatchLabel && copy.nextCandleTs) {
       copy.candleBatchLabel = formatHourlyBatchLabel(copy.nextCandleTs);
@@ -776,9 +788,24 @@ export function buildExclusiveNiftyAnalysis({
   for (const fresh of freshById.values()) {
     const existing = mergedById.get(fresh.id);
     const firstNotedAt = existing?.generatedAt || existing?.notedAt || nowIso;
+    const isNowBroken = Boolean(fresh.keptBroken || existing?.keptBroken);
+    const firstBrokenAt = isNowBroken ? existing?.brokenAt || nowIso : null;
     mergedById.set(fresh.id, {
       ...(existing || {}),
       ...fresh,
+      keptBroken: isNowBroken,
+      status: isNowBroken
+        ? fresh.matchType === 'HIGH_AT_RESISTANCE'
+          ? 'KEPT_HIGH_BROKEN'
+          : 'KEPT_LOW_BROKEN'
+        : fresh.status,
+      brokenAt: firstBrokenAt,
+      brokenTimeIst: firstBrokenAt
+        ? existing?.brokenTimeIst || formatIstTimestampLabel(firstBrokenAt)
+        : null,
+      brokenByPrice: isNowBroken
+        ? fresh.brokenByPrice ?? existing?.brokenByPrice ?? null
+        : null,
       notedAt: firstNotedAt,
       generatedAt: firstNotedAt,
       generatedTimeIst: existing?.generatedTimeIst || formatIstTimestampLabel(firstNotedAt),
@@ -995,8 +1022,27 @@ export function buildExclusiveNiftyAnalysis({
     const generatedTimeIst = hit.generatedTimeIst || formatIstTimestampLabel(generatedAt);
     const candleBatchLabel = hit.candleBatchLabel || formatHourlyBatchLabel(hit.nextCandleTs);
 
+    if (optionPlan) {
+      hit.lastProvidedTip = {
+        symbol: optionPlan.symbol,
+        optionType: hit.suggestedSide,
+        entryPrice: optionPlan.entryPrice,
+        entryZone: optionPlan.entryZone,
+        stopLoss: optionPlan.stopLoss,
+        target1: optionPlan.target1,
+        target2: optionPlan.target2,
+        expiry: optionPlan.expiry,
+        lotSize: optionPlan.lotSize,
+        setupGrade,
+        accuracyScorePct,
+        providedAt: hit.lastProvidedTip?.providedAt || generatedAt,
+        providedTimeIst: hit.lastProvidedTip?.providedTimeIst || generatedTimeIst,
+      };
+    }
+
     return {
       id: `tip|${hit.id}`,
+      hitId: hit.id,
       sourceType: 'GANN_1H_CONCEPT',
       instrument: hit.instrument,
       dateKey: hit.dateKey,
@@ -1070,6 +1116,78 @@ export function buildExclusiveNiftyAnalysis({
     };
   });
 
+  // Build IMMEDIATE EXIT alerts for any of today's generated tips whose kept Gann level broke afterwards
+  const liveOptionLookup = new Map();
+  for (const row of optionChain?.allStrikes || optionChain?.nearStrikes || []) {
+    if (Number(row.ceLtp) > 0) liveOptionLookup.set(`NIFTY ${row.strike} CE`, round2(row.ceLtp));
+    if (Number(row.peLtp) > 0) liveOptionLookup.set(`NIFTY ${row.strike} PE`, round2(row.peLtp));
+  }
+  const todayBrokenHits = todayNoted.filter(
+    (h) => h.keptBroken || String(h.status || '').includes('BROKEN')
+  );
+  const exitedTips = todayBrokenHits.map((hit) => {
+    const isBullish = hit.suggestedSide === 'CE';
+    const generatedAt = hit.generatedAt || hit.notedAt || nowIso;
+    const generatedTimeIst = hit.generatedTimeIst || formatIstTimestampLabel(generatedAt);
+    const candleBatchLabel = hit.candleBatchLabel || formatHourlyBatchLabel(hit.nextCandleTs);
+    const exitAt = hit.brokenAt || nowIso;
+    const exitTimeIst = hit.brokenTimeIst || formatIstTimestampLabel(exitAt);
+    const keptExtreme = round2(hit.keptExtreme ?? hit.matchedLevelPrice ?? 0);
+    const instLive = hit.instrument === 'NIFTY FUT' ? futEffectivePrice : spotEffectivePrice;
+    const brokenByPrice = round2(
+      hit.brokenByPrice ?? (instLive > 0 ? instLive : hit.actualExtremePrice ?? keptExtreme)
+    );
+    const prevContract = hit.lastProvidedTip || null;
+    const liveExitLtp = prevContract?.symbol ? liveOptionLookup.get(prevContract.symbol) ?? null : null;
+    const pnlPts =
+      prevContract?.entryPrice && liveExitLtp != null
+        ? round2(liveExitLtp - prevContract.entryPrice)
+        : null;
+    const pnlPct =
+      prevContract?.entryPrice && pnlPts != null
+        ? round2((pnlPts / prevContract.entryPrice) * 100)
+        : null;
+
+    const exitReason = `IMMEDIATE EXIT: ${hit.instrument} ${
+      isBullish ? 'broke below kept Gann Low' : 'broke above kept Gann High'
+    } ₹${keptExtreme.toFixed(2)} (reached ₹${brokenByPrice.toFixed(2)}) after ${
+      hit.suggestedSide
+    } setup was generated at ${generatedTimeIst}. Exit provided tip immediately!`;
+
+    return {
+      id: `exit|${hit.id}`,
+      hitId: hit.id,
+      instrument: hit.instrument,
+      dateKey: hit.dateKey,
+      optionType: hit.suggestedSide,
+      triggerDirectionRule: isBullish ? 'LOW TAKEN → CALL (CE)' : 'HIGH TAKEN → PUT (PE)',
+      generatedAt,
+      generatedTimeIst,
+      candleBatchLabel,
+      exitAt,
+      exitTimeIst,
+      eligibilityStatus: 'IMMEDIATE_EXIT_GANN_BROKEN',
+      exitActionLabel: 'IMMEDIATE EXIT · GANN LEVEL BROKEN',
+      immediateExitRequired: true,
+      tipProvidedBeforeBreak: Boolean(prevContract),
+      keptExtreme,
+      brokenByPrice,
+      matchedLevelId: hit.matchedLevelId,
+      matchedLevelName: hit.matchedLevelName,
+      matchedLevelPrice: hit.matchedLevelPrice,
+      gannStatus: hit.status,
+      optionContract: prevContract
+        ? {
+            ...prevContract,
+            exitLtp: liveExitLtp,
+            pnlPts,
+            pnlPct,
+          }
+        : null,
+      exitReason,
+    };
+  });
+
   // Never project standby option tips when no kept 1H Gann recommendation level exists today
   const indicatorWatchSetup = null;
   const activeCandleBatchLabel =
@@ -1078,7 +1196,7 @@ export function buildExclusiveNiftyAnalysis({
     tips.length > 0
       ? null
       : todayBrokenCount > 0
-        ? `${todayBrokenCount} 1H Gann hit(s) today broke the kept High/Low level — no option tips projected.`
+        ? `IMMEDIATE EXIT triggered on ${todayBrokenCount} today 1H Gann hit(s) whose kept High/Low level broke after tip generation — exit immediately.`
         : 'NIFTY Index & NIFTY Future have not kept a 1H Gann recommendation level from the previous candle close today — no option tips projected.';
 
   return {
@@ -1091,6 +1209,7 @@ export function buildExclusiveNiftyAnalysis({
     sessionWindow,
     gannSatisfiedForTips: tips.length > 0,
     todayBrokenCount,
+    exitedTips,
     noTipReason,
     premiumRange: {
       min: EXCLUSIVE_OPTION_MIN_PREMIUM,
@@ -1492,6 +1611,7 @@ export async function getExclusiveNiftySnapshot({
           : path.join(path.dirname(dataFile), 'tips-eod-report.json');
       await recordAndFollowExclusiveTips({
         tips: payload.tips,
+        exitedTips: payload.exitedTips,
         optionChain: ocData,
         reportFile: derivedReportFile,
       });

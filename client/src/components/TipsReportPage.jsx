@@ -37,6 +37,12 @@ function statusBadgeMeta(status) {
       Icon: ShieldAlert,
     };
   }
+  if (s.startsWith('IMMEDIATE EXIT')) {
+    return {
+      cls: 'border-rose-400/70 bg-rose-500/30 text-rose-100',
+      Icon: ShieldAlert,
+    };
+  }
   return {
     cls: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
     Icon: Activity,
@@ -143,6 +149,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
       if (originFilter !== 'ALL' && item.origin !== originFilter) return false;
       if (statusFilter === 'TARGET' && item.outcome !== 'TARGET') return false;
       if (statusFilter === 'STOPLOSS' && item.outcome !== 'STOPLOSS') return false;
+      if (statusFilter === 'EXIT' && item.outcome !== 'EXIT') return false;
       if (statusFilter === 'ACTIVE' && item.status !== 'ACTIVE') return false;
       return true;
     });
@@ -460,6 +467,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
               { id: 'ALL', label: 'All Statuses' },
               { id: 'TARGET', label: 'Targets Hit' },
               { id: 'STOPLOSS', label: 'Stoploss Hit' },
+              { id: 'EXIT', label: 'Immediate Exit' },
               { id: 'ACTIVE', label: 'Active Only' },
             ].map((st) => (
               <button
@@ -543,8 +551,15 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                           </span>
                         )}
                         {item.completedTimeIst && (
-                          <span className={item.outcome === 'STOPLOSS' ? 'text-rose-300' : 'text-emerald-200'}>
-                            Completed: <b>{item.completedTimeIst}</b> ({formatINR(item.completedLtp)})
+                          <span
+                            className={
+                              item.outcome === 'STOPLOSS' || item.outcome === 'EXIT'
+                                ? 'text-rose-300'
+                                : 'text-emerald-200'
+                            }
+                          >
+                            {item.outcome === 'EXIT' ? 'Immediate Exit:' : 'Completed:'}{' '}
+                            <b>{item.completedTimeIst}</b> ({formatINR(item.completedLtp)})
                           </span>
                         )}
                         {!item.completed && item.lastCheckedTimeIst && (

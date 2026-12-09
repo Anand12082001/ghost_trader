@@ -296,6 +296,7 @@ export default function ExclusiveNiftyPage() {
   };
 
   const tips = data?.tips || [];
+  const exitedTips = data?.exitedTips || [];
   const notedHits = data?.notedHits || [];
   const cePool = data?.optionsPool?.cePool || [];
   const pePool = data?.optionsPool?.pePool || [];
@@ -499,10 +500,90 @@ export default function ExclusiveNiftyPage() {
                 </span>
                 <span className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1 font-bold text-amber-200">
                   {data?.activeHoldingHitsCount ?? tips.length} Holding 1H Tips ·{' '}
-                  {data?.todayBrokenCount ?? 0} Broken
+                  {data?.todayBrokenCount ?? exitedTips.length} Immediate Exit
                 </span>
               </div>
             </div>
+
+            {exitedTips.length > 0 && (
+              <div className="mt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-500/60 bg-rose-500/20 px-4 py-2.5 text-xs font-black text-rose-100 shadow-[0_0_25px_rgba(244,63,94,0.25)]">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 animate-pulse text-rose-300" />
+                    <span>
+                      IMMEDIATE EXIT ALERT ({exitedTips.length}) — KEPT GANN LEVEL BROKEN AFTER TIP GENERATION
+                    </span>
+                  </div>
+                  <span className="rounded-md border border-rose-300/40 bg-black/35 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                    CLOSE PROVIDED OPTION POSITIONS IMMEDIATELY
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {exitedTips.map((ex) => {
+                    const exOpt = ex.optionContract;
+                    return (
+                      <div
+                        key={ex.id}
+                        className="relative rounded-2xl border border-rose-500/55 bg-rose-950/30 p-4 shadow-lg"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/70 bg-rose-500 px-2 py-0.5 text-[10px] font-black text-white uppercase">
+                                IMMEDIATE EXIT
+                              </span>
+                              <span className="rounded-md border border-rose-400/45 bg-rose-500/20 px-2 py-0.5 text-[10px] font-black text-rose-200">
+                                {ex.triggerDirectionRule}
+                              </span>
+                              <span className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                                {ex.instrument} 1H
+                              </span>
+                              <span className="rounded-md border border-rose-400/40 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-rose-300">
+                                {ex.gannStatus?.replaceAll('_', ' ') || 'GANN BROKEN'}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                                <Clock className="h-3 w-3" />
+                                Generated Time: {ex.generatedTimeIst}
+                              </span>
+                              <span className="rounded-md border border-fuchsia-400/35 bg-fuchsia-500/12 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200">
+                                1H Batch: {ex.candleBatchLabel}
+                              </span>
+                              <span className="rounded-md border border-rose-400/50 bg-rose-500/25 px-2 py-0.5 text-[10px] font-black text-rose-100">
+                                Exit Triggered: {ex.exitTimeIst}
+                              </span>
+                            </div>
+                            <h4 className="mt-2 text-base font-black text-white">
+                              {exOpt ? `${exOpt.symbol} — EXIT NOW` : `NIFTY ${ex.optionType} — DO NOT ENTER / EXIT NOW`}
+                            </h4>
+                          </div>
+
+                          {exOpt && (
+                            <div className="text-right tabular-nums">
+                              <div className="text-[10px] font-bold text-rose-300 uppercase">Exit LTP</div>
+                              <div className="text-lg font-black text-rose-200">
+                                {exOpt.exitLtp != null ? formatINR(exOpt.exitLtp) : formatINR(exOpt.entryPrice)}
+                              </div>
+                              {exOpt.pnlPct != null && (
+                                <div className="text-[11px] font-bold text-slate-300">
+                                  Entry {formatINR(exOpt.entryPrice)} ({exOpt.pnlPct >= 0 ? '+' : ''}{exOpt.pnlPct}%)
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-3 rounded-xl border border-rose-400/30 bg-black/40 p-2.5 text-xs leading-relaxed text-rose-100">
+                          {ex.exitReason}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {tips.length > 0 ? (
               <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
