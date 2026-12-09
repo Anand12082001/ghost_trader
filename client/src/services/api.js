@@ -47,19 +47,21 @@ async function apiFetch(url, options = {}) {
   let res;
   const methodUpper = String(fetchOptions.method || 'GET').toUpperCase();
   const isIdempotentRead = methodUpper === 'GET' || methodUpper === 'HEAD';
+  const allowGatewayRetry =
+    options.retryOnGatewayError === true ||
+    (isIdempotentRead && options.retryOnGatewayError !== false);
   const maxAttempts =
-    options.retryOnNetworkError === false
+    options.retryOnNetworkError === false && !allowGatewayRetry
       ? 1
-      : isIdempotentRead
-        ? 3
+      : allowGatewayRetry
+        ? 4
         : 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       res = await fetch(targetUrl, fetchOptions);
       if (
         (res.status === 502 || res.status === 503 || res.status === 504) &&
-        isIdempotentRead &&
-        options.retryOnGatewayError !== false &&
+        allowGatewayRetry &&
         attempt < maxAttempts
       ) {
         await new Promise((resolve) => setTimeout(resolve, attempt * 1200));
@@ -113,11 +115,13 @@ export const api = {
   verifySignupOtp: (payload) =>
     apiFetch('/api/client-auth/signup/verify', {
       method: 'POST',
+      retryOnGatewayError: true,
       body: JSON.stringify(payload),
     }),
   loginClient: (payload) =>
     apiFetch('/api/client-auth/login', {
       method: 'POST',
+      retryOnGatewayError: true,
       body: JSON.stringify(payload),
     }),
   sendForgotOtp: (payload) =>
@@ -128,11 +132,13 @@ export const api = {
   resetForgotPassword: (payload) =>
     apiFetch('/api/client-auth/forgot/reset', {
       method: 'POST',
+      retryOnGatewayError: true,
       body: JSON.stringify(payload),
     }),
   logoutClient: () =>
     apiFetch('/api/client-auth/logout', {
       method: 'POST',
+      retryOnGatewayError: true,
     }),
   getAdminClients: () => apiFetch(`/api/admin/clients?_=${Date.now()}`),
   getAdminMailConfig: () => apiFetch(`/api/admin/mail-config?_=${Date.now()}`),

@@ -54,27 +54,28 @@ const historyScheduler = startDailyHistoryScheduler({
       force: true,
       accessToken: sessionStore.getAccessToken(),
     }),
-  startupDelayMs: 5_000,
-  intervalMs: 120_000,
+  startupDelayMs: 6_000,
+  intervalMs: 180_000,
 });
 
 const momentumMonitor = createLiveMomentumMonitor({
   store: sessionStore,
-  startupDelayMs: 25_000,
-  fetchConcurrency: 6,
+  startupDelayMs: 120_000,
+  checkIntervalMs: 180_000,
+  fetchConcurrency: 4,
 });
 momentumMonitor.start();
 
 const gannScheduler = startGannAutoScheduler({
   getAccessToken: () => sessionStore.getAccessToken(),
-  startupDelayMs: 12_000,
-  intervalMs: 120_000,
+  startupDelayMs: 35_000,
+  intervalMs: 180_000,
 });
 
 startExclusiveNiftyScheduler({
   getAccessToken: () => sessionStore.getAccessToken(),
-  startupDelayMs: 32_000,
-  intervalMs: 120_000,
+  startupDelayMs: 85_000,
+  intervalMs: 180_000,
 });
 
 const clientAuthService = createClientAuthService();
@@ -87,6 +88,10 @@ const app = createApp({
   enforceClientAuth: true,
 });
 
-app.listen(config.port, '0.0.0.0', () => {
+const server = app.listen(config.port, '0.0.0.0', () => {
   console.log(`[Ghost Trader API] listening on http://0.0.0.0:${config.port}`);
 });
+// Match Render's reverse proxy idle connection timeout (>60s) to prevent HTTP 502 Bad Gateway races
+server.keepAliveTimeout = 120_000;
+server.headersTimeout = 125_000;
+server.requestTimeout = 60_000;

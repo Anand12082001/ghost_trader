@@ -1259,7 +1259,7 @@ async function finalizeAndPersistGannScan({
   const smcTargets = evaluated.filter((row) => row.isTriggered).slice(0, 18);
   const allowMemCache = fetchImpl === fetch;
   if (smcTargets.length > 0) {
-    const smcConcurrency = 4;
+    const smcConcurrency = 2;
     for (let i = 0; i < smcTargets.length; i += smcConcurrency) {
       const batch = smcTargets.slice(i, i + smcConcurrency);
       await Promise.allSettled(
@@ -1299,6 +1299,8 @@ async function finalizeAndPersistGannScan({
           });
         })
       );
+      // Yield briefly to keep login and HTTP API routes responsive on shared CPU containers
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
   for (const row of evaluated) {
