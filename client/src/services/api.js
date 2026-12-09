@@ -317,17 +317,33 @@ export const api = {
     apiFetch(
       `/api/my-view?force=${force ? 'true' : 'false'}&indicatorInterval=${indicatorInterval}&_=${Date.now()}`
     ),
-  getExclusiveNifty: ({ force = false, tolerancePct = 0.002, days = 5 } = {}) =>
+  getExclusiveNifty: ({
+    force = false,
+    bandMode = 'ATR',
+    tolerancePct = 0.002,
+    useDeltaBandOnly = false,
+    days = 5,
+  } = {}) =>
     apiFetch(
-      `/api/exclusive-nifty?force=${force ? 'true' : 'false'}&tolerancePct=${encodeURIComponent(
-        tolerancePct
-      )}&days=${encodeURIComponent(days)}&_=${Date.now()}`
+      `/api/exclusive-nifty?force=${force ? 'true' : 'false'}&bandMode=${encodeURIComponent(
+        bandMode
+      )}&tolerancePct=${encodeURIComponent(tolerancePct)}&useDeltaBandOnly=${
+        useDeltaBandOnly ? 'true' : 'false'
+      }&days=${encodeURIComponent(days)}&_=${Date.now()}`
     ),
-  resetExclusiveNifty: ({ tolerancePct = 0.002, days = 5 } = {}) =>
+  resetExclusiveNifty: ({
+    bandMode = 'ATR',
+    tolerancePct = 0.002,
+    useDeltaBandOnly = false,
+    days = 5,
+  } = {}) =>
     apiFetch('/api/exclusive-nifty/reset', {
       method: 'POST',
-      body: JSON.stringify({ tolerancePct, days }),
+      body: JSON.stringify({ bandMode, tolerancePct, useDeltaBandOnly, days }),
     }),
+  getExclusiveOosReport: () => apiFetch(`/api/exclusive-nifty/oos-report?_=${Date.now()}`),
+  getExclusiveAuditLog: (limit = 50) =>
+    apiFetch(`/api/exclusive-nifty/audit-log?limit=${limit}&_=${Date.now()}`),
   getTipsReport: ({ date = '', refresh = false } = {}) => {
     const params = new URLSearchParams({
       refresh: refresh ? 'true' : 'false',

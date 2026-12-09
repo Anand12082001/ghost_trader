@@ -4,6 +4,7 @@ import { getIstClock } from './historyService.js';
 import { mongoStore } from './mongoStore.js';
 import { DEFAULT_OI_FILE, getIndicesOiPredictions } from './optionChainService.js';
 import { fetchGrowwFnoLiveQuote, fetchPublicBatchOhlc } from './publicMarketFeed.js';
+import { appendExclusiveAuditEvent, DEFAULT_EXCLUSIVE_AUDIT_FILE } from './exclusiveOosService.js';
 
 export const DEFAULT_TIPS_REPORT_FILE = path.join(
   path.dirname(config.sheet.dataFile),
@@ -51,7 +52,7 @@ function resolveTipEntryPrice(item) {
  * Evaluates a tracked tip against live LTP and transitions status chronologically.
  * Once `TARGET 2 HIT` or `STOPLOSS HIT` occurs, that terminal status & time are locked.
  */
-export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
+export function evaluateTipLifecycle(record, currentLtp, now = new Date(), { maxHoldMinutes = null } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowIso = nowDate.toISOString();
   const nowIst = formatIstTimeLabel(nowDate);
@@ -85,9 +86,19 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       record.peakFavorablePct = round2((Number(record.peakFavorableMove) / record.entryPrice) * 100);
     }
 
-    const sl = Number(record.stopLoss);
+    const activeSl =
+      record.trailedToCost && Number(record.trailingStopLoss) > 0
+        ? Number(record.trailingStopLoss)
+        : Number(record.stopLoss);
     const t1 = Number(record.target1);
     const t2 = Number(record.target2);
+    const effectiveMaxHold =
+      maxHoldMinutes != null
+        ? Number(maxHoldMinutes)
+        : record.origin === 'EXCLUSIVE_NIFTY_PRO'
+          ? 120
+          : null;
+    const heldMs = record.generatedAt ? nowDate.getTime() - Date.parse(record.generatedAt) : 0;
 
     const markNearT1Analytics = () => {
       const t1Dist = Number.isFinite(t1) && t1 > 0 ? Math.abs(t1 - record.entryPrice) : 0;
@@ -96,10 +107,19 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       );
     };
 
+    const t1Dist = Number.isFinite(t1) && t1 > 0 ? Math.abs(t1 - record.entryPrice) : 0;
+    const timeStopTriggered = Boolean(
+      effectiveMaxHold &&
+        Number.isFinite(heldMs) &&
+        heldMs >= effectiveMaxHold * 60_000 &&
+        !record.target1HitAt &&
+        favorableMove < t1Dist * 0.4
+    );
+
     if (bearish) {
-      if (!record.target1HitAt && Number.isFinite(sl) && sl > 0 && livePrice >= sl) {
-        record.status = 'STOPLOSS HIT';
-        record.outcome = 'STOPLOSS';
+      if (Number.isFinite(activeSl) && activeSl > 0 && livePrice >= activeSl) {
+        record.status = record.trailedToCost ? 'TRAIL SL AT COST HIT' : 'STOPLOSS HIT';
+        record.outcome = record.trailedToCost ? 'EXIT' : 'STOPLOSS';
         record.completed = true;
         record.completedAt = nowIso;
         record.completedTimeIst = nowIst;
@@ -110,6 +130,7 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
           record.target1HitAt = nowIso;
           record.target1HitTimeIst = nowIst;
           record.target1HitLtp = round2(livePrice);
+          record.partialBookedQtyPct = 50;
         }
         record.trailingStopLoss = round2(record.entryPrice);
         record.trailedToCost = true;
@@ -122,16 +143,24 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       } else if (!record.target1HitAt && Number.isFinite(t1) && t1 > 0 && livePrice <= t1) {
         record.status = 'TARGET 1 HIT';
         record.outcome = 'TARGET';
+        record.partialBookedQtyPct = 50;
         record.trailingStopLoss = round2(record.entryPrice);
         record.trailedToCost = true;
         record.target1HitAt = nowIso;
         record.target1HitTimeIst = nowIst;
         record.target1HitLtp = round2(livePrice);
+      } else if (timeStopTriggered) {
+        record.status = 'TIME STOP EXIT';
+        record.outcome = 'EXIT';
+        record.completed = true;
+        record.completedAt = nowIso;
+        record.completedTimeIst = nowIst;
+        record.completedLtp = round2(livePrice);
       }
     } else {
-      if (!record.target1HitAt && Number.isFinite(sl) && sl > 0 && livePrice <= sl) {
-        record.status = 'STOPLOSS HIT';
-        record.outcome = 'STOPLOSS';
+      if (Number.isFinite(activeSl) && activeSl > 0 && livePrice <= activeSl) {
+        record.status = record.trailedToCost ? 'TRAIL SL AT COST HIT' : 'STOPLOSS HIT';
+        record.outcome = record.trailedToCost ? 'EXIT' : 'STOPLOSS';
         record.completed = true;
         record.completedAt = nowIso;
         record.completedTimeIst = nowIst;
@@ -142,6 +171,7 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
           record.target1HitAt = nowIso;
           record.target1HitTimeIst = nowIst;
           record.target1HitLtp = round2(livePrice);
+          record.partialBookedQtyPct = 50;
         }
         record.trailingStopLoss = round2(record.entryPrice);
         record.trailedToCost = true;
@@ -154,11 +184,19 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
       } else if (!record.target1HitAt && Number.isFinite(t1) && t1 > 0 && livePrice >= t1) {
         record.status = 'TARGET 1 HIT';
         record.outcome = 'TARGET';
+        record.partialBookedQtyPct = 50;
         record.trailingStopLoss = round2(record.entryPrice);
         record.trailedToCost = true;
         record.target1HitAt = nowIso;
         record.target1HitTimeIst = nowIst;
         record.target1HitLtp = round2(livePrice);
+      } else if (timeStopTriggered) {
+        record.status = 'TIME STOP EXIT';
+        record.outcome = 'EXIT';
+        record.completed = true;
+        record.completedAt = nowIso;
+        record.completedTimeIst = nowIst;
+        record.completedLtp = round2(livePrice);
       }
     }
   } else {
@@ -167,7 +205,14 @@ export function evaluateTipLifecycle(record, currentLtp, now = new Date()) {
   }
 
   const exitRef = record.completed && record.completedLtp ? record.completedLtp : record.currentLtp;
-  const pnlPts = round2(bearish ? record.entryPrice - exitRef : exitRef - record.entryPrice);
+  const runnerPts = bearish ? record.entryPrice - exitRef : exitRef - record.entryPrice;
+  const pnlPts =
+    record.partialBookedQtyPct === 50 && Number.isFinite(Number(record.target1HitLtp))
+      ? round2(
+          0.5 * (bearish ? record.entryPrice - Number(record.target1HitLtp) : Number(record.target1HitLtp) - record.entryPrice) +
+            0.5 * runnerPts
+        )
+      : round2(runnerPts);
   const pnlPct = record.entryPrice > 0 ? round2((pnlPts / record.entryPrice) * 100) : 0;
   record.pnlPts = pnlPts;
   record.pnlPct = pnlPct;
@@ -224,7 +269,10 @@ export function buildDayReportSummary(items = []) {
     (i) => i.outcome === 'EXIT' || String(i.status || '').toUpperCase().startsWith('IMMEDIATE EXIT')
   ).length;
   const activeCount = items.filter((i) => i.status === 'ACTIVE').length;
-  const decided = targetsCompletedCount + stoplossHitCount;
+  const exitLosses = items.filter(
+    (i) => i.outcome === 'EXIT' && Number(i.pnlPts || 0) <= 0 && !i.target1HitAt
+  ).length;
+  const decided = targetsCompletedCount + stoplossHitCount + exitLosses;
   const winRatePct = decided > 0 ? round2((targetsCompletedCount / decided) * 100) : 0;
   const avgPnlPct =
     totalTips > 0
@@ -297,7 +345,7 @@ export function buildDayReportSummary(items = []) {
   };
 }
 
-async function readTrackerStore(reportFile) {
+export async function readTrackerStore(reportFile = DEFAULT_TIPS_REPORT_FILE) {
   try {
     const parsed = await mongoStore.readJsonWithFallback(reportFile, 'tips-eod-report');
     if (parsed && typeof parsed.days === 'object' && parsed.days !== null) {
@@ -644,11 +692,19 @@ export async function recordAndFollowExclusiveTips({
     oiData: optionChain ? { indices: [{ symbol: 'NIFTY', ...optionChain }] } : null,
   });
 
+  const derivedAuditFile =
+    reportFile === DEFAULT_TIPS_REPORT_FILE
+      ? DEFAULT_EXCLUSIVE_AUDIT_FILE
+      : path.join(path.dirname(reportFile), 'exclusive-nifty-audit.json');
+
   for (const tip of confirmedTips) {
     const opt = tip.optionContract;
-    const callKey = `EXCLUSIVE_NIFTY_PRO:${opt.symbol}:${tip.instrument}:${tip.underlyingTrigger?.matchedLevelId || 'GANN'}`;
+    const candleSlot = tip.underlyingTrigger?.nextCandleTs || 'LIVE';
+    const callKey = `EXCLUSIVE_NIFTY_PRO:${opt.symbol}:${tip.instrument}:${tip.underlyingTrigger?.matchedLevelId || 'GANN'}:${candleSlot}`;
     const livePrice = Number(opt.ltp || lookup.optionPrices.get(opt.symbol) || opt.entryPrice);
     let rec = existingByKey.get(callKey);
+    const prevT1 = Boolean(rec?.target1HitAt);
+    const prevCompleted = Boolean(rec?.completed);
 
     if (!rec) {
       rec = {
@@ -656,8 +712,10 @@ export async function recordAndFollowExclusiveTips({
         hitId: tip.hitId || null,
         instrument: tip.instrument || null,
         matchedLevelId: tip.underlyingTrigger?.matchedLevelId || null,
+        setupMode: tip.setupMode || 'REVERSAL',
+        delta: opt.delta ?? null,
         origin: 'EXCLUSIVE_NIFTY_PRO',
-        originLabel: 'Origin 5 · Exclusive Nifty PRO (1H Gann + ₹70–₹120)',
+        originLabel: 'Origin 5 · Exclusive Nifty PRO (1H Gann + V2 Engine)',
         instrumentType: 'EXCLUSIVE_NIFTY_OPTION',
         symbol: opt.symbol,
         underlying: 'NIFTY',
@@ -678,10 +736,12 @@ export async function recordAndFollowExclusiveTips({
         target2: opt.target2 != null ? round2(opt.target2) : null,
         setupGrade: tip.setupGrade || null,
         accuracyScorePct: tip.accuracyScorePct ?? null,
-        underlyingGannStopLoss: tip.underlyingTrigger?.gannStopLoss ?? null,
+        underlyingGannStopLoss:
+          opt.invalidationSpot ?? tip.underlyingTrigger?.gannStopLoss ?? null,
         status: 'ACTIVE',
         outcome: 'OPEN',
         completed: false,
+        partialBookedQtyPct: 0,
         target1HitAt: null,
         target1HitTimeIst: null,
         target1HitLtp: null,
@@ -702,8 +762,51 @@ export async function recordAndFollowExclusiveTips({
       evaluateTipLifecycle(rec, livePrice, now);
       activeDay.items.push(rec);
       existingByKey.set(callKey, rec);
+      await appendExclusiveAuditEvent({
+        eventType: 'SIGNAL_EMITTED',
+        payload: {
+          dedupeKey: callKey,
+          symbol: rec.symbol,
+          setupMode: rec.setupMode,
+          setupGrade: rec.setupGrade,
+          entryPrice: rec.entryPrice,
+          stopLoss: rec.stopLoss,
+          target1: rec.target1,
+          target2: rec.target2,
+          invalidationSpot: rec.underlyingGannStopLoss,
+          candleBatchLabel: rec.candleBatchLabel,
+        },
+        auditFile: derivedAuditFile,
+      }).catch(() => {});
     } else {
       evaluateTipLifecycle(rec, livePrice, now);
+    }
+
+    if (!prevT1 && rec.target1HitAt) {
+      await appendExclusiveAuditEvent({
+        eventType: 'PARTIAL_T1_BOOKED',
+        payload: {
+          dedupeKey: `T1:${callKey}`,
+          symbol: rec.symbol,
+          t1Price: rec.target1HitLtp,
+          trailedToCost: rec.trailingStopLoss,
+        },
+        auditFile: derivedAuditFile,
+      }).catch(() => {});
+    }
+    if (!prevCompleted && rec.completed) {
+      await appendExclusiveAuditEvent({
+        eventType: 'POSITION_CLOSED',
+        payload: {
+          dedupeKey: `CLOSE:${callKey}`,
+          symbol: rec.symbol,
+          status: rec.status,
+          exitPrice: rec.completedLtp,
+          pnlPts: rec.pnlPts,
+          pnlPct: rec.pnlPct,
+        },
+        auditFile: derivedAuditFile,
+      }).catch(() => {});
     }
 
     tip.tracking = {
@@ -712,6 +815,7 @@ export async function recordAndFollowExclusiveTips({
       generatedTimeIst: rec.generatedTimeIst,
       candleBatchLabel: rec.candleBatchLabel || tip.candleBatchLabel || null,
       status: rec.status,
+      partialBookedQtyPct: rec.partialBookedQtyPct || 0,
       trailedToCost: Boolean(rec.trailedToCost),
       trailingStopLoss: rec.trailingStopLoss ?? null,
       pnlPct: rec.pnlPct,
@@ -720,26 +824,47 @@ export async function recordAndFollowExclusiveTips({
 
   for (const rec of activeDay.items) {
     if (rec.origin !== 'EXCLUSIVE_NIFTY_PRO' || rec.completed) continue;
-    const brokenExit = brokenExits.find((ex) => {
-      if (rec.hitId && ex.hitId && rec.hitId === ex.hitId) return true;
-      if (ex.optionContract?.symbol && rec.symbol === ex.optionContract.symbol) return true;
-      return Boolean(
-        rec.instrument &&
-          ex.instrument &&
-          rec.instrument === ex.instrument &&
-          ((rec.matchedLevelId && ex.matchedLevelId && rec.matchedLevelId === ex.matchedLevelId) ||
-            (rec.optionType && ex.optionType && rec.optionType === ex.optionType))
-      );
-    });
+    // Strict exact hitId or callKey match only (never cross-contaminate across hourly setups)
+    const brokenExit = brokenExits.find(
+      (ex) =>
+        (rec.hitId && ex.hitId && rec.hitId === ex.hitId) ||
+        (rec.callKey && ex.callKey && rec.callKey === ex.callKey)
+    );
     const freshPrice = lookup.optionPrices.get(rec.symbol) ?? null;
     if (brokenExit) {
       const exitPrice =
         freshPrice ?? brokenExit.optionContract?.exitLtp ?? rec.currentLtp ?? rec.entryPrice;
       applyImmediateGannExit(rec, exitPrice, brokenExit.exitReason, now);
+      await appendExclusiveAuditEvent({
+        eventType: 'IMMEDIATE_EXIT_GANN_BROKEN',
+        payload: {
+          dedupeKey: `EXIT:${rec.callKey}`,
+          symbol: rec.symbol,
+          exitPrice: rec.completedLtp,
+          pnlPts: rec.pnlPts,
+          reason: brokenExit.exitReason,
+        },
+        auditFile: derivedAuditFile,
+      }).catch(() => {});
       continue;
     }
     if (freshPrice != null) {
+      const wasCompleted = Boolean(rec.completed);
       evaluateTipLifecycle(rec, freshPrice, now);
+      if (!wasCompleted && rec.completed) {
+        await appendExclusiveAuditEvent({
+          eventType: 'POSITION_CLOSED',
+          payload: {
+            dedupeKey: `CLOSE:${rec.callKey}`,
+            symbol: rec.symbol,
+            status: rec.status,
+            exitPrice: rec.completedLtp,
+            pnlPts: rec.pnlPts,
+            pnlPct: rec.pnlPct,
+          },
+          auditFile: derivedAuditFile,
+        }).catch(() => {});
+      }
     }
   }
 

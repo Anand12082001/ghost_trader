@@ -333,7 +333,7 @@ async function fetchPublicGrowwOptionChain(slug, fetchImpl = fetch) {
     throw new Error(`Malformed option chain response for ${slug}`);
   }
 
-  const lotSize = Number(oc.expiryDetailsDto?.expiryLotSize ?? 1);
+  const lotSize = Number(oc.expiryDetailsDto?.expiryLotSize ?? 0);
   const expiry = oc.expiryDetailsDto?.currentExpiry || 'Near Expiry';
   const rawDates = Array.isArray(oc.expiryDetailsDto?.expiryDates) ? oc.expiryDetailsDto.expiryDates : [];
   const expiryDates = rawDates.length
@@ -345,13 +345,25 @@ async function fetchPublicGrowwOptionChain(slug, fetchImpl = fetch) {
     cePrevOi: Number(row.callOption?.prevOpenInterest ?? row.callOption?.openInterest ?? 0),
     ceLtp: Number(row.callOption?.ltp ?? 0),
     ceVol: Number(row.callOption?.volume ?? 0),
+    ceBuyQty: Number(row.callOption?.totalBuyQty ?? 0),
+    ceSellQty: Number(row.callOption?.totalSellQty ?? 0),
+    ceLastTradeTime: Number(row.callOption?.lastTradeTime ?? 0) || null,
+    ceContractSymbol: row.callOption?.growwContractId || null,
+    ceMarketLot: Number(row.callOption?.marketLot ?? lotSize) || null,
+    ceFreezeQty: Number(row.callOption?.freezeQty ?? 0) || null,
     peOi: Number(row.putOption?.openInterest ?? 0),
     pePrevOi: Number(row.putOption?.prevOpenInterest ?? row.putOption?.openInterest ?? 0),
     peLtp: Number(row.putOption?.ltp ?? 0),
     peVol: Number(row.putOption?.volume ?? 0),
+    peBuyQty: Number(row.putOption?.totalBuyQty ?? 0),
+    peSellQty: Number(row.putOption?.totalSellQty ?? 0),
+    peLastTradeTime: Number(row.putOption?.lastTradeTime ?? 0) || null,
+    peContractSymbol: row.putOption?.growwContractId || null,
+    peMarketLot: Number(row.putOption?.marketLot ?? lotSize) || null,
+    peFreezeQty: Number(row.putOption?.freezeQty ?? 0) || null,
   }));
 
-  return { expiry, expiryDates, lotSize, strikes };
+  return { expiry, expiryDates, lotSize, strikes, fetchedAt: new Date().toISOString() };
 }
 
 function normalizeTradeApiOptionChain(tradeJson) {
@@ -408,12 +420,13 @@ async function fetchSingleIndexOi(cfg, { accessToken, fetchImpl }) {
       if (normalized.strikes.length > 0) {
         return {
           source: 'groww_trade_api',
+          fetchedAt: publicOc.fetchedAt || new Date().toISOString(),
           ...analyzeOptionChain({
             symbol: cfg.symbol,
             label: cfg.label,
             exchange: cfg.exchange,
             expiry: publicOc.expiry,
-            lotSize: publicOc.lotSize,
+            lotSize: Math.max(1, Number(publicOc.lotSize || 1)),
             spotPrice: normalized.spotPrice || spotPrice,
             stepHint: cfg.stepHint,
             strikes: normalized.strikes,
@@ -432,16 +445,18 @@ async function fetchSingleIndexOi(cfg, { accessToken, fetchImpl }) {
 
   return {
     source,
+    fetchedAt: publicOc.fetchedAt || new Date().toISOString(),
     ...analyzeOptionChain({
       symbol: cfg.symbol,
       label: cfg.label,
       exchange: cfg.exchange,
       expiry: publicOc.expiry,
-      lotSize: publicOc.lotSize,
+      lotSize: Math.max(1, Number(publicOc.lotSize || publicOc.strikes?.[0]?.ceMarketLot || 1)),
       spotPrice,
       stepHint: cfg.stepHint,
       strikes: publicOc.strikes,
     }),
+    rawLotSizeAvailable: Number(publicOc.lotSize || publicOc.strikes?.[0]?.ceMarketLot || 0) > 0,
     allStrikes: publicOc.strikes,
   };
 }
@@ -535,11 +550,19 @@ async function fetchGrowwSsrOptionChain({
     ceLtp: Number(row.ce?.liveData?.ltp ?? row.ce?.liveData?.close ?? 0),
     ceVol: Number(row.ce?.liveData?.volume ?? 0),
     ceIv: Number(row.ce?.greeks?.iv ?? 0) || null,
+    ceDelta: Number.isFinite(Number(row.ce?.greeks?.delta)) ? Number(row.ce.greeks.delta) : null,
+    ceTheta: Number.isFinite(Number(row.ce?.greeks?.theta)) ? Number(row.ce.greeks.theta) : null,
+    ceContractSymbol: row.ce?.growwContractId || null,
+    ceMarketLot: Number(row.ce?.marketLot ?? 0) || null,
     peOi: Number(row.pe?.liveData?.oi ?? 0),
     pePrevOi: Number(row.pe?.liveData?.prevOI ?? row.pe?.liveData?.oi ?? 0),
     peLtp: Number(row.pe?.liveData?.ltp ?? row.pe?.liveData?.close ?? 0),
     peVol: Number(row.pe?.liveData?.volume ?? 0),
     peIv: Number(row.pe?.greeks?.iv ?? 0) || null,
+    peDelta: Number.isFinite(Number(row.pe?.greeks?.delta)) ? Number(row.pe.greeks.delta) : null,
+    peTheta: Number.isFinite(Number(row.pe?.greeks?.theta)) ? Number(row.pe.greeks.theta) : null,
+    peContractSymbol: row.pe?.growwContractId || null,
+    peMarketLot: Number(row.pe?.marketLot ?? 0) || null,
   }));
 
   const sortedNearAtm = [...strikes]
@@ -747,20 +770,23 @@ export async function getOptionChainForInstrument({
   }
 
   const effectiveStep = stepHint || inferStepHint(strikes, effectiveSpot);
+  const resolvedLotSize = Number(publicOc.lotSize || strikes[0]?.ceMarketLot || strikes[0]?.peMarketLot || 0);
   return {
     source,
+    fetchedAt: publicOc.fetchedAt || new Date().toISOString(),
     expiryDates: publicOc.expiryDates || [resolvedExpiry].filter(Boolean),
-    impliedVolPct: null,
+    impliedVolPct: publicOc.impliedVolPct ?? null,
     ...analyzeOptionChain({
       symbol,
       label: label || symbol,
       exchange,
       expiry: resolvedExpiry,
-      lotSize: publicOc.lotSize,
+      lotSize: resolvedLotSize > 0 ? resolvedLotSize : 1,
       spotPrice: effectiveSpot,
       stepHint: effectiveStep,
       strikes,
     }),
+    rawLotSizeAvailable: resolvedLotSize > 0,
     allStrikes: strikes,
   };
 }

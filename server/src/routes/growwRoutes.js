@@ -39,6 +39,7 @@ import {
   deleteAllTipsReports,
   deleteTipsReportByDate,
   getDailyTipsReport,
+  readTrackerStore,
 } from '../services/tipsTrackerService.js';
 import { getNiftyHedgingSuggestion } from '../services/niftyHedgeService.js';
 import {
@@ -89,6 +90,13 @@ import {
   getExclusiveNiftySnapshot,
   resetExclusiveNiftyLedger,
 } from '../services/exclusiveNiftyService.js';
+import {
+  DEFAULT_EXCLUSIVE_AUDIT_FILE,
+  DEFAULT_EXCLUSIVE_OOS_FILE,
+  evaluateOosCalibration,
+  readExclusiveAuditStore,
+  readOosDatabase,
+} from '../services/exclusiveOosService.js';
 import { docKeyFromFile, mongoStore } from '../services/mongoStore.js';
 
 export function createGrowwRouter({
@@ -1119,6 +1127,9 @@ export function createGrowwRouter({
     }
   });
 
+  const guardAdminExclusive = (req, res, next) =>
+    enforceClientAuth ? requireAdmin(req, res, next) : next();
+
   const resolveExclusiveNiftyFile = () =>
     sheetOptions.exclusiveNiftyFile ||
     (sheetOptions.dataFile
@@ -1131,9 +1142,18 @@ export function createGrowwRouter({
       const force = req.query.force === 'true' || req.query.refresh === 'true';
       const tolerancePct =
         req.query.tolerancePct !== undefined ? Number(req.query.tolerancePct) : undefined;
+      const bandMode =
+        req.query.bandMode !== undefined
+          ? String(req.query.bandMode).toUpperCase()
+          : tolerancePct !== undefined
+            ? 'PCT'
+            : 'ATR';
+      const useDeltaBandOnly = req.query.useDeltaBandOnly === 'true';
       const days = req.query.days !== undefined ? Number(req.query.days) : undefined;
       const data = await getExclusiveNiftySnapshot({
         force,
+        bandMode,
+        useDeltaBandOnly,
         ...(Number.isFinite(tolerancePct) ? { tolerancePct } : {}),
         ...(Number.isFinite(days) ? { days } : {}),
         accessToken: store.getAccessToken(),
@@ -1146,15 +1166,28 @@ export function createGrowwRouter({
     }
   });
 
-  router.post('/exclusive-nifty/reset', async (req, res, next) => {
+  router.post('/exclusive-nifty/reset', guardAdminExclusive, async (req, res, next) => {
     try {
       const dataFile = resolveExclusiveNiftyFile();
-      const resetRes = await resetExclusiveNiftyLedger({ dataFile });
+      const resetRes = await resetExclusiveNiftyLedger({
+        dataFile,
+        actor: req.clientUser?.email || 'admin',
+        reason: req.body?.reason || 'UI view archived cleanly (append-only audit preserved)',
+      });
       const tolerancePct =
         req.body?.tolerancePct !== undefined ? Number(req.body.tolerancePct) : undefined;
+      const bandMode =
+        req.body?.bandMode !== undefined
+          ? String(req.body.bandMode).toUpperCase()
+          : tolerancePct !== undefined
+            ? 'PCT'
+            : 'ATR';
+      const useDeltaBandOnly = Boolean(req.body?.useDeltaBandOnly);
       const days = req.body?.days !== undefined ? Number(req.body.days) : undefined;
       const snapshot = await getExclusiveNiftySnapshot({
         force: true,
+        bandMode,
+        useDeltaBandOnly,
         ...(Number.isFinite(tolerancePct) ? { tolerancePct } : {}),
         ...(Number.isFinite(days) ? { days } : {}),
         accessToken: store.getAccessToken(),
@@ -1162,6 +1195,62 @@ export function createGrowwRouter({
         fetchImpl,
       });
       res.json({ ...resetRes, snapshot });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/exclusive-nifty/oos-report', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const dataFile = resolveExclusiveNiftyFile();
+      const oosFile =
+        dataFile === DEFAULT_EXCLUSIVE_NIFTY_FILE
+          ? DEFAULT_EXCLUSIVE_OOS_FILE
+          : dataFile.replace(/[^\\/]+$/, 'exclusive-nifty-oos.json');
+      const auditFile =
+        dataFile === DEFAULT_EXCLUSIVE_NIFTY_FILE
+          ? DEFAULT_EXCLUSIVE_AUDIT_FILE
+          : dataFile.replace(/[^\\/]+$/, 'exclusive-nifty-audit.json');
+      const reportFile = sheetOptions.dataFile
+        ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'tips-eod-report.json')
+        : DEFAULT_TIPS_REPORT_FILE;
+      const [trackerStore, oosDb] = await Promise.all([
+        readTrackerStore(reportFile),
+        readOosDatabase(oosFile),
+      ]);
+      const calibration = await evaluateOosCalibration({
+        reportDays: trackerStore?.days || {},
+        oosFile,
+        auditFile,
+      });
+      res.json({
+        ok: true,
+        ...calibration,
+        recentObservations: (oosDb?.observations || []).slice(-25).reverse(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/exclusive-nifty/audit-log', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const dataFile = resolveExclusiveNiftyFile();
+      const auditFile =
+        dataFile === DEFAULT_EXCLUSIVE_NIFTY_FILE
+          ? DEFAULT_EXCLUSIVE_AUDIT_FILE
+          : dataFile.replace(/[^\\/]+$/, 'exclusive-nifty-audit.json');
+      const auditStore = await readExclusiveAuditStore(auditFile);
+      const limit = Math.min(200, Math.max(10, Number(req.query.limit || 50)));
+      res.json({
+        ok: true,
+        viewCursorIso: auditStore.viewCursorIso,
+        updatedAt: auditStore.updatedAt,
+        totalEvents: auditStore.events.length,
+        events: [...auditStore.events].reverse().slice(0, limit),
+      });
     } catch (err) {
       next(err);
     }

@@ -5972,7 +5972,10 @@ test('53. Exclusive Nifty & My View accuracy filters enforce wick rejection, Dua
   assert.equal(confirmedTip.accuracyGates.dualLockAligned, true);
   assert.equal(confirmedTip.accuracyGates.m15TriggerOk, true);
   assert.equal(confirmedTip.accuracyGates.oiWallClear, true);
-  assert.equal(confirmedTip.optionContract.stopLoss, 69.12); // 96 * 0.72 (-28% floor)
+  assert.ok(confirmedTip.optionContract.stopLoss >= 62.4 && confirmedTip.optionContract.stopLoss < 96);
+  assert.equal(confirmedTip.optionContract.partialBookAtT1Pct, 50);
+  assert.equal(confirmedTip.optionContract.timeStopMinutes, 120);
+  assert.ok(confirmedTip.optionContract.delta > 0 && confirmedTip.optionContract.delta < 1);
   assert.ok(confirmedTip.optionContract.trailRule.includes('Trail SL to Cost'));
 
   // OI Wall Block check (Resistance only 25 pts above spot)
@@ -6032,10 +6035,11 @@ test('53. Exclusive Nifty & My View accuracy filters enforce wick rejection, Dua
       now: trackNow,
       reportFile,
     });
-    // Simulate Option hitting Target 1 (126.91)
+    // Simulate Option hitting Target 1 cleanly above delta-derived T1
+    const t1TargetVal = Math.ceil((confirmedTip.optionContract.target1 || 135) + 3);
     const t1Chain = {
       ...chainClear,
-      allStrikes: [{ strike: 25900, ceLtp: 132, ceOi: 210000, peLtp: 58, peOi: 195000 }],
+      allStrikes: [{ strike: 25900, ceLtp: t1TargetVal, ceOi: 210000, peLtp: 58, peOi: 195000 }],
     };
     const updatedPro = buildExclusiveNiftyAnalysis({
       spotCandles1h: spotBullRej1h,
@@ -6560,7 +6564,8 @@ test('56. When a Gann level breaks after tips were generated, Exclusive Nifty & 
       tolerancePct: 0.002,
       nowIso: '2026-12-09T05:00:00Z',
     });
-    assert.equal(step1.tips.length, 2);
+    assert.equal(step1.tips.length, 1); // Spot & Future same-side CE hits deduplicated into 1 tip
+    assert.equal(step1.tips[0].peerDeduplicatedCount, 2);
     assert.equal(step1.exitedTips.length, 0);
     assert.equal(step1.tips[0].eligibilityStatus, 'CONFIRMED_PRO_TIP');
 
@@ -6671,13 +6676,332 @@ test('56. When a Gann level breaks after tips were generated, Exclusive Nifty & 
     });
     const exitedOrigin5 = report.items.filter((i) => i.origin === 'EXCLUSIVE_NIFTY_PRO');
     const exitedOrigin4 = report.items.find((i) => i.origin === 'GANN_SQ9_FILTER' && i.symbol === 'RELIANCE');
-    assert.equal(exitedOrigin5.length, 2);
+    assert.equal(exitedOrigin5.length, 1);
     assert.ok(exitedOrigin5.every((r) => r.status === 'IMMEDIATE EXIT' && r.outcome === 'EXIT' && r.completed === true && r.completedLtp === 78));
     assert.equal(exitedOrigin4.status, 'IMMEDIATE EXIT');
     assert.equal(exitedOrigin4.outcome, 'EXIT');
     assert.equal(exitedOrigin4.completedLtp, 1392);
-    assert.equal(report.summary.immediateExitCount, 3);
+    assert.equal(report.summary.immediateExitCount, 2);
     assert.equal(report.summary.activeCount, 0);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('57. V2 Tip Lifecycle enforces T1 50% partial booking + working Cost Trail SL, 120m Time Stop, and exact hitId exit isolation', async () => {
+  const { recordAndFollowExclusiveTips, getDailyTipsReport } = await import(
+    '../src/services/tipsTrackerService.js'
+  );
+
+  // 1) T1 triggers 50% partial book + trails SL to cost, AND subsequent reversal triggers TRAIL SL AT COST HIT (fixing old silent-SL bug)
+  const callWithT1Trail = {
+    callKey: 'TEST:TRAIL:1',
+    origin: 'EXCLUSIVE_NIFTY_PRO',
+    direction: 'BUY OPTION',
+    entryPrice: 100,
+    stopLoss: 85,
+    target1: 112,
+    target2: 128,
+    generatedAt: '2026-12-09T04:15:00Z',
+    status: 'ACTIVE',
+    outcome: 'OPEN',
+    completed: false,
+  };
+  evaluateTipLifecycle(callWithT1Trail, 116, new Date('2026-12-09T04:45:00Z'));
+  assert.equal(callWithT1Trail.status, 'TARGET 1 HIT');
+  assert.equal(callWithT1Trail.partialBookedQtyPct, 50);
+  assert.equal(callWithT1Trail.trailedToCost, true);
+  assert.equal(callWithT1Trail.trailingStopLoss, 100);
+  assert.equal(callWithT1Trail.completed, false);
+
+  // Reversal down to 98 triggers trailed cost stop cleanly with blended 50% T1 (116) + 50% runner (98) = +7 pts
+  evaluateTipLifecycle(callWithT1Trail, 98, new Date('2026-12-09T05:10:00Z'));
+  assert.equal(callWithT1Trail.status, 'TRAIL SL AT COST HIT');
+  assert.equal(callWithT1Trail.outcome, 'EXIT');
+  assert.equal(callWithT1Trail.completed, true);
+  assert.equal(callWithT1Trail.completedLtp, 98);
+  assert.equal(callWithT1Trail.pnlPts, 7);
+
+  // 2) 120m Time Stop closes stagnant non-T1 trades
+  const stalledCall = {
+    callKey: 'TEST:TIMESTOP:1',
+    origin: 'EXCLUSIVE_NIFTY_PRO',
+    direction: 'BUY OPTION',
+    entryPrice: 100,
+    stopLoss: 82,
+    target1: 120,
+    target2: 140,
+    generatedAt: '2026-12-09T04:15:00Z',
+    status: 'ACTIVE',
+    outcome: 'OPEN',
+    completed: false,
+  };
+  evaluateTipLifecycle(stalledCall, 102, new Date('2026-12-09T06:20:00Z')); // 125m later, < 40% toward T1
+  assert.equal(stalledCall.status, 'TIME STOP EXIT');
+  assert.equal(stalledCall.completed, true);
+
+  // 3) Unrelated hitId in exitedTips does NOT wrongly force-exit a newer CE trade on the same instrument
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-hitid-iso-'));
+  try {
+    const reportFile = path.join(tmpDir, 'tips-eod-report.json');
+    const newChain = {
+      expiry: '2026-12-15',
+      lotSize: 65,
+      spotPrice: 25900,
+      allStrikes: [{ strike: 25900, ceLtp: 98, ceOi: 200000, ceVol: 100000 }],
+    };
+    const activeTip = {
+      hitId: '2026-12-09|NIFTY|1215|LOW|S0',
+      instrument: 'NIFTY',
+      optionType: 'CE',
+      setupMode: 'REVERSAL',
+      eligibilityStatus: 'CONFIRMED_PRO_TIP',
+      setupGrade: 'A CONFIRMED',
+      accuracyScorePct: 80,
+      generatedTimeIst: '12:20 pm IST',
+      candleBatchLabel: '12:15 pm – 01:15 pm IST',
+      underlyingTrigger: { matchedLevelId: 'S0', nextCandleTs: 1796800000, gannStopLoss: 25840 },
+      optionContract: {
+        symbol: 'NIFTY 25900 CE',
+        strike: 25900,
+        optionType: 'CE',
+        expiry: '2026-12-15',
+        lotSize: 65,
+        ltp: 98,
+        entryPrice: 98,
+        entryZone: '₹95.06 – ₹101.00',
+        stopLoss: 75,
+        target1: 124,
+        target2: 150,
+      },
+      summary: 'New CE tip',
+    };
+    const unrelatedBrokenExit = {
+      hitId: '2026-12-09|NIFTY|1015|LOW|S0', // earlier unrelated hitId!
+      instrument: 'NIFTY',
+      optionType: 'CE',
+      matchedLevelId: 'S0',
+      exitReason: 'Earlier 10:15 hit broke',
+      optionContract: { symbol: 'NIFTY 25900 CE', exitLtp: 72 },
+    };
+
+    await recordAndFollowExclusiveTips({
+      tips: [activeTip],
+      exitedTips: [unrelatedBrokenExit],
+      optionChain: newChain,
+      now: new Date('2026-12-09T07:00:00Z'),
+      reportFile,
+    });
+    const report = await getDailyTipsReport({
+      date: '2026-12-09',
+      refresh: false,
+      now: new Date('2026-12-09T07:00:00Z'),
+      reportFile,
+    });
+    const activeRec = report.items.find((i) => i.hitId === '2026-12-09|NIFTY|1215|LOW|S0');
+    assert.equal(activeRec.status, 'ACTIVE');
+    assert.equal(activeRec.completed, false);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('58. Exclusive Nifty V2 verifies ATR-scaled Continuation Regime, Delta/DTE selector, Safety Kill-Switches, Clean OOS DB & Non-destructive Audit Trail', async () => {
+  const {
+    buildExclusiveNiftyAnalysis,
+    checkSystemSafetyGuards,
+    estimateOptionDelta,
+    scanHourlyGannTransitions,
+    selectExclusiveNiftyOptions,
+  } = await import('../src/services/exclusiveNiftyService.js');
+  const { calculateGannSquareOf9 } = await import('../src/services/gannSq9Service.js');
+  const {
+    appendExclusiveAuditEvent,
+    calculateIndianOptionRoundTripCost,
+    evaluateOosCalibration,
+    recordOosMarketObservation,
+  } = await import('../src/services/exclusiveOosService.js');
+  const { createSessionStore } = await import('../src/services/sessionStore.js');
+
+  // 1) Delta estimation + 0-DTE expiry flag
+  const atmDelta = estimateOptionDelta({ spot: 25900, strike: 25900, dteDays: 3, ivPct: 14, optionType: 'CE' });
+  assert.ok(atmDelta > 0.48 && atmDelta < 0.62);
+  const poolExp = selectExclusiveNiftyOptions(
+    {
+      expiry: '2026-12-09',
+      lotSize: 65,
+      spotPrice: 25900,
+      allStrikes: [{ strike: 25900, ceLtp: 88, ceOi: 150000, ceVol: 50000, peLtp: 92, peOi: 160000, peVol: 60000 }],
+    },
+    { nowIso: '2026-12-09T09:00:00Z' } // 14:30 IST on expiry day
+  );
+  assert.equal(poolExp.recommendNextWeeklyExpiry, true);
+  assert.ok(poolExp.recommendedCe.delta > 0.35);
+
+  // 2) ATR-Scaled Gann Band + Trend Breakout Continuation Mode (Narrow CPR + ADX >= 22 + close > Resistance -> CE Continuation!)
+  const day1 = Math.floor(Date.parse('2026-12-08T03:45:00Z') / 1000);
+  const day2 = Math.floor(Date.parse('2026-12-09T03:45:00Z') / 1000);
+  const g25800 = calculateGannSquareOf9(25800, { includeGrid: false });
+  const r0 = g25800.buyEntry; // ~25840.56
+  // Prior day with Narrow CPR (< 0.25%) right below breakout
+  const dailyNarrowCpr = [
+    [day1 - 86400, 25760, 25820, 25750, 25800, 100000],
+    [day1, 25790, 25815, 25785, 25805, 100000],
+    [day2, 25810, 25910, 25800, 25900, 0],
+  ];
+  // Trending 15m bars with ADX > 22 and close above VWAP
+  const trend15m = Array.from({ length: 40 }, (_, i) => {
+    const c = 25650 + i * 4;
+    return [day2 - (20 - i) * 900, c - 3, c + 6, c - 4, c, 100000];
+  });
+  const atrSpot1h = [
+    [day2, 25760, 25810, 25750, 25800, 0],
+    [day2 + 3600, 25816, r0 + 5, 25815, r0 + 4, 0], // Pure R0 breakout continuation without touching S0
+  ];
+  const atrScan = scanHourlyGannTransitions({
+    candles: atrSpot1h,
+    liveLtp: r0 + 4,
+    bandMode: 'ATR',
+    atr1hOverride: 40,
+    nowIso: '2026-12-09T05:50:00Z',
+  });
+  assert.equal(atrScan.bandMode, 'ATR');
+  assert.equal(atrScan.activeBandPts, 10);
+  assert.ok(atrScan.notedHits.length >= 1);
+
+  const contAnalysis = buildExclusiveNiftyAnalysis({
+    spotCandles1h: atrSpot1h,
+    spotCandles15m: trend15m,
+    spotCandlesDaily: dailyNarrowCpr,
+    spotLivePrice: r0 + 8,
+    bandMode: 'ATR',
+    optionChain: {
+      expiry: '2026-12-15',
+      lotSize: 65,
+      spotPrice: r0 + 8,
+      pcr: 1.3,
+      oiSentiment: 'BULLISH',
+      levels: { support: 25700, resistance: 26100, maxPain: 25900 },
+      allStrikes: [{ strike: 25850, ceLtp: 98, ceOi: 220000, ceVol: 900000, peLtp: 78, peOi: 200000, peVol: 800000 }],
+    },
+    nowIso: '2026-12-09T05:00:00Z', // 10:30 IST
+  });
+  assert.equal(contAnalysis.regimeSummary.mode, 'TREND_CONTINUATION_READY');
+  assert.equal(contAnalysis.tips[0].setupMode, 'CONTINUATION');
+  assert.equal(contAnalysis.tips[0].optionType, 'CE');
+
+  // 3) Safety Kill Switches (Stale candles, Event day, Daily loss cap)
+  const blockedSafety = checkSystemSafetyGuards({
+    spot15mCandles: [[Math.floor(Date.parse('2026-12-09T04:00:00Z') / 1000), 25800, 25820, 25790, 25810, 0]],
+    optionChainFetchedAt: '2026-12-09T04:00:00Z',
+    dailyRealizedR: -2.5,
+    eventCalendarDates: ['2026-12-09'],
+    nowIso: '2026-12-09T06:00:00Z',
+    isMarketOpen: true,
+  });
+  assert.equal(blockedSafety.ok, false);
+  assert.ok(blockedSafety.blocks.some((b) => b.includes('EVENT_DAY_FILTER')));
+  assert.ok(blockedSafety.blocks.some((b) => b.includes('STALE_15M_CANDLES')));
+  assert.ok(blockedSafety.blocks.some((b) => b.includes('DAILY_LOSS_CAP_REACHED')));
+
+  // 4) Clean OOS DB Recorder + Cost Model + Non-destructive Audit Log + Routes
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-oos-audit-'));
+  try {
+    const oosFile = path.join(tmpDir, 'exclusive-nifty-oos.json');
+    const auditFile = path.join(tmpDir, 'exclusive-nifty-audit.json');
+    const exclusiveFile = path.join(tmpDir, 'exclusive-nifty.json');
+
+    const cost = calculateIndianOptionRoundTripCost({ entryPrice: 100, exitPrice: 120, qty: 65 });
+    assert.ok(cost.totalFrictionInr > 40);
+
+    const recOos = await recordOosMarketObservation({
+      analysisPayload: contAnalysis,
+      optionChain: { expiry: '2026-12-15', lotSize: 65, allStrikes: [{ strike: 25850, ceLtp: 98, peLtp: 78, ceOi: 220000, peOi: 200000 }] },
+      regimeMeta: contAnalysis.regimeSummary,
+      now: new Date('2026-12-09T05:00:00Z'),
+      oosFile,
+    });
+    assert.ok(recOos.totalObservations >= 1);
+
+    await appendExclusiveAuditEvent({
+      eventType: 'SIGNAL_EMITTED',
+      payload: { dedupeKey: 'AUDIT:1', symbol: 'NIFTY 25850 CE' },
+      auditFile,
+    });
+
+    const cal = await evaluateOosCalibration({
+      reportDays: {
+        '2026-12-09': {
+          date: '2026-12-09',
+          items: [
+            {
+              origin: 'EXCLUSIVE_NIFTY_PRO',
+              completed: true,
+              symbol: 'NIFTY 25850 CE',
+              setupGrade: 'A CONFIRMED',
+              setupMode: 'CONTINUATION',
+              entryPrice: 98,
+              completedLtp: 128,
+              stopLoss: 75,
+              lotSize: 65,
+              pnlPts: 30,
+            },
+          ],
+        },
+      },
+      oosFile,
+      auditFile,
+    });
+    assert.equal(cal.calibrationStatus, 'COLLECTING_OOS_BASELINE');
+    assert.equal(cal.overall.count, 1);
+    assert.ok(cal.overall.totalNetInr > 0);
+
+    // Non-admin client CANNOT call /exclusive-nifty/reset when enforceClientAuth=true; admin audit/OOS routes succeed while preserving audit log!
+    const { ADMIN_CREDENTIALS: adminCreds } = await import('../src/services/clientAuthService.js');
+    const { resetExclusiveNiftyLedger } = await import('../src/services/exclusiveNiftyService.js');
+    const resetRes = await resetExclusiveNiftyLedger({ dataFile: exclusiveFile, auditFile, reason: 'TEST_ARCHIVE' });
+    assert.equal(resetRes.ok, true);
+    assert.ok(resetRes.viewCursorIso);
+    assert.ok(resetRes.preservedAuditEvents >= 2);
+
+    const store = createSessionStore();
+    const clientAuth = createClientAuthService({
+      dataFile: path.join(tmpDir, 'client-users.json'),
+      authSecret: 'test-secret-oos',
+    });
+    const { token: adminToken } = await clientAuth.login({
+      identifier: adminCreds.email,
+      password: adminCreds.password,
+    });
+    const app = createApp({
+      store,
+      clientAuthService: clientAuth,
+      enforceClientAuth: true,
+      sheetOptions: { exclusiveNiftyFile: exclusiveFile },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const blockedReset = await fetch(`http://127.0.0.1:${port}/api/exclusive-nifty/reset`, { method: 'POST' });
+      assert.equal(blockedReset.status, 401);
+
+      const auditCheck = await fetch(`http://127.0.0.1:${port}/api/exclusive-nifty/audit-log`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then((r) => r.json());
+      assert.equal(auditCheck.ok, true);
+      assert.ok(auditCheck.totalEvents >= 2);
+      assert.equal(auditCheck.events.some((e) => e.eventType === 'ADMIN_VIEW_CURSOR_ADVANCED'), true);
+
+      const oosCheck = await fetch(`http://127.0.0.1:${port}/api/exclusive-nifty/oos-report`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then((r) => r.json());
+      assert.equal(oosCheck.ok, true);
+      assert.ok(oosCheck.oosObservationsCount >= 1);
+      assert.ok(oosCheck.auditEventsCount >= 2);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }

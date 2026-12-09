@@ -239,18 +239,29 @@ export default function ExclusiveNiftyPage() {
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState('');
   const [tolerancePct, setTolerancePct] = useState(0.002);
+  const [bandMode, setBandMode] = useState('ATR');
+  const [useDeltaBandOnly, setUseDeltaBandOnly] = useState(false);
   const [days, setDays] = useState(5);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [auditTab, setAuditTab] = useState('noted');
+  const [auditEvents, setAuditEvents] = useState([]);
   const [showStrikePool, setShowStrikePool] = useState(false);
 
   const loadSnapshot = useCallback(
-    async ({ force = false, tol = tolerancePct, lookbackDays = days } = {}) => {
+    async ({
+      force = false,
+      mode = bandMode,
+      tol = tolerancePct,
+      deltaOnly = useDeltaBandOnly,
+      lookbackDays = days,
+    } = {}) => {
       try {
         setError('');
         const res = await api.getExclusiveNifty({
           force,
+          bandMode: mode,
           tolerancePct: tol,
+          useDeltaBandOnly: deltaOnly,
           days: lookbackDays,
         });
         setData(res);
@@ -261,35 +272,67 @@ export default function ExclusiveNiftyPage() {
         setRefreshing(false);
       }
     },
-    [tolerancePct, days]
+    [bandMode, tolerancePct, useDeltaBandOnly, days]
   );
 
   useEffect(() => {
     setLoading(true);
-    loadSnapshot({ force: false, tol: tolerancePct, lookbackDays: days });
-  }, [tolerancePct, days, loadSnapshot]);
+    loadSnapshot({
+      force: false,
+      mode: bandMode,
+      tol: tolerancePct,
+      deltaOnly: useDeltaBandOnly,
+      lookbackDays: days,
+    });
+  }, [bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
+
+  useEffect(() => {
+    if (auditTab !== 'audit-events') return undefined;
+    api
+      .getExclusiveAuditLog(40)
+      .then((res) => setAuditEvents(res?.events || []))
+      .catch(() => {});
+    return undefined;
+  }, [auditTab, data?.generatedAt]);
 
   useEffect(() => {
     if (!autoRefresh || !marketOpen) return undefined;
     const id = window.setInterval(() => {
-      loadSnapshot({ force: true, tol: tolerancePct, lookbackDays: days });
+      loadSnapshot({
+        force: true,
+        mode: bandMode,
+        tol: tolerancePct,
+        deltaOnly: useDeltaBandOnly,
+        lookbackDays: days,
+      });
     }, 60_000);
     return () => window.clearInterval(id);
-  }, [autoRefresh, marketOpen, tolerancePct, days, loadSnapshot]);
+  }, [autoRefresh, marketOpen, bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
 
   const handleManualSync = async () => {
     setRefreshing(true);
-    await loadSnapshot({ force: true, tol: tolerancePct, lookbackDays: days });
+    await loadSnapshot({
+      force: true,
+      mode: bandMode,
+      tol: tolerancePct,
+      deltaOnly: useDeltaBandOnly,
+      lookbackDays: days,
+    });
   };
 
   const handleResetLedger = async () => {
     setResetting(true);
     setError('');
     try {
-      const res = await api.resetExclusiveNifty({ tolerancePct, days });
+      const res = await api.resetExclusiveNifty({
+        bandMode,
+        tolerancePct,
+        useDeltaBandOnly,
+        days,
+      });
       if (res?.snapshot) setData(res.snapshot);
     } catch (err) {
-      setError(err?.message || 'Failed to reset noted ledger.');
+      setError(err?.message || 'Failed to archive view cursor.');
     } finally {
       setResetting(false);
     }
@@ -345,15 +388,37 @@ export default function ExclusiveNiftyPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="Gann Accuracy Tolerance"
-              value={tolerancePct}
-              onChange={(e) => setTolerancePct(Number(e.target.value))}
+              aria-label="Gann Signal Mode & Tolerance"
+              value={bandMode === 'ATR' ? 'ATR' : String(tolerancePct)}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === 'ATR') {
+                  setBandMode('ATR');
+                } else {
+                  setBandMode('PCT');
+                  setTolerancePct(Number(v));
+                }
+              }}
               className="rounded-xl border border-amber-400/35 bg-black/50 px-3 py-2 text-xs font-bold text-amber-100 outline-none focus:border-amber-400"
             >
-              <option value={0.002}>Accuracy: Strict ≤ 0.002%</option>
-              <option value={0.005}>Accuracy: Tight ≤ 0.005%</option>
-              <option value={0.01}>Accuracy: Zone ≤ 0.01%</option>
+              <option value="ATR">Band: ATR Adaptive (Recommended)</option>
+              <option value="0.002">Strict % ≤ 0.002%</option>
+              <option value="0.005">Tight % ≤ 0.005%</option>
+              <option value="0.01">Zone % ≤ 0.01%</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setUseDeltaBandOnly((v) => !v)}
+              title="Toggle between ₹70–₹120 + Delta vs pure 0.22–0.72 Delta strike filter"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                useDeltaBandOnly
+                  ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200'
+                  : 'border-white/15 bg-black/40 text-slate-300'
+              }`}
+            >
+              {useDeltaBandOnly ? 'Delta 0.22–0.72 Only' : '₹70–₹120 + Delta'}
+            </button>
 
             <select
               aria-label="1H Scan Lookback Days"
@@ -383,10 +448,11 @@ export default function ExclusiveNiftyPage() {
               type="button"
               onClick={handleResetLedger}
               disabled={resetting}
+              title="Advances UI archive cursor cleanly without deleting historical OOS DB or audit events"
               className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/12 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
             >
               <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} />
-              Reset Ledger
+              Archive View
             </button>
 
             <button
@@ -636,22 +702,45 @@ export default function ExclusiveNiftyPage() {
                             )}
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {tip.setupMode && (
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-[10px] font-black ${
+                                  tip.setupMode === 'CONTINUATION'
+                                    ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                                    : 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                }`}
+                              >
+                                {tip.setupMode} MODE
+                              </span>
+                            )}
                             <span className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
                               <Clock className="h-3 w-3" />
-                              Generated Time: {genLabel}
+                              Generated: {genLabel}
                             </span>
                             <span className="inline-flex items-center gap-1 rounded-md border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-bold text-fuchsia-200">
                               1H Batch: {batchLabel}
                             </span>
+                            {tip.validUntilTimeIst && (
+                              <span className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                                TTL till {tip.validUntilTimeIst}
+                              </span>
+                            )}
                           </div>
                           <h4 className="mt-2 text-base font-black text-white">
                             {opt ? opt.symbol : `NIFTY ${tip.optionType} (Outside ₹70–₹120)`}
                           </h4>
                           <p className="text-[11px] text-slate-400">
                             {opt
-                              ? `Expiry ${opt.expiry} · Live Premium ₹${opt.ltp} · Lot Cap ${formatINR(opt.capitalPerLot)}`
-                              : 'No current-week contract currently priced between ₹70 and ₹120.'}
+                              ? `Exp ${opt.expiry} (DTE ${opt.dteDays ?? '—'}) · Δ ${opt.delta ?? '—'} · Lot ${
+                                  opt.lotSize || '—'
+                                } · Max Chase ₹${opt.maxChaseOptionPrice ?? opt.entryHigh}`
+                              : 'No current-week contract matches current premium/delta & liquidity rules.'}
                           </p>
+                          {tip.calibratedBucket?.note && (
+                            <div className="mt-1 text-[10px] font-semibold text-amber-200/90">
+                              {tip.calibratedBucket.note}
+                            </div>
+                          )}
                         </div>
 
                         {opt && (
@@ -978,6 +1067,7 @@ export default function ExclusiveNiftyPage() {
                   { id: 'noted', label: `Noted Hits (${notedHits.length})` },
                   { id: 'spot-audit', label: `NIFTY Spot 1H (${spotTransitions.length})` },
                   { id: 'fut-audit', label: `NIFTY Future 1H (${futTransitions.length})` },
+                  { id: 'audit-events', label: `OOS & Immutable Audit Log` },
                 ].map((tab) => (
                   <button
                     key={tab.id}
@@ -1157,7 +1247,97 @@ export default function ExclusiveNiftyPage() {
                 </table>
               </div>
             )}
+
+            {auditTab === 'audit-events' && (
+              <div className="mt-4 space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+                    <div className="text-[10px] font-bold text-slate-400 uppercase">Clean OOS DB</div>
+                    <div className="mt-1 text-base font-black text-cyan-300 tabular-nums">
+                      {data?.oosCalibration?.oosObservationsCount ?? 0} slots
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {data?.oosCalibration?.calibrationStatus || 'COLLECTING_OOS_BASELINE'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+                    <div className="text-[10px] font-bold text-slate-400 uppercase">Realized OOS Net (R)</div>
+                    <div className="mt-1 text-base font-black text-white tabular-nums">
+                      {data?.oosCalibration?.overall?.netExpectancyR ?? 0}R ({data?.oosCalibration?.overall?.count ?? 0} trades)
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Win {data?.oosCalibration?.overall?.winRatePct ?? 0}% · PF {data?.oosCalibration?.overall?.profitFactor ?? 0}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+                    <div className="text-[10px] font-bold text-slate-400 uppercase">Safety Guards</div>
+                    <div className={`mt-1 text-base font-black ${data?.safetyGuards?.ok !== false ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {data?.safetyGuards?.ok !== false ? 'ALL CLEAR' : 'BLOCKED'}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Daily PnL: {data?.safetyGuards?.dailyRealizedR ?? 0}R (Cap {data?.safetyGuards?.dailyLossCapR ?? -2}R)
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-black/35 p-3">
+                    <div className="text-[10px] font-bold text-slate-400 uppercase">Regime Context</div>
+                    <div className="mt-1 text-sm font-black text-amber-200">
+                      {data?.regimeSummary?.mode || 'RANGE_REVERSAL_READY'}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      ADX {data?.regimeSummary?.adx15m ?? '—'} · ATR1H {data?.regimeSummary?.atr14_1h ?? '—'}
+                    </div>
+                  </div>
+                </div>
+
+                {data?.oosCalibration?.sampleNotice && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-100">
+                    {data.oosCalibration.sampleNotice}
+                  </div>
+                )}
+
+                <div className="overflow-x-auto rounded-xl border border-white/10 bg-black/35">
+                  <table className="w-full min-w-[680px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                        <th className="px-3 py-2">Timestamp</th>
+                        <th className="px-3 py-2">Event</th>
+                        <th className="px-3 py-2">Actor</th>
+                        <th className="px-3 py-2">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {auditEvents.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-3 py-4 text-center text-slate-400">
+                            Append-only audit stream ready — events log automatically on signal emit, T1 partial book, exit, and view archive.
+                          </td>
+                        </tr>
+                      ) : (
+                        auditEvents.map((ev) => (
+                          <tr key={ev.seqId} className="hover:bg-white/[0.02]">
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-300">
+                              {formatDateTime(ev.timestamp)}
+                            </td>
+                            <td className="px-3 py-2 font-bold text-cyan-300">{ev.eventType}</td>
+                            <td className="px-3 py-2 text-slate-300">{ev.actor}</td>
+                            <td className="px-3 py-2 font-mono text-[11px] text-slate-400">
+                              {ev.payload?.symbol || ev.payload?.reason || JSON.stringify(ev.payload || {}).slice(0, 110)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </section>
+
+          <div className="rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-[11px] text-slate-400">
+            <strong className="text-slate-300">SEBI &amp; Risk Disclosure:</strong>{' '}
+            {data?.regulatoryDisclosure ||
+              'Quantitative research & educational desk — not SEBI-registered personalized investment advice. Verify execution & suitability independently.'}
+          </div>
         </>
       )}
     </div>
