@@ -1186,7 +1186,7 @@ export default function App() {
       {clientUser && activeTab !== 'ai' && (
         <>
           {showAiDrawer && (
-            <div className="fixed right-3 bottom-36 z-40 w-[calc(100vw-1.5rem)] max-w-[460px] shadow-2xl sm:right-5 sm:bottom-36 sm:w-[min(94vw,460px)]">
+            <div className="fixed right-3 bottom-34 z-40 w-[calc(100vw-1.5rem)] max-w-[680px] shadow-2xl sm:right-5 sm:bottom-36 sm:w-[min(94vw,680px)]">
               <div className="mb-2 flex justify-end">
                 <button
                   type="button"
