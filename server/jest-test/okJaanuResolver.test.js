@@ -15,6 +15,7 @@ import { sanitizeAndVerifyLlmReply } from '../src/services/aiAssistantClient.js'
 const MOCK_INSTRUMENT_CSV = [
   'exchange,exchange_token,trading_symbol,groww_symbol,name,instrument_type,segment,series,isin,underlying_symbol,underlying_exchange_token,expiry_date,strike_price,lot_size,tick_size,freeze_quantity,is_reserved,buy_allowed,sell_allowed,internal_trading_symbol,is_intraday',
   'NSE,3718,VOLTAS-EQ,NSE-VOLTAS,Voltas Ltd,EQ,CASH,EQ,INE226A01021,,,,,,,1,0.05,,0,1,1,VOLTAS-EQ,1',
+  'NSE,3045,SBIN-EQ,NSE-SBIN,State Bank of India,EQ,CASH,EQ,INE062A01020,,,,,,,1,0.05,,0,1,1,SBIN-EQ,1',
   'NSE,2885,RELIANCE-EQ,NSE-RELIANCE,Reliance Industries Ltd,EQ,CASH,EQ,INE002A01018,,,,,,,1,0.05,,0,1,1,RELIANCE-EQ,1',
   'NSE,383,BLUESTARCO-EQ,NSE-BLUESTARCO,Blue Star Ltd,EQ,CASH,EQ,INE472A01039,,,,,,,1,0.05,,0,1,1,BLUESTARCO-EQ,1',
   'NSE,9819,HAVELLS-EQ,NSE-HAVELLS,Havells India Ltd,EQ,CASH,EQ,INE176B01034,,,,,,,1,0.05,,0,1,1,HAVELLS-EQ,1',
@@ -123,9 +124,11 @@ function createMockFetch() {
       });
     }
 
-    const base = u.includes('VOLTAS') ? 1245 : u.includes('BLUESTARCO') ? 1780 : 1410;
+    const base = u.includes('VOLTAS') ? 1245 : u.includes('BLUESTARCO') ? 1780 : u.includes('SBIN') ? 810 : 1410;
     const ts = Array.from({ length: 45 }, (_, i) => 1764000000 + i * 900);
-    const closes = ts.map((_, i) => Number((base + i * 1.1).toFixed(2)));
+    const closes = ts.map((_, i) =>
+      Number((base + i * 1.1 + (u.includes('SBIN') ? Math.sin(i / 2.5) * 18 : 0)).toFixed(2)),
+    );
     return makeJson({
       chart: {
         result: [
@@ -346,4 +349,58 @@ describe('OK JAANU Universal Symbol Resolver & Parser (Tasks 1-7)', () => {
     expect(safeCheck.usedFallback).toBe(true);
     expect(safeCheck.text).toBe('Verified deterministic reply.');
   });
+
+  test('12. "sbi smc setup" overrides VOLTAS context to SBIN and returns focused single-indicator answers', async () => {
+    const parsedSmc = parseUserPrompt('sbi smc setup', 'VOLTAS');
+    expect(parsedSmc.mode).toBe('instrument');
+    expect(parsedSmc.querySymbol).toBe('SBIN');
+    expect(parsedSmc.specificIndicator).toBe('SMC');
+    expect(parsedSmc.overridesContext).toBe(true);
+
+    const followupSmc = parseUserPrompt('show smc setup', 'VOLTAS');
+    expect(followupSmc.mode).toBe('instrument');
+    expect(followupSmc.querySymbol).toBe('VOLTAS');
+    expect(followupSmc.specificIndicator).toBe('SMC');
+    expect(followupSmc.inheritedFromContext).toBe(true);
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jest-jaanu-ind-'));
+    try {
+      const sbiSmc = await analyzeChatQuery({
+        message: 'sbi smc setup',
+        contextSymbol: 'VOLTAS',
+        fetchImpl: fakeFetch,
+        sheetOptions: { dataFile: path.join(tmpDir, 'sheet.json'), masterIndex },
+      });
+      expect(sbiSmc.resolvedSymbol).toBe('SBIN');
+      expect(sbiSmc.structured.mode).toBe('instrument');
+      expect(sbiSmc.structured.specificIndicator).toBe('SMC');
+      expect(sbiSmc.structured.smc).toBeTruthy();
+      expect(sbiSmc.structured.smc.available).toBe(true);
+      expect(sbiSmc.replyText).toContain('SBIN');
+      expect(sbiSmc.replyText).toMatch(/SMC|Smart Money/i);
+      expect(sbiSmc.replyText).toMatch(/Order Block/i);
+      expect(sbiSmc.replyText).toMatch(/Fair Value Gap|FVG/i);
+      expect(sbiSmc.replyText).toMatch(/Liquidity/i);
+      expect(sbiSmc.replyText).toContain('Consult a SEBI-registered adviser');
+      expect(sbiSmc.replyText).not.toContain('Layer 3 — Fundamentals');
+      expect(sbiSmc.replyText).not.toContain('Debt/Eq');
+      expect(sbiSmc.replyText).not.toContain('Delivery %');
+
+      const voltasVwap = await analyzeChatQuery({
+        message: 'voltas vwap',
+        contextSymbol: 'SBIN',
+        fetchImpl: fakeFetch,
+        sheetOptions: { dataFile: path.join(tmpDir, 'sheet.json'), masterIndex },
+      });
+      expect(voltasVwap.resolvedSymbol).toBe('VOLTAS');
+      expect(voltasVwap.structured.specificIndicator).toBe('VWAP');
+      expect(voltasVwap.replyText).toMatch(/VWAP/i);
+      expect(voltasVwap.replyText).toContain('Consult a SEBI-registered adviser');
+      expect(voltasVwap.replyText).not.toContain('Layer 3 — Fundamentals');
+      expect(voltasVwap.replyText).not.toContain('MACD');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
+

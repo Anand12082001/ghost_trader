@@ -384,6 +384,14 @@ const CONCEPT_KNOWLEDGE = [
         : '';
     },
   },
+  {
+    key: 'SMC',
+    patterns: [/\b(WHAT\s+IS|EXPLAIN)\b.*\b(SMC|SMART\s+MONEY|ORDER\s*BLOCK|FVG|FAIR\s+VALUE\s+GAP|CHOCH)\b/i],
+    title: 'Smart Money Concepts (SMC) Indicator',
+    explain:
+      '• **BOS / CHoCH**: Break of Structure (trend continuation) vs Change of Character (early reversal break).\n• **Order Blocks (OB)**: Last opposite-colored institutional candle before strong displacement (Bullish Demand OB / Bearish Supply OB).\n• **Fair Value Gaps (FVG)**: 3-candle liquidity imbalance zones that often act as price magnets before continuation.\n• **Liquidity Sweeps & Premium/Discount**: Stop-hunts beyond Buy-Side/Sell-Side highs/lows (`BSL`/`SSL`) plus 50% equilibrium range positioning.',
+    liveHook: () => '',
+  },
 ];
 
 export function matchConceptQuestion(message, globalCtx = {}) {
@@ -516,6 +524,224 @@ export function pickFirstTimeJargonNote(replyText = '', history = []) {
 }
 
 /**
+ * Produces a concise, focused answer explaining ONLY the exact requested indicator for a symbol,
+ * without dumping unrelated fundamentals, news, or other technical metrics.
+ */
+export function formatSingleIndicatorFocusReply({
+  symbol,
+  exchange,
+  spotPrice,
+  quote,
+  specificIndicator,
+  indicators = {},
+  smc = null,
+  pivots = null,
+  optionChain = null,
+  multiTimeframe = null,
+  language = 'en',
+}) {
+  const pct = round2(quote?.day_change_perc ?? 0);
+  const pctStr = `${pct >= 0 ? '+' : ''}${pct}%`;
+  const isHinglish = language === 'hinglish';
+  const lines = [];
+
+  switch (specificIndicator) {
+    case 'SMC': {
+      lines.push(`**${symbol} (${exchange}) · SMC Setup (Smart Money Concepts)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      if (!smc?.available) {
+        lines.push(`• Live SMC candle history for ${symbol} is not available right now.`);
+        break;
+      }
+      lines.push(
+        `• **SMC Bias & Conviction**: **${smc.signal}** (${smc.score}/100) | Intraday: **${smc.intradayTrend}** · HTF Daily: **${smc.htfTrend}**`
+      );
+      lines.push(`• **Structure (BOS / CHoCH)**: **${smc.structureEvent}**`);
+      lines.push(
+        `• **Dealing Range Zone**: **${smc.zone}** (${smc.rangePositionPct}% of ₹${fmtInr(smc.rangeLow)}–₹${fmtInr(smc.rangeHigh)} · 50% Equilibrium **₹${fmtInr(smc.equilibrium)}**)`
+      );
+      lines.push(
+        `• **Order Blocks**: ${smc.orderBlock?.activeLabel || 'None near LTP'}${
+          smc.orderBlock?.bullish ? ` | Demand OB: **₹${fmtInr(smc.orderBlock.bullish.low)}–₹${fmtInr(smc.orderBlock.bullish.high)}**` : ''
+        }${smc.orderBlock?.bearish ? ` | Supply OB: **₹${fmtInr(smc.orderBlock.bearish.low)}–₹${fmtInr(smc.orderBlock.bearish.high)}**` : ''}`
+      );
+      lines.push(
+        `• **Fair Value Gaps (FVG)**: ${smc.fvg?.activeLabel || 'Balanced'} (Unmitigated Bull: ${smc.fvg?.unmitigatedBullCount ?? 0}, Bear: ${smc.fvg?.unmitigatedBearCount ?? 0})`
+      );
+      lines.push(
+        `• **Liquidity Pools / Sweeps**: **${smc.liquidity?.sweepLabel || 'None'}** (BSL High ₹${fmtInr(smc.liquidity?.buySideLevel)} · SSL Low ₹${fmtInr(smc.liquidity?.sellSideLevel)})`
+      );
+      const bullZone = smc.orderBlock?.bullish ? `Demand OB ₹${fmtInr(smc.orderBlock.bullish.low)}–₹${fmtInr(smc.orderBlock.bullish.high)}` : `SSL Low ₹${fmtInr(smc.liquidity?.sellSideLevel)}`;
+      const bearZone = smc.orderBlock?.bearish ? `Supply OB ₹${fmtInr(smc.orderBlock.bearish.low)}–₹${fmtInr(smc.orderBlock.bearish.high)}` : `BSL High ₹${fmtInr(smc.liquidity?.buySideLevel)}`;
+      lines.push(
+        isHinglish
+          ? `• **SMC Scenario**: Agar price **${bullZone}** par support / bullish CHoCH dikhaye toh **₹${fmtInr(smc.equilibrium)} / BSL** tak reaction watch karein; agar **${bearZone}** par rejection aaye toh downside discount zone test ho sakta hai.`
+          : `• **SMC Scenario**: If price holds/bounces from **${bullZone}**, watch Equilibrium **₹${fmtInr(smc.equilibrium)}** → **BSL ₹${fmtInr(smc.liquidity?.buySideLevel)}**; rejection at **${bearZone}** shifts focus back toward Discount lows.`
+      );
+      break;
+    }
+
+    case 'RSI': {
+      const rsi = indicators.rsi14;
+      let zoneLabel = 'not available right now';
+      if (rsi != null) {
+        if (rsi >= 75) zoneLabel = 'Overbought (>75 — pullback/exhaustion risk)';
+        else if (rsi >= 55) zoneLabel = 'Bullish Momentum (55–75)';
+        else if (rsi <= 25) zoneLabel = 'Oversold (<25 — bounce risk)';
+        else if (rsi <= 45) zoneLabel = 'Bearish Momentum (25–45)';
+        else zoneLabel = 'Neutral / Range-Bound (45–55)';
+      }
+      lines.push(`**${symbol} (${exchange}) · RSI(14) Analysis** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(`• **15m RSI(14)**: **${rsi ?? 'not available right now'}** → **${zoneLabel}**`);
+      if (multiTimeframe?.timeframes) {
+        const tf = multiTimeframe.timeframes;
+        const tfRsis = [tf.weekly, tf.daily, tf.hourly, tf.scalp5m]
+          .filter((x) => x?.available && x.rsi14 != null)
+          .map((x) => `${x.label}: **${x.rsi14}**`);
+        if (tfRsis.length) lines.push(`• **Cross-Timeframe RSI**: ${tfRsis.join(' · ')}`);
+      }
+      lines.push(
+        `• **RSI Interpretation**: RSI above **55** confirms buyer strength; slipping below **45** favors sellers, while **45–55** warns of sideways chop.`
+      );
+      break;
+    }
+
+    case 'VWAP': {
+      const vwap = indicators.vwap;
+      const diff = vwap != null ? round2(spotPrice - vwap) : null;
+      const diffPct = vwap > 0 ? round2((diff / vwap) * 100) : null;
+      lines.push(`**${symbol} (${exchange}) · Intraday VWAP** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(
+        vwap != null
+          ? `• **VWAP**: **₹${fmtInr(vwap)}** — Spot is **${diff >= 0 ? 'ABOVE' : 'BELOW'} VWAP** by **${Math.abs(diff)} pts** (${diffPct >= 0 ? '+' : ''}${diffPct}%).`
+          : `• **VWAP**: not available right now.`
+      );
+      if (vwap != null) {
+        lines.push(
+          `• **VWAP Scenario**: Holding **above ₹${fmtInr(vwap)}** signals institutional buyer control; failing to hold/reclaim VWAP favors intraday selling back toward lower value.`
+        );
+      }
+      break;
+    }
+
+    case 'SUPERTREND': {
+      const st = indicators.supertrend;
+      const stDir = indicators.supertrendTrend === 1 ? 'BULLISH (BUY)' : 'BEARISH (SELL)';
+      lines.push(`**${symbol} (${exchange}) · Supertrend (10,3)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(`• **15m Supertrend**: **₹${fmtInr(st)}** → Signal **${stDir}**`);
+      if (multiTimeframe?.timeframes) {
+        const tf = multiTimeframe.timeframes;
+        const tfSt = [tf.weekly, tf.daily, tf.hourly, tf.scalp5m]
+          .filter((x) => x?.available && x.supertrendTrend != null)
+          .map((x) => `${x.label}: **${x.supertrendTrend === 1 ? 'BUY' : 'SELL'}**`);
+        if (tfSt.length) lines.push(`• **MTF Supertrend**: ${tfSt.join(' · ')}`);
+      }
+      if (st != null) {
+        lines.push(
+          `• **Supertrend Scenario**: **₹${fmtInr(st)}** acts as the active trailing ${
+            indicators.supertrendTrend === 1 ? 'support floor' : 'resistance ceiling'
+          } — a 15m close across it flips the trend regime.`
+        );
+      }
+      break;
+    }
+
+    case 'MACD': {
+      const m = indicators.macd;
+      const sig = indicators.macdSignal;
+      const hist = m != null && sig != null ? round2(m - sig) : null;
+      lines.push(`**${symbol} (${exchange}) · MACD (12, 26, 9)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(
+        m != null && sig != null
+          ? `• **MACD Line**: **${m}** | **Signal**: **${sig}** | **Histogram**: **${hist >= 0 ? `+${hist}` : hist}** (${m >= sig ? 'Bullish Crossover Bias' : 'Bearish Crossover Bias'})`
+          : `• **MACD**: not available right now.`
+      );
+      lines.push(`• **Interpretation**: MACD above Signal line with rising positive histogram reflects strengthening upward momentum; below Signal reflects weakening/bearish pressure.`);
+      break;
+    }
+
+    case 'EMA': {
+      const h1 = multiTimeframe?.timeframes?.hourly;
+      lines.push(`**${symbol} (${exchange}) · Moving Averages (EMA)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(
+        `• **15m EMAs**: EMA 30 **₹${fmtInr(indicators.ema30)}** | EMA 100 **₹${fmtInr(indicators.ema100)}** (${
+          indicators.ema30 && indicators.ema100 ? (indicators.ema30 >= indicators.ema100 ? 'Bullish EMA 30 > 100' : 'Bearish EMA 30 < 100') : '—'
+        })`
+      );
+      lines.push(
+        `• **Daily EMAs**: Daily EMA 50 **₹${fmtInr(indicators.dailyEma50)}** | Daily EMA 200 **₹${fmtInr(indicators.dailyEma200)}**`
+      );
+      if (h1?.available) {
+        lines.push(`• **1-Hour EMAs**: EMA 20 **₹${fmtInr(h1.ema20)}** | EMA 50 **₹${fmtInr(h1.ema50)}**`);
+      }
+      break;
+    }
+
+    case 'BOLLINGER': {
+      const bb = indicators.bollinger;
+      lines.push(`**${symbol} (${exchange}) · Bollinger Bands (20, 2)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(
+        bb
+          ? `• **Upper Band**: **₹${fmtInr(bb.upper)}** | **Middle (SMA 20)**: **₹${fmtInr(bb.middle)}** | **Lower Band**: **₹${fmtInr(bb.lower)}**`
+          : `• **Bollinger Bands**: not available right now.`
+      );
+      if (bb) {
+        const pos = spotPrice >= bb.upper ? 'Above Upper Band (stretched upside / breakout)' : spotPrice <= bb.lower ? 'Below Lower Band (stretched downside / mean-reversion watch)' : spotPrice >= bb.middle ? 'Upper half (between Mid & Upper)' : 'Lower half (between Lower & Mid)';
+        lines.push(`• **Band Position**: ${pos}. Band width: **${round2(((bb.upper - bb.lower) / bb.middle) * 100)}%**.`);
+      }
+      break;
+    }
+
+    case 'ATR': {
+      const atr = indicators.atr14;
+      const atrPct = atr && spotPrice > 0 ? round2((atr / spotPrice) * 100) : null;
+      lines.push(`**${symbol} (${exchange}) · ATR (14 Volatility)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(
+        atr != null
+          ? `• **15m ATR(14)**: **₹${fmtInr(atr)}** (**${atrPct}%** average candle range) → Suggested 1× ATR Buffer **₹${fmtInr(atr)}** | 1.5× ATR Move **₹${fmtInr(round2(atr * 1.5))}**`
+          : `• **ATR(14)**: not available right now.`
+      );
+      lines.push(`• **Use**: Scale stop-loss distance outside normal noise (~1×–1.2× ATR) instead of fixed tight stops.`);
+      break;
+    }
+
+    case 'CPR': {
+      lines.push(`**${symbol} (${exchange}) · Central Pivot Range (CPR)** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      if (pivots?.cpr) {
+        const pos = spotPrice > pivots.cpr.tc ? 'ABOVE TC (Bullish breakout zone)' : spotPrice < pivots.cpr.bc ? 'BELOW BC (Bearish pressure zone)' : 'INSIDE CPR (Chop/equilibrium zone)';
+        lines.push(
+          `• **CPR (${pivots.referenceDate})**: Bottom (BC) **₹${fmtInr(pivots.cpr.bc)}** | Pivot **₹${fmtInr(pivots.cpr.pivot)}** | Top (TC) **₹${fmtInr(pivots.cpr.tc)}**`
+        );
+        lines.push(`• **Width & Regime**: **${pivots.cpr.widthPct}%** → **${pivots.cpr.regime}** | Current Spot: **${pos}**`);
+      } else {
+        lines.push(`• **CPR**: not available right now.`);
+      }
+      break;
+    }
+
+    case 'OI_PCR': {
+      lines.push(`**${symbol} (${exchange}) · Option Chain, OI & Max Pain** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      if (optionChain) {
+        lines.push(
+          `• **Expiry ${optionChain.expiry}** (Lot ${optionChain.lotSize}): **PCR ${optionChain.pcr}** (${optionChain.oiSentiment}) | **Max Pain ₹${fmtInr(optionChain.levels?.maxPain)}**`
+        );
+        lines.push(
+          `• **OI Walls**: Put Support **${optionChain.levels?.support}** | Call Resistance **${optionChain.levels?.resistance}** | Total Call OI ${optionChain.totalCallOi?.toLocaleString('en-IN')} vs Put OI ${optionChain.totalPutOi?.toLocaleString('en-IN')}`
+        );
+      } else {
+        lines.push(`• Option Chain / OI data is not available for ${symbol} (non-F&O cash stock or unavailable on current feed).`);
+      }
+      break;
+    }
+
+    default:
+      return null;
+  }
+
+  lines.push(`_${SEBI_DISCLAIMER}_`);
+  return lines.join('\n');
+}
+
+/**
  * Tailors the natural-language answer to the user's exact question focus on a stock/option,
  * structuring full analyses into 5 SEBI-compliant layers with explicit availability disclosures.
  */
@@ -526,6 +752,8 @@ export function formatFocusedInstrumentReply({
   spotPrice,
   quote,
   questionFocus,
+  specificIndicator = null,
+  smc = null,
   entryPlan,
   indicators,
   pivots,
@@ -541,6 +769,22 @@ export function formatFocusedInstrumentReply({
   fnoLotSize = null,
   history = [],
 }) {
+  if (specificIndicator) {
+    const focused = formatSingleIndicatorFocusReply({
+      symbol,
+      exchange,
+      spotPrice,
+      quote,
+      specificIndicator,
+      indicators,
+      smc,
+      pivots,
+      optionChain,
+      multiTimeframe,
+      language,
+    });
+    if (focused) return focused;
+  }
   const pct = round2(quote?.day_change_perc ?? 0);
   const pctStr = `${pct >= 0 ? '+' : ''}${pct}%`;
   const stLabel = indicators.supertrendTrend === 1 ? 'BUY' : 'SELL';

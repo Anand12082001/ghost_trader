@@ -4,6 +4,7 @@ import { analyzeStockFundamentalsAndNews } from './fundamentalsNewsService.js';
 import { calculateGannSquareOf9, scanNifty100GannEntries } from './gannSq9Service.js';
 import { analyzeMcxCommodity, getMcxMarketHoursStatus } from './mcxCommodityService.js';
 import { analyzeMultiTimeframeSuite } from './patternRecognition.js';
+import { analyzeSmartMoneyConcepts } from './smcIndicatorService.js';
 import { evaluateStockExcelRow } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles, fetchQuote } from './growwClient.js';
 import { DEFAULT_HISTORY_FILE, readBiasHistory } from './historyService.js';
@@ -89,7 +90,32 @@ function formatSigned(n) {
   return `${sign}${Math.round(num).toLocaleString('en-IN')}`;
 }
 
+function detectRequestedIndicator(message = '') {
+  const m = String(message || '').trim();
+  if (!m) return null;
+  if (/\b(FUNDAMENTAL|FUNDAMENTALS|NEWS|EVENTS?|ALL|FULL|DETAILED|MARKET\s+STRUCTURE|AND\s+ENTRY|COMPARE|VS|VERSUS)\b/i.test(m)) {
+    return null;
+  }
+  const matches = [];
+  if (/\b(SMC|SMART\s+MONEY|ORDER\s*BLOCKS?|FVG|FAIR\s+VALUE\s+GAPS?|CHOCH|LIQUIDITY\s*SWEEPS?|PREMIUM\s*DISCOUNT|BSL|SSL|\bBOS\b)\b/i.test(m)) {
+    matches.push('SMC');
+  }
+  if (/\b(RSI|RELATIVE\s+STRENGTH)\b/i.test(m)) matches.push('RSI');
+  if (/\b(VWAP|VOLUME\s+WEIGHTED)\b/i.test(m)) matches.push('VWAP');
+  if (/\b(SUPERTREND)\b/i.test(m)) matches.push('SUPERTREND');
+  if (/\b(MACD)\b/i.test(m)) matches.push('MACD');
+  if (/\b(EMA|EMAs|MOVING\s+AVERAGE)\b/i.test(m)) matches.push('EMA');
+  if (/\b(BOLLINGER|BB\s*BANDS?)\b/i.test(m)) matches.push('BOLLINGER');
+  if (/\b(ATR|AVERAGE\s+TRUE\s+RANGE)\b/i.test(m)) matches.push('ATR');
+  if (/\b(CPR|CENTRAL\s+PIVOT\s+RANGE)\b/i.test(m)) matches.push('CPR');
+  if (/\b(PCR|MAX\s*PAIN|OPEN\s*INTEREST|\bOI\b)\b/i.test(m)) matches.push('OI_PCR');
+
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function detectQuestionFocus(message) {
+  const specificIndicator = detectRequestedIndicator(message);
+  if (specificIndicator) return 'indicators_only';
   const wantsFund = /\b(FUNDAMENTAL|FUNDAMENTALS|VALUATION|PE\s*RATIO|ROE|ROCE|DEBT|EPS|EARNINGS|REVENUE|FINANCIALS?|SHAREHOLDING|PLEDGE|FII|DII|DIVIDEND|BALANCE\s*SHEET|FUNDAMENTALLY)\b/i.test(message);
   const wantsNews = /\b(NEWS|HEADLINE|HEADLINES|CURRENT\s+EVENTS?|FINANCIAL\s+EVENTS?|CORPORATE\s+ACTION|RESULTS?\s+DATE|ANNOUNCEMENT|BONUS|SPLIT|BUYBACK)\b/i.test(message);
   const wantsHourlyFollowup = /^(AND\s+THE|WHAT\s+ABOUT\s+THE|HOW\s+ABOUT\s+THE|SHOW|CHECK)?\s*(1\s*HOUR|1H|HOURLY)\b/i.test(message.trim());
@@ -130,7 +156,8 @@ function detectQuestionFocus(message) {
 export function parseUserPrompt(rawMessage = '', contextSymbol = '', _history = []) {
   const message = String(rawMessage || '').trim();
   const upper = message.toUpperCase();
-  const questionFocus = detectQuestionFocus(message);
+  const specificIndicator = detectRequestedIndicator(message);
+  const questionFocus = specificIndicator ? 'indicators_only' : detectQuestionFocus(message);
   const language = detectUserLanguage(message);
 
   // 1. Check general non-ticker intents FIRST (clock, market hours, greetings, identity, math, concepts)
@@ -399,6 +426,7 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', _history = 
     mode: extraction.isOptionQuery ? 'option' : 'instrument',
     language,
     questionFocus,
+    specificIndicator,
     querySymbol: canonical,
     candidateText: primaryRaw,
     extraction,
@@ -1244,6 +1272,7 @@ async function analyzeSingleInstrument({
   const pivots = calculateAllPivots(dailyCandles, intradayCandles);
   const dailyStructure = analyzeSwingStructure(dailyCandles, spotPrice, 2);
   const intradayStructure = analyzeSwingStructure(intradayCandles, spotPrice, 2);
+  const smc = analyzeSmartMoneyConcepts({ intradayCandles, dailyCandles, livePrice: spotPrice });
 
   const excelRaw = globalCtx.biasData?.stocks?.find(
     (s) => String(s.symbol || '').toUpperCase() === symbol
@@ -1269,16 +1298,25 @@ async function analyzeSingleInstrument({
   });
 
   const peerTop = fundamentalsNews.fundamentals?.peers?.[0] || null;
-  const followUpChips = [
-    { label: 'Fundamentals', query: `What about ${symbol} fundamentals?` },
-    { label: 'Technicals', query: `Show ${symbol} technical indicators & pivots` },
-    ...(optionChain || fundamentalsNews.fundamentals?.isFnoEnabled
-      ? [{ label: 'Option Chain', query: `${symbol} option chain & max pain` }]
-      : []),
-    ...(peerTop ? [{ label: `Compare w/ ${peerTop.symbol}`, query: `Compare ${symbol} vs ${peerTop.symbol}` }] : []),
-    { label: '1H Chart', query: `Show ${symbol} 1 hour trend & patterns` },
-    { label: 'Set Alert', query: `${symbol} key breakout & breakdown alert levels` },
-  ];
+  const followUpChips = parsed.specificIndicator
+    ? [
+        { label: `Full Analysis (${symbol})`, query: `Analyse ${symbol}` },
+        ...(parsed.specificIndicator !== 'SMC' ? [{ label: 'SMC Setup', query: `${symbol} smc setup` }] : []),
+        { label: 'Fundamentals', query: `What about ${symbol} fundamentals?` },
+        ...(optionChain || fundamentalsNews.fundamentals?.isFnoEnabled
+          ? [{ label: 'Option Chain', query: `${symbol} option chain & max pain` }]
+          : []),
+      ]
+    : [
+        { label: 'SMC Setup', query: `${symbol} smc setup` },
+        { label: 'Fundamentals', query: `What about ${symbol} fundamentals?` },
+        { label: 'Technicals', query: `Show ${symbol} technical indicators & pivots` },
+        ...(optionChain || fundamentalsNews.fundamentals?.isFnoEnabled
+          ? [{ label: 'Option Chain', query: `${symbol} option chain & max pain` }]
+          : []),
+        ...(peerTop ? [{ label: `Compare w/ ${peerTop.symbol}`, query: `Compare ${symbol} vs ${peerTop.symbol}` }] : []),
+        { label: '1H Chart', query: `Show ${symbol} 1 hour trend & patterns` },
+      ];
 
   const replyText = formatFocusedInstrumentReply({
     symbol,
@@ -1287,6 +1325,8 @@ async function analyzeSingleInstrument({
     spotPrice,
     quote,
     questionFocus: parsed.questionFocus || 'full_analysis',
+    specificIndicator: parsed.specificIndicator || null,
+    smc,
     entryPlan,
     indicators,
     pivots,
@@ -1308,6 +1348,7 @@ async function analyzeSingleInstrument({
     replyText,
     structured: {
       mode: parsed.isOptionQuery && entryPlan.optionSetup ? 'option' : 'instrument',
+      specificIndicator: parsed.specificIndicator || null,
       symbol,
       label,
       exchange,
@@ -1327,6 +1368,7 @@ async function analyzeSingleInstrument({
         daily: dailyStructure,
         intraday: intradayStructure,
       },
+      smc,
       multiTimeframe,
       fundamentals: fundamentalsNews.fundamentals || null,
       newsAndEvents: fundamentalsNews.newsAndEvents || null,
@@ -2253,10 +2295,24 @@ export async function analyzeChatQuery({
     fetchImpl,
   });
 
+  const focusedContext = analysis.structured?.specificIndicator
+    ? {
+        instruction: `Answer STRICTLY about ${analysis.structured.specificIndicator} for ${analysis.structured.symbol} ONLY — do NOT include fundamentals, news, or other unrequested indicators.`,
+        symbol: analysis.structured.symbol,
+        spotPrice: analysis.structured.spotPrice,
+        dayChangePct: analysis.structured.dayChangePct,
+        specificIndicator: analysis.structured.specificIndicator,
+        ...(analysis.structured.specificIndicator === 'SMC' ? { smc: analysis.structured.smc } : {}),
+        ...(analysis.structured.specificIndicator === 'CPR' ? { cpr: analysis.structured.pivots?.cpr } : {}),
+        ...(analysis.structured.specificIndicator === 'OI_PCR' ? { optionChainSummary: analysis.structured.optionChainSummary } : {}),
+        indicators: analysis.structured.indicators,
+      }
+    : analysis.structured;
+
   const rewritten = await tryGroundedRewrite({
     userMessage: message,
     history,
-    groundedContext: analysis.structured,
+    groundedContext: focusedContext,
     istNowLabel: ist.istLabel,
     language: resolution.extraction.language || parsed.language,
     deterministicText: analysis.replyText,

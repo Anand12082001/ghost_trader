@@ -801,12 +801,61 @@ function OverviewCard({ data, onInspectSymbol }) {
   );
 }
 
+function SmcSetupCard({ smc }) {
+  if (!smc) return null;
+  const st = biasStyle(smc.bias);
+  return (
+    <div className="rounded-xl border border-violet-400/25 bg-[#070b22] p-3 text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[10px] font-bold text-violet-300 uppercase">
+          SMC Setup · BOS/CHoCH, Order Blocks, FVG &amp; Liquidity
+        </span>
+        <span className={`rounded-full border px-2 py-0.5 text-[9px] font-extrabold ${st.pill}`}>
+          {smc.signal || 'NEUTRAL SMC'} ({smc.score ?? 50})
+        </span>
+      </div>
+      {smc.available ? (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-[10px]">
+          <div className="rounded-lg bg-white/[0.03] p-2">
+            <div className="text-[9px] text-slate-400">Structure Event</div>
+            <div className="font-bold text-cyan-200">{smc.structureEvent}</div>
+            <div className="text-slate-400">HTF: {smc.htfTrend}</div>
+          </div>
+          <div className="rounded-lg bg-white/[0.03] p-2">
+            <div className="text-[9px] text-slate-400">Premium / Discount</div>
+            <div className="font-bold text-white">
+              {smc.zone} ({smc.rangePositionPct}%)
+            </div>
+            <div className="text-slate-400">Eq: {formatINR(smc.equilibrium)}</div>
+          </div>
+          <div className="rounded-lg bg-white/[0.03] p-2">
+            <div className="text-[9px] text-slate-400">Order Block &amp; FVG</div>
+            <div className="font-semibold text-amber-200">{smc.orderBlock?.activeLabel}</div>
+            <div className="text-slate-300">{smc.fvg?.activeLabel}</div>
+          </div>
+          <div className="rounded-lg bg-white/[0.03] p-2">
+            <div className="text-[9px] text-slate-400">Liquidity Sweep</div>
+            <div className="font-bold text-emerald-200">{smc.liquidity?.sweepLabel}</div>
+            <div className="text-slate-400">
+              BSL {formatNumber(smc.liquidity?.buySideLevel)} / SSL {formatNumber(smc.liquidity?.sellSideLevel)}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 text-[10px] text-slate-400">{smc.summary}</div>
+      )}
+    </div>
+  );
+}
+
 function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
   const {
     symbol,
     exchange,
     spotPrice,
     dayChangePct,
+    specificIndicator,
+    smc,
     marketStructure,
     multiTimeframe,
     fundamentals,
@@ -817,7 +866,7 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
     optionChainSummary,
     entryPlan,
   } = data;
-  const meta = biasStyle(entryPlan?.bias);
+  const meta = biasStyle(specificIndicator === 'SMC' && smc ? smc.bias : entryPlan?.bias);
   const BiasIcon = meta.Icon;
 
   return (
@@ -830,12 +879,17 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
               {exchange}
             </span>
+            {specificIndicator && (
+              <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                {specificIndicator} Focus
+              </span>
+            )}
             <span className="text-sm font-extrabold text-cyan-300">{formatINR(spotPrice)}</span>
             <span className={`text-[11px] font-bold ${Number(dayChangePct) >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
               ({formatPct(dayChangePct)})
             </span>
           </div>
-          {excelRow && (
+          {excelRow && !specificIndicator && (
             <div className="mt-1 text-[10px] text-slate-400">
               Excel 50-Stock Scanner: <span className="font-bold text-blue-300">{excelRow.signal}</span> · Day Range {formatINR(excelRow.low)} – {formatINR(excelRow.high)}
             </div>
@@ -845,7 +899,7 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
         <div className="flex items-center gap-2">
           <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-extrabold ${meta.pill}`}>
             <BiasIcon className="h-3 w-3" />
-            {entryPlan?.bias}
+            {specificIndicator === 'SMC' && smc ? smc.signal : entryPlan?.bias}
           </span>
           {onSelectSymbol && (
             <button
@@ -859,6 +913,12 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
           )}
         </div>
       </div>
+
+      {specificIndicator === 'SMC' && <SmcSetupCard smc={smc} />}
+
+      {!specificIndicator && (
+        <>
+          {smc && <SmcSetupCard smc={smc} />}
 
       {/* Entry Plan Highlight Box */}
       {entryPlan && (
@@ -1197,6 +1257,8 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
             )}
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
