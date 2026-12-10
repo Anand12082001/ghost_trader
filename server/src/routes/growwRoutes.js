@@ -1430,10 +1430,11 @@ export function createGrowwRouter({
       const contextSymbol = String(req.body?.contextSymbol || '').trim();
       const indicatorInterval = Number(req.body?.indicatorInterval || 15);
       const history = Array.isArray(req.body?.history) ? req.body.history : [];
+      const riskProfile = req.body?.riskProfile && typeof req.body.riskProfile === 'object' ? req.body.riskProfile : null;
       if (!message) {
         return res.status(400).json({
           code: 'MISSING_MESSAGE',
-          message: 'Please enter a stock, option contract, or market question.',
+          message: 'Please enter a stock, option contract, commodity, or market question.',
         });
       }
       const result = await analyzeChatQuery({
@@ -1441,6 +1442,7 @@ export function createGrowwRouter({
         contextSymbol,
         indicatorInterval,
         history,
+        riskProfile,
         accessToken: store.getAccessToken(),
         sheetOptions,
         fetchImpl,

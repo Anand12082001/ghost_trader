@@ -1,8 +1,8 @@
-import { NIFTY_50_UNIVERSE } from '../config/niftyUniverse.js';
-import { NIFTY_100_SYMBOLS } from '../config/nifty100Universe.js';
-import { generateGroundedAiReply } from './aiAssistantClient.js';
+import path from 'node:path';
+import { generateGroundedAiReply, sanitizeAndVerifyLlmReply } from './aiAssistantClient.js';
 import { analyzeStockFundamentalsAndNews } from './fundamentalsNewsService.js';
 import { calculateGannSquareOf9, scanNifty100GannEntries } from './gannSq9Service.js';
+import { analyzeMcxCommodity, getMcxMarketHoursStatus } from './mcxCommodityService.js';
 import { analyzeMultiTimeframeSuite } from './patternRecognition.js';
 import { evaluateStockExcelRow } from './excelBiasCalculator.js';
 import { fetchHistoricalCandles, fetchQuote } from './growwClient.js';
@@ -14,6 +14,17 @@ import {
   getIndicesOiPredictions,
   getOptionChainForInstrument,
 } from './optionChainService.js';
+import {
+  CORPORATE_ALIASES,
+  DEFAULT_INSTRUMENT_MASTER_FILE,
+  INDEX_SHORTCUTS,
+  computeFuzzySimilarity,
+  detectUserLanguage,
+  extractEntityCandidatesSync,
+  loadInstrumentMaster,
+  resolveSingleCandidate,
+  resolveUniversalQuery,
+} from './symbolResolverService.js';
 import {
   buildFollowupSummaryOrMore,
   buildGreetingOrIdentityReply,
@@ -44,89 +55,9 @@ import {
   calcSupertrend,
 } from './technicalIndicators.js';
 
-const INDEX_SHORTCUTS = {
-  NIFTY: { symbol: 'NIFTY', label: 'NIFTY 50', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty' },
-  NIFTY50: { symbol: 'NIFTY', label: 'NIFTY 50', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty' },
-  'NIFTY 50': { symbol: 'NIFTY', label: 'NIFTY 50', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty' },
-  BANKNIFTY: { symbol: 'BANKNIFTY', label: 'BANK NIFTY', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty-bank' },
-  'BANK NIFTY': { symbol: 'BANKNIFTY', label: 'BANK NIFTY', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty-bank' },
-  NIFTYBANK: { symbol: 'BANKNIFTY', label: 'BANK NIFTY', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty-bank' },
-  SENSEX: { symbol: 'SENSEX', label: 'BSE SENSEX', exchange: 'BSE', segment: 'CASH', isIndex: true, publicSlug: 'sp-bse-sensex' },
-  'BSE SENSEX': { symbol: 'SENSEX', label: 'BSE SENSEX', exchange: 'BSE', segment: 'CASH', isIndex: true, publicSlug: 'sp-bse-sensex' },
-  FINNIFTY: { symbol: 'FINNIFTY', label: 'FINNIFTY', exchange: 'NSE', segment: 'CASH', isIndex: true, publicSlug: 'nifty-financial-services' },
-};
-
-const NAME_TO_SYMBOL_ALIASES = {
-  ZOMATO: 'ETERNAL',
-  TATAMOTORS: 'TMPV',
-  'TATA MOTORS': 'TMPV',
-  'HDFC BANK': 'HDFCBANK',
-  'ICICI BANK': 'ICICIBANK',
-  'AXIS BANK': 'AXISBANK',
-  'KOTAK BANK': 'KOTAKBANK',
-  'STATE BANK': 'SBIN',
-  SBI: 'SBIN',
-  'BAJAJ AUTO': 'BAJAJ-AUTO',
-  AIRTEL: 'BHARTIARTL',
-  INFOSYS: 'INFY',
-  'ASIAN PAINTS': 'ASIANPAINT',
-  'SUN PHARMA': 'SUNPHARMA',
-  'TATA STEEL': 'TATASTEEL',
-  'JSW STEEL': 'JSWSTEEL',
-  'ULTRATECH': 'ULTRACEMCO',
-  MAHINDRA: 'M&M',
-  'L&T': 'LT',
-  LARSEN: 'LT',
-  ADANI: 'ADANIENT',
-};
-
-const QUERY_STOPWORDS = new Set([
-  'ANALYSE', 'ANALYZE', 'ANALYSIS', 'MARKET', 'DATA', 'STRUCTURE', 'SUPPORT', 'RESISTANCE',
-  'PIVOT', 'PIVOTS', 'LEVEL', 'LEVELS', 'ENTRY', 'EXIT', 'TARGET', 'TARGETS', 'STOPLOSS',
-  'SL', 'STOCK', 'STOCKS', 'SHARE', 'SHARES', 'OPTION', 'OPTIONS', 'CHAIN', 'OI', 'OPEN',
-  'CLOSE', 'CLOSED', 'INTEREST', 'OF', 'FOR', 'ON', 'IN', 'THE', 'AND', 'OR', 'WITH', 'TELL',
-  'ME', 'SHOW', 'GIVE', 'WHAT', 'WHEN', 'WHERE', 'WHY', 'HOW', 'WHO', 'WHICH', 'WHOSE', 'WHOM',
-  'IS', 'ARE', 'WAS', 'WERE', 'BE', 'BEEN', 'AM', 'MUCH', 'MANY', 'PRICE', 'CMP', 'LTP', 'RATE',
-  'LIVE', 'CHART', 'TRADE', 'TRADES', 'TRADING', 'SETUP', 'SETUPS', 'BUY', 'SELL', 'HOLD', 'CE',
-  'PE', 'CALL', 'CALLS', 'PUT', 'PUTS', 'STRIKE', 'EXPIRY', 'PCR', 'MAX', 'PAIN', 'TODAY',
-  'TOMORROW', 'YESTERDAY', 'NOW', 'TIME', 'DATE', 'DAY', 'WEEK', 'MONTH', 'YEAR', 'MORNING',
-  'AFTERNOON', 'EVENING', 'NIGHT', 'RIGHT', 'DETAILED', 'DETAIL', 'DETAILS', 'PLEASE', 'PLS',
-  'PLZ', 'CAN', 'COULD', 'WOULD', 'SHOULD', 'WILL', 'SHALL', 'MAY', 'MIGHT', 'MUST', 'NEED',
-  'WANT', 'LIKE', 'PREFER', 'YOU', 'YOUR', 'MY', 'OUR', 'ITS', 'IT', 'THIS', 'THAT', 'THESE',
-  'THOSE', 'CHECK', 'ABOUT', 'ALL', 'ANY', 'SOME', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'FEW',
-  'BEST', 'BETTER', 'WORST', 'TOP', 'GOOD', 'BAD', 'FINE', 'GREAT', 'NICE', 'SUPER', 'AWESOME',
-  'COOL', 'WOW', 'ENTER', 'INTO', 'CPR', 'CAMARILLA', 'RSI', 'EMA', 'VWAP', 'SUPERTREND',
-  'MACD', 'ATR', 'PREDICTED', 'PREDICTION', 'BIASES', 'BIAS', 'TREND', 'BULL', 'BEAR', 'BULLISH',
-  'BEARISH', 'LONG', 'SHORT', 'NEUTRAL', 'OVERVIEW', 'SUMMARY', 'SUMMARIZE', 'BRIEF', 'TLDR',
-  'ELABORATE', 'SIMPLIFY', 'REPEAT', 'AGAIN', 'HISTORY', 'FIND', 'SEARCH', 'PICK', 'PICKS',
-  'CHOOSE', 'SELECT', 'SUGGEST', 'SUGGESTS', 'SUGGESTION', 'SUGGESTIONS', 'RECOMMEND',
-  'RECOMMENDATION', 'RECOMMENDATIONS', 'ADVICE', 'IDEA', 'IDEAS', 'OPPORTUNITY', 'OPPORTUNITIES',
-  'GAINER', 'GAINERS', 'LOSER', 'LOSERS', 'GAP', 'GAPUP', 'GAPDOWN', 'INTRADAY', 'SWING',
-  'POSITIONAL', 'SCALP', 'MOMENTUM', 'TRENDING', 'BREAKOUT', 'BREAKDOWN', 'REVERSAL', 'STRONG',
-  'STRONGEST', 'WEAK', 'WEAKEST', 'SAFE', 'SAFEST', 'RISKY', 'PROFIT', 'PROFITABLE', 'OVERBOUGHT',
-  'OVERSOLD', 'EQUITY', 'EQUITIES', 'LIST', 'NAME', 'NAMES', 'GET', 'HI', 'HELLO', 'HEY', 'HELP',
-  'START', 'MENU', 'OK', 'OKAY', 'THANKS', 'THANK', 'SORRY', 'YES', 'NO', 'SURE', 'JAANU',
-  'EXPLAIN', 'MEANING', 'DEFINE', 'COMPARE', 'VS', 'VERSUS', 'BETWEEN', 'VIEW', 'TIPS', 'TIP',
-  'EOD', 'REPORT', 'STATUS', 'FUTURE', 'FUTURES', 'FUT', 'CONTRACT', 'CONTRACTS', 'GANN', 'SQ',
-  'SQUARE', 'HEDGE', 'HEDGING', 'SPREAD', 'STRATEGY', 'STRATEGIES', 'RISK', 'REWARD', 'CAPITAL',
-  'LOT', 'LOTS', 'QTY', 'QUANTITY', 'LOSS', 'PERCENT', 'CALCULATE', 'COMPUTE', 'DO', 'DOES',
-  'DID', 'DONE', 'HAVE', 'HAS', 'HAD', 'FROM', 'TO', 'AT', 'BY', 'AS', 'AN', 'A', 'THEM',
-  'THEY', 'THERE', 'HERE', 'HAPPENED', 'HAPPENING', 'HAPPEN', 'GOING', 'WEATHER', 'JOKE', 'NAME',
-  'WHOAMI', 'VIX', 'INDIA', 'THETA', 'DELTA', 'GAMMA', 'VEGA', 'DECAY', 'DISCIPLINE',
-  'PSYCHOLOGY', 'SETTLEMENT', 'DELIVERY', 'PROPERLY', 'PROPER', 'EXACT', 'EXACTLY', 'TRAIN',
-  'UNDERSTAND', 'QUESTION', 'QUESTIONS', 'ANSWER', 'WORK', 'WORKS', 'WORKING', 'THINK', 'FEEL',
-  'LOOKING', 'REALLY', 'ACTUALLY', 'WHETHER', 'INSTEAD', 'EITHER', 'NEITHER', 'HIGHER', 'LOWER',
-  'ABOVE', 'BELOW', 'NEAR', 'AROUND', 'ONLY', 'EVEN', 'ALSO', 'STILL', 'MORE', 'MOST', 'JUST',
-  'ALREADY', 'GOT', 'SENSE', 'BRO', 'SIR', 'BUDDY', 'FRIEND', 'YAAR', 'UP', 'DOWN', 'NEXT',
-  'FUNDAMENTAL', 'FUNDAMENTALS', 'VALUATION', 'ROE', 'EPS', 'EARNINGS', 'REVENUE', 'FINANCIAL',
-  'FINANCIALS', 'RATIO', 'DEBT', 'SHAREHOLDING', 'FII', 'DII', 'DIVIDEND', 'BONUS', 'SPLIT',
-  'BUYBACK', 'ANNOUNCEMENT', 'NEWS', 'HEADLINE', 'HEADLINES', 'EVENT', 'EVENTS', 'CURRENT',
-  'PATTERN', 'PATTERNS', 'CANDLE', 'CANDLES', 'CANDLESTICK', 'CANDLESTICKS', 'WEEKLY', 'HOURLY',
-  'TIMEFRAME', 'TIMEFRAMES', 'MULTI', 'MTF', 'TRENDING', 'DOUBLE', 'HEAD', 'SHOULDERS',
-  'TRIANGLE', 'WEDGE', 'FLAG', 'ENGULFING', 'HAMMER', 'DOJI', 'USING', 'BASED', 'BOT', 'CHATBOT',
-]);
-
-const NIFTY_100_SET = new Set(NIFTY_100_SYMBOLS);
+const NAME_TO_SYMBOL_ALIASES = Object.fromEntries(
+  Object.entries(CORPORATE_ALIASES).map(([k, v]) => [k, v.symbol])
+);
 
 function round2(n) {
   return Number.isFinite(Number(n)) ? Number(Number(n).toFixed(2)) : 0;
@@ -158,18 +89,10 @@ function formatSigned(n) {
   return `${sign}${Math.round(num).toLocaleString('en-IN')}`;
 }
 
-function inferOptionUnderlyingFromStrike(strikePrice) {
-  const s = Number(strikePrice);
-  if (!Number.isFinite(s) || s <= 0) return 'NIFTY';
-  if (s >= 72000) return 'SENSEX';
-  if (s >= 42000) return 'BANKNIFTY';
-  if (s >= 15000) return 'NIFTY';
-  return 'NIFTY';
-}
-
 function detectQuestionFocus(message) {
-  const wantsFund = /\b(FUNDAMENTAL|FUNDAMENTALS|VALUATION|PE\s*RATIO|ROE|DEBT|EPS|EARNINGS|REVENUE|FINANCIALS?|SHAREHOLDING|FII|DII|DIVIDEND|BALANCE\s*SHEET|FUNDAMENTALLY)\b/i.test(message);
+  const wantsFund = /\b(FUNDAMENTAL|FUNDAMENTALS|VALUATION|PE\s*RATIO|ROE|ROCE|DEBT|EPS|EARNINGS|REVENUE|FINANCIALS?|SHAREHOLDING|PLEDGE|FII|DII|DIVIDEND|BALANCE\s*SHEET|FUNDAMENTALLY)\b/i.test(message);
   const wantsNews = /\b(NEWS|HEADLINE|HEADLINES|CURRENT\s+EVENTS?|FINANCIAL\s+EVENTS?|CORPORATE\s+ACTION|RESULTS?\s+DATE|ANNOUNCEMENT|BONUS|SPLIT|BUYBACK)\b/i.test(message);
+  const wantsHourlyFollowup = /^(AND\s+THE|WHAT\s+ABOUT\s+THE|HOW\s+ABOUT\s+THE|SHOW|CHECK)?\s*(1\s*HOUR|1H|HOURLY)\b/i.test(message.trim());
   const wantsMtfPatterns = /\b(PATTERN|PATTERNS|CANDLE|CANDLESTICK|CANDLESTICKS|WEEKLY|DAILY|HOURLY|MULTI\s*TIMEFRAME|MTF|ENGULFING|HAMMER|DOJI|HEAD\s+AND\s+SHOULDERS|DOUBLE\s+TOP|DOUBLE\s+BOTTOM|TRIANGLE|WEDGE|FLAG)\b/i.test(message);
   const wantsEntry = /\b(ENTRY|STOPLOSS|STOP\s*LOSS|SL|TARGET|TARGETS|TGT|TIP|TIPS)\b/i.test(message);
 
@@ -177,6 +100,7 @@ function detectQuestionFocus(message) {
   if (combinedAspects >= 2) {
     return 'full_analysis';
   }
+  if (wantsHourlyFollowup) return 'hourly_1h';
   if (wantsFund && !wantsEntry) return 'fundamentals';
   if (wantsNews && !wantsEntry) return 'news_events';
   if (wantsMtfPatterns && !wantsEntry && !/\b(PIVOTS)\b/i.test(message)) {
@@ -193,58 +117,30 @@ function detectQuestionFocus(message) {
   if (/\b(SUPPORT|RESISTANCE|PIVOT|PIVOTS|CPR|CAMARILLA|LEVELS)\b/i.test(message) && !/\b(ENTRY|STRUCTURE)\b/i.test(message)) {
     return 'levels_only';
   }
-  if (/\b(WHAT\s+IS\s+.*(PRICE|LTP|CMP|RATE)|CURRENT\s+PRICE|TRADING\s+AT|HOW\s+MUCH\s+IS)\b/i.test(message)) {
+  if (/\b(WHAT\s+IS\s+.*(PRICE|LTP|CMP|RATE)|CURRENT\s+PRICE|TRADING\s+AT|HOW\s+MUCH\s+IS|(SHARE|STOCK)\s+PRICE|^(?:\w+\s+)?PRICE\??$)\b/i.test(message)) {
     return 'price_only';
   }
   return 'full_analysis';
 }
 
-function findMentionedSymbols(rawMessage = '') {
-  const upper = String(rawMessage || '').toUpperCase();
-  const found = [];
-  const pushUnique = (sym) => {
-    if (sym && !found.includes(sym)) found.push(sym);
-  };
-
-  for (const key of Object.keys(INDEX_SHORTCUTS)) {
-    const re = new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-    if (re.test(upper)) pushUnique(INDEX_SHORTCUTS[key].symbol);
-  }
-  for (const key of Object.keys(NAME_TO_SYMBOL_ALIASES)) {
-    const re = new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-    if (re.test(upper)) pushUnique(NAME_TO_SYMBOL_ALIASES[key]);
-  }
-  for (const item of NIFTY_50_UNIVERSE) {
-    const escaped = item.symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(^|[^A-Z0-9])${escaped}([^A-Z0-9]|$)`, 'i').test(upper)) {
-      pushUnique(item.symbol);
-    }
-  }
-  for (const sym of NIFTY_100_SYMBOLS) {
-    const escaped = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(^|[^A-Z0-9])${escaped}([^A-Z0-9]|$)`, 'i').test(upper)) {
-      pushUnique(sym);
-    }
-  }
-  return found;
-}
-
 /**
- * Parses natural-language user prompts into structured conversational & trading intents.
+ * Parses natural-language English & Hinglish user prompts into structured intents,
+ * guaranteeing explicit casual stock/commodity names override stale contextSymbol.
  */
-export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = []) {
+export function parseUserPrompt(rawMessage = '', contextSymbol = '', _history = []) {
   const message = String(rawMessage || '').trim();
   const upper = message.toUpperCase();
   const questionFocus = detectQuestionFocus(message);
+  const language = detectUserLanguage(message);
 
   // 1. Check general non-ticker intents FIRST (clock, market hours, greetings, identity, math, concepts)
   const isTimeDateQuery =
-    /\b(WHAT\s*(IS|'S)?\s*(THE\s*)?(TIME|DATE|DAY)|TIME\s*NOW|CURRENT\s*TIME|TODAY'?S?\s*DATE|WHAT\s*TIME\s*IS\s*IT|IS\s*(THE\s*)?MARKET\s*OPEN|MARKET\s*(TIMING|HOURS|OPEN|CLOSE)|WHEN\s*DOES\s*(MARKET|NSE|BSE)\s*(OPEN|CLOSE))\b/i.test(
+    /\b(WHAT\s*(IS|'S)?\s*(THE\s*)?(TIME|DATE|DAY)|TIME\s*NOW|CURRENT\s*TIME|TODAY'?S?\s*DATE|WHAT\s*TIME\s*IS\s*IT|IS\s*(THE\s*)?(MARKET|MCX)\s*OPEN|(MARKET|MCX)\s*(TIMING|HOURS|OPEN|CLOSE)|WHEN\s*DOES\s*(MARKET|NSE|BSE|MCX)\s*(OPEN|CLOSE))\b/i.test(
       message
     ) || /^TIME\??$/i.test(message);
 
   if (isTimeDateQuery) {
-    return { mode: 'time_date', querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+    return { mode: 'time_date', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
   const isIdentityQuery =
@@ -253,17 +149,18 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     ) || /^HELP\??$/i.test(message);
 
   if (isIdentityQuery) {
-    return { mode: 'identity', querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+    return { mode: 'identity', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
   const isGreetingSmalltalk =
-    /^(HI|HELLO|HEY|GOOD\s+(MORNING|AFTERNOON|EVENING|NIGHT)|HOW\s+ARE\s+YOU|WHAT'?S\s+UP|THANKS?|THANK\s+YOU|OKAY|OK|GOT\s+IT|MAKES\s+SENSE|NICE|GREAT|AWESOME|COOL|BYE|GOODBYE)[!.?\s]*$/i.test(
+    /^(HI|HELLO|HEY|GOOD\s+(MORNING|AFTERNOON|EVENING|NIGHT)|HOW\s+ARE\s+YOU|WHAT'?S\s+UP|THANKS?|THANK\s+YOU|OKAY|OK|GOT\s+IT|MAKES\s+SENSE|NICE|GREAT|AWESOME|COOL|BYE|GOODBYE|NAMASTE)[!.?\s]*$/i.test(
       message
     ) || /^(HI|HELLO|HEY)\s+(OK\s*)?JAANU[!.?\s]*$/i.test(message);
 
   if (isGreetingSmalltalk) {
     return {
       mode: 'greeting',
+      language,
       isGreeting: true,
       querySymbol: null,
       isOptionQuery: false,
@@ -272,19 +169,19 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     };
   }
 
-  // Follow-up conversation meta-queries ("summarize", "in short", "what did I ask?", "tell me more")
   if (
     /\b(WHAT\s+DID\s+I\s+(ASK|SAY)|IN\s+SHORT|SUMMARIZE|SUMMARY\s+PLEASE|TLDR|ELABORATE|TELL\s+ME\s+MORE)\b/i.test(
       message
     )
   ) {
-    return { mode: 'followup_meta', querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+    return { mode: 'followup_meta', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
   const mathAttempt = handleMathOrRiskQuery(message);
   if (mathAttempt) {
     return {
       mode: 'math_calc',
+      language,
       mathResult: mathAttempt,
       querySymbol: null,
       isOptionQuery: false,
@@ -293,13 +190,14 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     };
   }
 
-  const mentionedSymbols = findMentionedSymbols(message);
+  // Run universal entity extractor synchronously (splits compare/lists, strips English+Hinglish noise, separates pronouns)
+  const extraction = extractEntityCandidatesSync(message, contextSymbol);
 
-  // Concept questions (unless user specifically asked option chain/levels on an explicit symbol)
   const isConcept = matchConceptQuestion(message, {});
-  if (isConcept && mentionedSymbols.length === 0) {
+  if (isConcept && extraction.candidates.length === 0) {
     return {
       mode: 'concept',
+      language,
       querySymbol: null,
       isOptionQuery: false,
       strikePrice: null,
@@ -307,41 +205,51 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     };
   }
 
-  // 2. Compare two symbols ("compare RELIANCE and TCS", "RELIANCE vs INFY")
-  if (/\b(COMPARE|VS|VERSUS)\b/i.test(message) && mentionedSymbols.length >= 2) {
-    return {
-      mode: 'compare',
-      symbols: mentionedSymbols.slice(0, 2),
-      querySymbol: mentionedSymbols[0],
-      isOptionQuery: false,
-      strikePrice: null,
-      optionType: null,
-    };
-  }
-
-  // 3. Ghost Trader multi-module intents (EOD Report, My View, Option Suggestion, Stock Screening, Gann, Futures, Hedge, Verdict)
+  // Dedicated Ghost Trader module modes (when no conflicting commodity or stock entity overrides)
   if (/\b(EOD\s*REPORT|TIPS?\s*REPORT|TIP\s*STATUS|TARGETS?\s*HIT|WIN\s*RATE|ACTIVE\s*TIPS|CALL\s*REPORT|HOW\s+DID\s+TIPS)\b/i.test(message)) {
-    return { mode: 'eod_report', querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+    return { mode: 'eod_report', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
   if (/\b(MY\s*VIEW|4\s*ORIGINS?|TOP\s*4|TODAY'?S?\s*TIPS|ALL\s+TIPS)\b/i.test(message)) {
-    return { mode: 'my_view', querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+    return { mode: 'my_view', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
   if (/\b(GANN|SQUARE\s+OF\s+9|SQ\s*9)\b/i.test(message)) {
+    const gSym = extraction.candidates[0]?.text?.toUpperCase() || null;
     return {
-      mode: mentionedSymbols.length > 0 ? 'gann_symbol' : 'gann_scan',
-      querySymbol: mentionedSymbols[0] || null,
+      mode: gSym ? 'gann_symbol' : 'gann_scan',
+      language,
+      querySymbol: gSym ? NAME_TO_SYMBOL_ALIASES[gSym] || gSym : null,
       isOptionQuery: false,
       strikePrice: null,
       optionType: null,
     };
   }
 
-  if (/\b(FUTURES?|FUT\s+CONTRACTS?|SHORT\s+BUILDUP|LONG\s+BUILDUP|STOCK\s+FUT)\b/i.test(message)) {
+  // Commodity check BEFORE generic futures check so "crude oil future" goes to MCX commodity mode!
+  const hasCommodity = extraction.candidates.some((c) => c.type === 'commodity');
+  if (hasCommodity) {
+    const firstComm = extraction.candidates.find((c) => c.type === 'commodity');
+    return {
+      mode: 'commodity',
+      language,
+      questionFocus,
+      querySymbol: firstComm.text.toUpperCase(),
+      extraction,
+      isOptionQuery: false,
+      strikePrice: null,
+      optionType: null,
+    };
+  }
+
+  if (
+    /\b(FUTURES?|FUT\s+CONTRACTS?|SHORT\s+BUILDUP|LONG\s+BUILDUP|STOCK\s+FUT)\b/i.test(message) &&
+    (extraction.candidates.length === 0 || /\b(MY\s*VIEW|INDEX\s+FUTURES?|TOP\s*2)\b/i.test(message))
+  ) {
     return {
       mode: 'futures_analysis',
-      querySymbol: mentionedSymbols[0] || null,
+      language,
+      querySymbol: extraction.candidates[0]?.text?.toUpperCase() || null,
       isOptionQuery: false,
       strikePrice: null,
       optionType: null,
@@ -349,28 +257,33 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
   }
 
   if (/\b(HEDGE|HEDGING|IRON\s+CONDOR|CREDIT\s+SPREAD|DEBIT\s+SPREAD|BULL\s+CALL\s+SPREAD|BEAR\s+CALL\s+SPREAD)\b/i.test(message)) {
-    return { mode: 'hedge_strategy', querySymbol: 'NIFTY', isOptionQuery: true, strikePrice: null, optionType: null };
+    return { mode: 'hedge_strategy', language, querySymbol: 'NIFTY', isOptionQuery: true, strikePrice: null, optionType: null };
   }
 
-  // Best option suggestion without a concrete strike ("which option should I buy CE or PE?", "suggest best nifty option")
   const hasOptionWords = /\b(OPTION|OPTIONS|CE|PE|CALL|PUT)\b/i.test(upper);
   const hasStrikeNum = /\d{3,6}/.test(upper);
   const isAdvisoryAsk =
     /\b(SUGGEST|RECOMMEND|PICK|WHICH|BEST|TOP|FIND|ANY|GIVE|SHOULD\s+I|WHAT\s+TO|IDEAS?|TIPS?)\b/i.test(message);
 
-  if (hasOptionWords && !hasStrikeNum && isAdvisoryAsk && (mentionedSymbols.length === 0 || mentionedSymbols.every((s) => ['NIFTY', 'BANKNIFTY', 'SENSEX'].includes(s)))) {
+  if (
+    hasOptionWords &&
+    !hasStrikeNum &&
+    isAdvisoryAsk &&
+    (extraction.candidates.length === 0 ||
+      extraction.candidates.every((c) => ['NIFTY', 'BANKNIFTY', 'SENSEX'].includes(c.text.toUpperCase())))
+  ) {
     return {
       mode: 'suggest_best_option',
-      querySymbol: mentionedSymbols[0] || null,
+      language,
+      querySymbol: extraction.candidates[0]?.text?.toUpperCase() || null,
       isOptionQuery: true,
       strikePrice: null,
       optionType: null,
     };
   }
 
-  // Stock screening / buy-sell / pattern / fundamental suggestions ("suggest me a top buy stock", "give stock tips from fundamentals, news, chart patterns & weekly/daily/hourly")
   const asksStockSelection =
-    mentionedSymbols.length === 0 &&
+    extraction.candidates.length === 0 &&
     !hasOptionWords &&
     (isAdvisoryAsk ||
       /\b(GAINERS?|LOSERS?|GAP\s*UP|GAP\s*DOWN|BULLISH\s+STOCK|BEARISH\s+STOCK|GIVE\s+.*TIPS?|GET\s+.*TIPS?|FIND\s+.*STOCKS?|PATTERN\s+STOCKS?|FUNDAMENTAL\s+STOCKS?)\b/i.test(
@@ -386,6 +299,7 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     const side = wantsBuy && !wantsSell ? 'BUY' : wantsSell && !wantsBuy ? 'SELL' : 'AUTO';
     return {
       mode: 'screen_stocks',
+      language,
       side,
       querySymbol: null,
       isOptionQuery: false,
@@ -394,16 +308,14 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     };
   }
 
-  // Directional verdict ("will market go up or down?", "market prediction", "is nifty bullish or bearish?")
   if (
     /\b(WILL\s+(THE\s*)?(MARKET|NIFTY|BANKNIFTY|SENSEX)\s+(GO\s+)?(UP|DOWN|CRASH|RALLY)|UP\s+OR\s+DOWN|BULLISH\s+OR\s+BEARISH|MARKET\s+PREDICTION|TOMORROW\s+(MARKET|NIFTY))\b/i.test(
       message
     )
   ) {
-    return { mode: 'market_direction_verdict', querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+    return { mode: 'market_direction_verdict', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
-  // 4. Explicit market overview queries
   const overviewKeywords =
     /\b(ALL\s+MARKET|MARKET\s+DATA|MARKET\s+OVERVIEW|FULL\s+MARKET|DAILY\s+HISTORY|NIFTY\s+BIAS|TOP\s+BUY|TOP\s+SELL|BUY\s+TARGET|SELL\s+TARGET|COMPARE\s+INDICES|MARKET\s+PULSE|BEST\s+STOCKS|HOW\s+IS\s+THE\s+MARKET|MARKET\s+SENTIMENT|MARKET\s+SUMMARY)\b/i.test(
       message
@@ -413,65 +325,15 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
       message
     );
 
-  // Detect option signature: e.g. "25600 CE", "25600CE", "63500 CALL", "83500 PE", "1300 PUT"
-  const optionMatch =
-    upper.match(/(\d[\d,]*(?:\.\d+)?)\s*(CE|PE|CALL|PUT)\b/) ||
-    upper.match(/\b(CE|PE|CALL|PUT)\b/);
-
-  let strikePrice = null;
-  let optionType = null;
-  let isOptionQuery = /\b(OPTION|OPTIONS|STRADDLE|STRIKE|EXPIRY|CE|PE|CALL|PUT)\b/i.test(upper);
-
-  if (optionMatch) {
-    isOptionQuery = true;
-    const fullStr = optionMatch[0];
-    const numMatch = fullStr.match(/(\d[\d,]*(?:\.\d+)?)/);
-    const typeMatch = fullStr.match(/(CE|PE|CALL|PUT)/);
-    if (numMatch) {
-      strikePrice = Number(numMatch[1].replace(/,/g, ''));
-    }
-    if (typeMatch) {
-      const t = typeMatch[1];
-      optionType = t === 'CALL' || t === 'CE' ? 'CE' : 'PE';
-    }
-  }
-
-  let matchedCandidate = mentionedSymbols[0] || null;
-  let explicitStockLookup = false;
-
-  // Fallback token extraction ONLY when user clearly named an unknown ticker (uppercase symbol OR short entity query)
-  if (!matchedCandidate) {
-    const rawWords = message
-      .replace(/(\d[\d,]*(?:\.\d+)?)\s*(CE|PE|CALL|PUT)\b/gi, ' ')
-      .replace(/[^A-Za-z0-9&-]+/g, ' ')
-      .split(/\s+/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-
-    const hasEntityLookupPattern = /\b(ANALYSE|ANALYZE|CHECK|CHART|SHARE|PRICE|TARGET|PIVOT|RSI)\b/i.test(message);
-    const candidateTokens = rawWords.filter((orig) => {
-      const t = orig.toUpperCase();
-      if (!t || QUERY_STOPWORDS.has(t) || /^\d+$/.test(t) || t.length < 2 || t.length > 14) {
-        return false;
-      }
-      // Accept explicit ALL-CAPS custom ticker (e.g. IRCTC, SUZLON) or concise entity lookup (<= 4 words like "analyse suzlon")
-      return orig === t || (hasEntityLookupPattern && rawWords.length <= 4);
-    });
-
-    if (candidateTokens.length === 1 && (candidateTokens[0] === candidateTokens[0].toUpperCase() || hasEntityLookupPattern)) {
-      matchedCandidate = candidateTokens[0].toUpperCase();
-      explicitStockLookup = true;
-    }
-  }
-
   if (
     overviewKeywords &&
-    !strikePrice &&
-    !isOptionQuery &&
-    (!matchedCandidate || (!asksInstrumentLevels && matchedCandidate === 'NIFTY'))
+    !extraction.strikePrice &&
+    !extraction.isOptionQuery &&
+    (extraction.candidates.length === 0 || (!asksInstrumentLevels && extraction.candidates[0].text.toUpperCase() === 'NIFTY'))
   ) {
     return {
       mode: 'market_overview',
+      language,
       querySymbol: null,
       isOptionQuery: false,
       strikePrice: null,
@@ -479,31 +341,49 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     };
   }
 
-  if (!matchedCandidate && strikePrice) {
-    matchedCandidate = inferOptionUnderlyingFromStrike(strikePrice);
+  if (extraction.isCompare && extraction.candidates.length >= 2) {
+    const normalizeTok = (raw) => {
+      const up = String(raw || '').toUpperCase().trim();
+      return INDEX_SHORTCUTS[up]?.symbol || NAME_TO_SYMBOL_ALIASES[up] || up;
+    };
+    return {
+      mode: 'compare',
+      language,
+      questionFocus,
+      symbols: extraction.candidates.slice(0, 2).map((c) => normalizeTok(c.text)),
+      rawCompareNames: extraction.candidates.slice(0, 2).map((c) => c.text),
+      querySymbol: normalizeTok(extraction.candidates[0].text),
+      extraction,
+      isOptionQuery: false,
+      strikePrice: null,
+      optionType: null,
+    };
   }
 
-  // Only reuse contextSymbol for explicit follow-up questions about the currently discussed stock/index!
-  const looksLikeFollowup =
-    /\b(ITS|THAT|THIS|IT|SL|STOPLOSS|STOP\s*LOSS|TARGET|TARGETS|ENTRY|PIVOT|PIVOTS|CPR|RSI|VWAP|EMA|MACD|SUPERTREND|SUPPORT|RESISTANCE|SHOULD\s+I|BUY|SELL|WHY|PRICE|CMP|LTP|CE|PE)\b/i.test(
-      message
-    );
-
-  if (!matchedCandidate && contextSymbol && (looksLikeFollowup || isOptionQuery)) {
-    matchedCandidate = String(contextSymbol).trim().toUpperCase();
-  } else if (!matchedCandidate && Array.isArray(history) && history.length > 0 && looksLikeFollowup) {
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (history[i]?.resolvedSymbol) {
-        matchedCandidate = String(history[i].resolvedSymbol).trim().toUpperCase();
-        break;
-      }
-    }
+  if (extraction.isMultiStock && extraction.candidates.length >= 2) {
+    const normalizeTok = (raw) => {
+      const up = String(raw || '').toUpperCase().trim();
+      return INDEX_SHORTCUTS[up]?.symbol || NAME_TO_SYMBOL_ALIASES[up] || up;
+    };
+    return {
+      mode: 'multi_instrument',
+      language,
+      questionFocus,
+      symbols: extraction.candidates.map((c) => normalizeTok(c.text)),
+      querySymbol: normalizeTok(extraction.candidates[0].text),
+      extraction,
+      isOptionQuery: false,
+      strikePrice: null,
+      optionType: null,
+    };
   }
 
-  if (!matchedCandidate) {
+  if (extraction.candidates.length === 0) {
     return {
       mode: 'general_ai',
+      language,
       questionFocus,
+      extraction,
       querySymbol: null,
       isOptionQuery: false,
       strikePrice: null,
@@ -511,122 +391,50 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', history = [
     };
   }
 
+  const primaryRaw = extraction.candidates[0].text;
+  const primaryUp = primaryRaw.toUpperCase().trim();
+  const canonical = INDEX_SHORTCUTS[primaryUp]?.symbol || NAME_TO_SYMBOL_ALIASES[primaryUp] || primaryUp;
+
   return {
-    mode: isOptionQuery ? 'option' : 'instrument',
+    mode: extraction.isOptionQuery ? 'option' : 'instrument',
+    language,
     questionFocus,
-    querySymbol: matchedCandidate,
-    explicitStockLookup,
-    isOptionQuery,
-    strikePrice,
-    optionType,
+    querySymbol: canonical,
+    candidateText: primaryRaw,
+    extraction,
+    overridesContext: Boolean(contextSymbol && canonical !== String(contextSymbol).toUpperCase() && !extraction.inheritedFromContext),
+    inheritedFromContext: extraction.inheritedFromContext,
+    isOptionQuery: extraction.isOptionQuery,
+    strikePrice: extraction.strikePrice,
+    optionType: extraction.optionType,
   };
 }
 
 /**
- * Resolves a query symbol or company name to exact NSE/BSE ticker + optional Groww Option Chain slug.
+ * Resolves a symbol or casual user text via layered Universal Symbol Resolver.
+ * Keeps backward compatibility for 2-arg (rawSymbol, fetchImpl) callers while supporting universal mode.
  */
-export async function resolveInstrument(rawSymbol, fetchImpl = fetch) {
-  const clean = String(rawSymbol || '')
-    .trim()
-    .toUpperCase()
-    .replace(/^NSE[:_]/, '')
-    .replace(/^BSE[:_]/, '')
-    .replace(/-EQ$/, '');
-
-  if (INDEX_SHORTCUTS[clean]) {
-    return { ...INDEX_SHORTCUTS[clean] };
+export async function resolveInstrument(rawSymbolOrText, contextOrFetchImpl = '', options = {}) {
+  if (typeof contextOrFetchImpl === 'function') {
+    const res = await resolveSingleCandidate(rawSymbolOrText, {
+      masterIndex: options?.masterIndex || null,
+      fetchImpl: contextOrFetchImpl,
+    });
+    if (res.status === 'resolved') return res.instrument;
+    return {
+      symbol: String(rawSymbolOrText || '').toUpperCase().trim(),
+      label: String(rawSymbolOrText || '').toUpperCase().trim(),
+      exchange: 'NSE',
+      segment: 'CASH',
+      isIndex: false,
+      verified: false,
+      confidence: res.confidence || 0,
+      didYouMean: res.didYouMean || [],
+      clarificationOptions: res.clarificationOptions || [],
+    };
   }
 
-  const aliased = NAME_TO_SYMBOL_ALIASES[clean] || clean;
-  if (INDEX_SHORTCUTS[aliased]) {
-    return { ...INDEX_SHORTCUTS[aliased] };
-  }
-
-  const inUniverse =
-    NIFTY_50_UNIVERSE.some((x) => x.symbol === aliased) || NIFTY_100_SET.has(aliased);
-
-  // Query Groww Search & Yahoo Finance Search in parallel to discover exact scrip + Option Chain slug
-  const [growwSettled, yahooSettled] = await Promise.allSettled([
-    fetchImpl(
-      `https://groww.in/v1/api/search/v3/query/global/st_p_query?page=0&query=${encodeURIComponent(
-        aliased
-      )}&size=6&web=true`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      }
-    ).then((r) => (r.ok ? r.json() : null)),
-    fetchImpl(
-      `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
-        aliased
-      )}&quotesCount=6&newsCount=0`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      }
-    ).then((r) => (r.ok ? r.json() : null)),
-  ]);
-
-  let symbol = aliased;
-  let label = aliased;
-  let exchange = 'NSE';
-  let publicSlug = null;
-  let companySlug = null;
-  let matchedExact = inUniverse;
-
-  const growwItems =
-    growwSettled.status === 'fulfilled' ? growwSettled.value?.data?.content || [] : [];
-
-  const exactStockItem = growwItems.find(
-    (x) =>
-      x.entity_type === 'Stocks' &&
-      (String(x.nse_scrip_code || '').toUpperCase() === aliased ||
-        String(x.title || '').toUpperCase() === aliased)
-  );
-
-  if (exactStockItem) {
-    matchedExact = true;
-    symbol = String(exactStockItem.nse_scrip_code || aliased).toUpperCase();
-    label = exactStockItem.title || symbol;
-    exchange = exactStockItem.nse_scrip_code ? 'NSE' : 'BSE';
-    companySlug = exactStockItem.search_id || null;
-    const matchingOc = growwItems.find(
-      (x) =>
-        x.entity_type === 'OPTION_CHAIN' &&
-        (x.search_id === exactStockItem.search_id ||
-          String(x.title || '').toUpperCase().startsWith(`${symbol} `))
-    );
-    publicSlug = matchingOc?.search_id || exactStockItem.search_id || null;
-  } else if (!inUniverse && yahooSettled.status === 'fulfilled') {
-    const quotes = yahooSettled.value?.quotes || [];
-    const nseMatch =
-      quotes.find((q) => {
-        const sym = String(q.symbol || '').toUpperCase();
-        return sym === `${aliased}.NS` || sym === `${aliased}.BO`;
-      }) || null;
-    if (nseMatch?.symbol) {
-      matchedExact = true;
-      if (nseMatch.symbol.endsWith('.BO')) {
-        exchange = 'BSE';
-        symbol = nseMatch.symbol.replace(/\.BO$/, '');
-      } else {
-        exchange = 'NSE';
-        symbol = nseMatch.symbol.replace(/\.NS$/, '');
-      }
-      label = nseMatch.shortname || nseMatch.longname || symbol;
-    }
-  }
-
-  return {
-    symbol,
-    label,
-    exchange,
-    segment: 'CASH',
-    isIndex: false,
-    publicSlug,
-    companySlug,
-    verified: matchedExact,
-  };
+  return resolveUniversalQuery(rawSymbolOrText, contextOrFetchImpl, options);
 }
 
 /**
@@ -1254,15 +1062,29 @@ async function analyzeSingleInstrument({
   parsed,
   globalCtx,
   symbolQuery,
+  preResolvedInstrument = null,
   indicatorInterval = 15,
   accessToken = '',
+  riskProfile = null,
+  history = [],
   fetchImpl = fetch,
 }) {
-  const instrument = await resolveInstrument(symbolQuery, fetchImpl);
+  const instrument = preResolvedInstrument || (await resolveInstrument(symbolQuery, fetchImpl));
   if (parsed.explicitStockLookup && instrument.verified === false) {
     return null;
   }
   const { symbol, label, exchange, segment } = instrument;
+
+  if (instrument.isCommodity) {
+    return analyzeMcxCommodity({
+      instrument,
+      indicatorInterval,
+      accessToken,
+      language: parsed.language || 'en',
+      riskProfile,
+      fetchImpl,
+    });
+  }
 
   // Fetch Weekly (1W), Daily (1D), Hourly (1H / 60m), Lower Intraday (15m/5m), Quote, Option Chain, AND Fundamentals + News in parallel
   let quote = null;
@@ -1446,6 +1268,18 @@ async function analyzeSingleInstrument({
     fundamentalsNews,
   });
 
+  const peerTop = fundamentalsNews.fundamentals?.peers?.[0] || null;
+  const followUpChips = [
+    { label: 'Fundamentals', query: `What about ${symbol} fundamentals?` },
+    { label: 'Technicals', query: `Show ${symbol} technical indicators & pivots` },
+    ...(optionChain || fundamentalsNews.fundamentals?.isFnoEnabled
+      ? [{ label: 'Option Chain', query: `${symbol} option chain & max pain` }]
+      : []),
+    ...(peerTop ? [{ label: `Compare w/ ${peerTop.symbol}`, query: `Compare ${symbol} vs ${peerTop.symbol}` }] : []),
+    { label: '1H Chart', query: `Show ${symbol} 1 hour trend & patterns` },
+    { label: 'Set Alert', query: `${symbol} key breakout & breakdown alert levels` },
+  ];
+
   const replyText = formatFocusedInstrumentReply({
     symbol,
     exchange,
@@ -1463,6 +1297,10 @@ async function analyzeSingleInstrument({
     niftyBias: globalCtx.biasData?.niftyBias,
     multiTimeframe,
     fundamentalsNews,
+    language: parsed.language || 'en',
+    riskProfile,
+    fnoLotSize: instrument.fnoLotSize || optionChain?.lotSize || null,
+    history,
   });
 
   return {
@@ -1482,8 +1320,8 @@ async function analyzeSingleInstrument({
         high: quote?.ohlc?.high ?? null,
         low: quote?.ohlc?.low ?? null,
         prevClose: quote?.ohlc?.close ?? null,
-        week52High: quote?.week_52_high ?? null,
-        week52Low: quote?.week_52_low ?? null,
+        week52High: quote?.week_52_high ?? fundamentalsNews.fundamentals?.week52High ?? null,
+        week52Low: quote?.week_52_low ?? fundamentalsNews.fundamentals?.week52Low ?? null,
       },
       marketStructure: {
         daily: dailyStructure,
@@ -1495,6 +1333,7 @@ async function analyzeSingleInstrument({
       pivots,
       indicators,
       excelRow,
+      fnoLotSize: instrument.fnoLotSize || optionChain?.lotSize || null,
       optionChainSummary: optionChain
         ? {
             expiry: optionChain.expiry,
@@ -1513,7 +1352,53 @@ async function analyzeSingleInstrument({
         : null,
       entryPlan,
       niftyBiasContext: globalCtx.biasData?.niftyBias || null,
+      followUpChips,
     },
+  };
+}
+
+function extractInlineRiskProfile(message = '', existingProfile = null) {
+  const base = existingProfile && Number(existingProfile.capital) > 0
+    ? { capital: Number(existingProfile.capital), riskPct: Number(existingProfile.riskPct || 1) }
+    : null;
+  const capMatch = String(message || '').match(/(?:capital|budget|account)\s*(?:is|of|=|:)?\s*₹?\s*([\d,]+(?:\.\d+)?)/i);
+  const riskMatch = String(message || '').match(/(?:risk)\s*(?:is|of|=|:)?\s*(\d+(?:\.\d+)?)\s*%/i);
+  if (!capMatch && !riskMatch) return base;
+  return {
+    capital: capMatch ? Number(capMatch[1].replace(/,/g, '')) : base?.capital || 0,
+    riskPct: riskMatch ? Number(riskMatch[1]) : base?.riskPct || 1,
+  };
+}
+
+async function tryGroundedRewrite({
+  userMessage,
+  history,
+  groundedContext,
+  istNowLabel,
+  language = 'en',
+  deterministicText,
+  fetchImpl,
+}) {
+  const llm = await generateGroundedAiReply({
+    userMessage,
+    history,
+    groundedContext,
+    istNowLabel,
+    language,
+    fetchImpl,
+  });
+  if (!llm?.text) {
+    return { engine: 'ok_jaanu_ai', text: deterministicText };
+  }
+  const verified = sanitizeAndVerifyLlmReply({
+    llmText: llm.text,
+    deterministicText,
+    groundedContext,
+    userMessage,
+  });
+  return {
+    engine: verified.usedFallback ? 'ok_jaanu_ai' : llm.provider,
+    text: verified.text,
   };
 }
 
@@ -1527,20 +1412,29 @@ export async function analyzeChatQuery({
   history = [],
   accessToken = '',
   sheetOptions = {},
+  riskProfile = null,
   fetchImpl = fetch,
 }) {
   const now = new Date();
   const ist = getDetailedIstStatus(now);
+  const effectiveInterval = /\b(1\s*HOUR|1H|HOURLY)\b/i.test(message) ? 60 : Number(indicatorInterval) || 15;
   const parsed = parseUserPrompt(message, contextSymbol, history);
   const preserveSymbol = contextSymbol || null;
+  const effectiveRisk = extractInlineRiskProfile(message, riskProfile);
+  const masterFile =
+    sheetOptions.masterFile ||
+    (sheetOptions.dataFile
+      ? path.join(path.dirname(sheetOptions.dataFile), 'instrument-master-cache.json')
+      : DEFAULT_INSTRUMENT_MASTER_FILE);
 
-  // 1. Direct general time / greeting / identity / math replies (fast, natural, zero bogus ticker lookups)
+  // 1. Direct fast conversational handlers
   if (parsed.mode === 'math_calc' && parsed.mathResult) {
     return {
       timestamp: now.toISOString(),
       intent: parsed,
       resolvedSymbol: preserveSymbol,
       assistantEngine: 'ok_jaanu_ai',
+      riskProfile: effectiveRisk,
       ...parsed.mathResult,
     };
   }
@@ -1553,6 +1447,7 @@ export async function analyzeChatQuery({
       intent: parsed,
       resolvedSymbol: preserveSymbol,
       assistantEngine: 'ok_jaanu_ai',
+      riskProfile: effectiveRisk,
       ...res,
     };
   }
@@ -1565,42 +1460,47 @@ export async function analyzeChatQuery({
       intent: parsed,
       resolvedSymbol: preserveSymbol,
       assistantEngine: 'ok_jaanu_ai',
+      riskProfile: effectiveRisk,
       ...res,
     };
   }
 
-  // 2. Trading concept explanation grounded with live data
+  // 2. Trading concept explanation grounded with live data + post-check
   if (parsed.mode === 'concept') {
     const globalCtx = await loadGlobalMarketContext({ accessToken, sheetOptions, fetchImpl }).catch(() => ({}));
     const concept = matchConceptQuestion(message, globalCtx);
-    const llm = await generateGroundedAiReply({
+    const grounded = {
+      concept: concept?.structured?.topic,
+      niftyBias: globalCtx?.biasData?.niftyBias,
+      oiIndices: globalCtx?.oiData?.indices?.map((i) => ({
+        symbol: i.symbol,
+        pcr: i.pcr,
+        maxPain: i.levels?.maxPain,
+        support: i.levels?.support,
+        resistance: i.levels?.resistance,
+      })),
+    };
+    const rewritten = await tryGroundedRewrite({
       userMessage: message,
       history,
-      groundedContext: {
-        concept: concept?.structured?.topic,
-        niftyBias: globalCtx?.biasData?.niftyBias,
-        oiIndices: globalCtx?.oiData?.indices?.map((i) => ({
-          symbol: i.symbol,
-          pcr: i.pcr,
-          maxPain: i.levels?.maxPain,
-          support: i.levels?.support,
-          resistance: i.levels?.resistance,
-        })),
-      },
+      groundedContext: grounded,
       istNowLabel: ist.istLabel,
+      language: parsed.language,
+      deterministicText: concept?.replyText,
       fetchImpl,
     });
     return {
       timestamp: now.toISOString(),
       intent: parsed,
       resolvedSymbol: preserveSymbol,
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
-      replyText: llm?.text || concept?.replyText,
+      assistantEngine: rewritten.engine,
+      replyText: rewritten.text,
       structured: concept?.structured || { mode: 'general_ai' },
+      riskProfile: effectiveRisk,
     };
   }
 
-  // 3. EOD Tips Generation & Status Report
+  // 3. EOD Tips Report
   if (parsed.mode === 'eod_report') {
     const reportFile =
       sheetOptions.tipsReportFile ||
@@ -1638,15 +1538,16 @@ export async function analyzeChatQuery({
         mode: 'eod_report',
         report: rep,
       },
+      riskProfile: effectiveRisk,
     };
   }
 
-  // 4. My View / Top 4 Equity / Futures Suggestions
+  // 4. My View / Futures Suggestions
   if (parsed.mode === 'my_view' || parsed.mode === 'futures_analysis') {
     const { buildMyViewRecommendations } = await import('./myViewService.js');
     const mv = await buildMyViewRecommendations({
       accessToken,
-      indicatorInterval,
+      indicatorInterval: effectiveInterval,
       fetchImpl,
       sheetOptions,
     });
@@ -1671,18 +1572,22 @@ export async function analyzeChatQuery({
       lines.push(`• **Origin 4 — Gann Sq 9 (≤ 0.002%)**: ${gann.length ? gann.map((g) => `${g.symbol} (${g.signal} @ ${g.matchedLevel?.errPct}%)`).join(' · ') : '0 qualifying right now'}`);
     }
 
-    const llm = await generateGroundedAiReply({
+    const grounded = {
+      niftyBias: mv.niftyBias,
+      indiaVix: mv.indiaVix,
+      equityTips: eq.map((x) => ({ symbol: x.symbol, direction: x.direction, ltp: x.ltp, sl: x.stopLoss, t1: x.target1, reason: x.reason })),
+      indexOptions: opt.map((o) => ({ contractName: o.contractName, ltp: o.ltp, pcr: o.pcr, sl: o.stopLoss, t1: o.target1 })),
+      futuresEntries: fut.map((f) => ({ contractSymbol: f.contractSymbol, instrumentType: f.instrumentType, direction: f.direction, ltp: f.ltp, oiBuildup: f.oiBuildup, sl: f.stopLoss, t1: f.target1 })),
+      gann: gann.map((g) => ({ symbol: g.symbol, signal: g.signal, entry: g.entryPrice, sl: g.stopLoss, t1: g.target1 })),
+    };
+
+    const rewritten = await tryGroundedRewrite({
       userMessage: message,
       history,
-      groundedContext: {
-        niftyBias: mv.niftyBias,
-        indiaVix: mv.indiaVix,
-        equityTips: eq.map((x) => ({ symbol: x.symbol, direction: x.direction, ltp: x.ltp, sl: x.stopLoss, t1: x.target1, reason: x.reason })),
-        indexOptions: opt.map((o) => ({ contractName: o.contractName, ltp: o.ltp, pcr: o.pcr, sl: o.stopLoss, t1: o.target1 })),
-        futuresEntries: fut.map((f) => ({ contractSymbol: f.contractSymbol, instrumentType: f.instrumentType, direction: f.direction, ltp: f.ltp, oiBuildup: f.oiBuildup, sl: f.stopLoss, t1: f.target1 })),
-        gann: gann.map((g) => ({ symbol: g.symbol, signal: g.signal, entry: g.entryPrice, sl: g.stopLoss, t1: g.target1 })),
-      },
+      groundedContext: grounded,
       istNowLabel: ist.istLabel,
+      language: parsed.language,
+      deterministicText: lines.join('\n'),
       fetchImpl,
     });
 
@@ -1690,12 +1595,13 @@ export async function analyzeChatQuery({
       timestamp: now.toISOString(),
       intent: parsed,
       resolvedSymbol: preserveSymbol,
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
-      replyText: llm?.text || lines.join('\n'),
+      assistantEngine: rewritten.engine,
+      replyText: rewritten.text,
       structured: {
         mode: 'my_view',
         myView: mv,
       },
+      riskProfile: effectiveRisk,
     };
   }
 
@@ -1731,10 +1637,11 @@ export async function analyzeChatQuery({
           assistantEngine: 'ok_jaanu_ai',
           replyText:
             `Gann Square of 9 levels for **${hit.symbol}** (Prev Close ₹${formatInr(hit.prevClose)}, Current LTP ₹${formatInr(hit.ltp)}, Status: **${hit.signal}**):\n` +
-            `• Buy Above **₹${formatInr(calc.buyEntry)}** (SL ₹${formatInr(calc.buyStopLoss)}) → Targets ${calc.buyTargets.map((t) => `₹${formatInr(t)}`).join(' · ')}\n` +
-            `• Sell Below **₹${formatInr(calc.sellEntry)}** (SL ₹${formatInr(calc.sellStopLoss)}) → Targets ${calc.sellTargets.map((t) => `₹${formatInr(t)}`).join(' · ')}\n` +
-            `• ${hit.accurateReason}`,
+            `• Buy Above **₹${formatInr(calc.buyEntry)}** (SL ₹${formatInr(calc.buyStopLoss)}) → Levels ${calc.buyTargets.map((t) => `₹${formatInr(t)}`).join(' · ')}\n` +
+            `• Sell Below **₹${formatInr(calc.sellEntry)}** (SL ₹${formatInr(calc.sellStopLoss)}) → Levels ${calc.sellTargets.map((t) => `₹${formatInr(t)}`).join(' · ')}\n` +
+            `• ${hit.accurateReason}\n_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
           structured: { mode: 'general_ai', topic: `${hit.symbol} Gann Square of 9` },
+          riskProfile: effectiveRisk,
         };
       }
     }
@@ -1746,7 +1653,7 @@ export async function analyzeChatQuery({
           activeList
             .map(
               (s) =>
-                `• **${s.symbol}** (${s.signal} · ${s.matchedLevel?.name}, Error ${s.matchedLevel?.errPct}%): Entry ₹${formatInr(s.activeEntry)}, SL ₹${formatInr(s.activeStopLoss)}, T1 ₹${formatInr(s.activeTargets?.[0])}`
+                `• **${s.symbol}** (${s.signal} · ${s.matchedLevel?.name}, Error ${s.matchedLevel?.errPct}%): Level ₹${formatInr(s.activeEntry)}, Invalidation ₹${formatInr(s.activeStopLoss)}, L1 ₹${formatInr(s.activeTargets?.[0])}`
             )
             .join('\n')
         : `Scanned **${scan.totalTracked}** NIFTY 100 stocks under the strict **≤ 0.002%** Gann Square of 9 filter — **0 stocks** currently hold an unbroken Resistance-High or Support-Low match (${scan.removedStocks?.length || 0} removed after breaking kept levels).`;
@@ -1755,15 +1662,16 @@ export async function analyzeChatQuery({
       intent: parsed,
       resolvedSymbol: preserveSymbol,
       assistantEngine: 'ok_jaanu_ai',
-      replyText: reply,
+      replyText: `${reply}\n_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
       structured: { mode: 'general_ai', topic: 'Gann Sq 9 Scanner' },
+      riskProfile: effectiveRisk,
     };
   }
 
-  // 6. Hedging Strategy query
+  // 6. Hedging Strategy
   if (parsed.mode === 'hedge_strategy') {
     const hedge = await getNiftyHedgingSuggestion({
-      indicatorInterval,
+      indicatorInterval: effectiveInterval,
       accessToken,
       fetchImpl,
       ...sheetOptions,
@@ -1775,17 +1683,17 @@ export async function analyzeChatQuery({
       resolvedSymbol: 'NIFTY',
       assistantEngine: 'ok_jaanu_ai',
       replyText:
-        `Recommended **${p.name}** (${p.biasLabel} · VIX ${hedge.inputs?.vix?.value ?? '—'}):\n` +
+        `Hedged Option Spread Structure: **${p.name}** (${p.biasLabel} · VIX ${hedge.inputs?.vix?.value ?? '—'}):\n` +
         `• Legs: ${p.legs.map((l) => `${l.side} ${l.strike} ${l.type} @ ₹${formatInr(l.ltp)}`).join(' + ')}\n` +
-        `• Max Profit: **₹${formatInr(p.payoff?.maxProfitPerLot)}** | Max Loss: **₹${formatInr(p.payoff?.maxLossPerLot)}** (${p.payoff?.netType})\n` +
-        `• Thesis: ${p.rationale || hedge.summary}`,
+        `• Defined Max Profit: **₹${formatInr(p.payoff?.maxProfitPerLot)}** | Max Loss: **₹${formatInr(p.payoff?.maxLossPerLot)}** (${p.payoff?.netType})\n` +
+        `• Thesis: ${p.rationale || hedge.summary}\n_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
       structured: { mode: 'general_ai', topic: 'NIFTY Hedge Strategy' },
+      riskProfile: effectiveRisk,
     };
   }
 
   const globalCtx = await loadGlobalMarketContext({ accessToken, sheetOptions, fetchImpl });
 
-  // 6b. Meta follow-up ("summarize", "in short", "elaborate", "what did i ask")
   if (parsed.mode === 'followup_meta') {
     const fu = buildFollowupSummaryOrMore({ message, history, ist });
     return {
@@ -1793,11 +1701,11 @@ export async function analyzeChatQuery({
       intent: parsed,
       resolvedSymbol: preserveSymbol,
       assistantEngine: 'ok_jaanu_ai',
+      riskProfile: effectiveRisk,
       ...fu,
     };
   }
 
-  // 6c. Market prediction / up-or-down verdict
   if (parsed.mode === 'market_direction_verdict') {
     const indiaVix = await fetchIndiaVix(fetchImpl).catch(() => null);
     const verdict = buildMarketVerdictResponse({
@@ -1805,7 +1713,7 @@ export async function analyzeChatQuery({
       oiData: globalCtx.oiData,
       indiaVix,
     });
-    const llm = await generateGroundedAiReply({
+    const rewritten = await tryGroundedRewrite({
       userMessage: message,
       history,
       groundedContext: {
@@ -1814,24 +1722,26 @@ export async function analyzeChatQuery({
         indiaVix,
       },
       istNowLabel: ist.istLabel,
+      language: parsed.language,
+      deterministicText: verdict.replyText,
       fetchImpl,
     });
     return {
       timestamp: now.toISOString(),
       intent: parsed,
       resolvedSymbol: 'NIFTY',
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
+      assistantEngine: rewritten.engine,
       ...verdict,
-      replyText: llm?.text || verdict.replyText,
+      replyText: rewritten.text,
+      riskProfile: effectiveRisk,
     };
   }
 
-  // 6d. Best Index Option Suggestion (from Market Bias + Live OI & Levels)
   if (parsed.mode === 'suggest_best_option') {
     const { buildMyViewRecommendations } = await import('./myViewService.js');
     const mv = await buildMyViewRecommendations({
       accessToken,
-      indicatorInterval,
+      indicatorInterval: effectiveInterval,
       fetchImpl,
       sheetOptions,
     });
@@ -1843,10 +1753,11 @@ export async function analyzeChatQuery({
       `Top Index Option Suggestions based on **${mv.marketBiasDirection}** NIFTY Bias + Live OI & Levels:`,
       ...list.map(
         (o) =>
-          `• **${o.contractName}** (${o.expiry}, Lot ${o.lotSize}) @ **₹${formatInr(o.ltp)}** | Entry **${o.entryZone}**, SL **₹${formatInr(
+          `• **${o.contractName}** (${o.expiry}, Lot ${o.lotSize}) @ **₹${formatInr(o.ltp)}** | Zone **${o.entryZone}**, Invalidation **₹${formatInr(
             o.stopLoss
-          )}**, T1 **₹${formatInr(o.target1)}**, T2 **₹${formatInr(o.target2)}**\n  Reason: ${o.reason}`
+          )}**, Scenario Levels **₹${formatInr(o.target1)} / ₹${formatInr(o.target2)}**\n  Reason: ${o.reason}`
       ),
+      `_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
     ];
     return {
       timestamp: now.toISOString(),
@@ -1858,10 +1769,10 @@ export async function analyzeChatQuery({
         mode: 'my_view',
         myView: mv,
       },
+      riskProfile: effectiveRisk,
     };
   }
 
-  // 6e. Intelligent Top BUY / SELL / MTF+Fundamentals+News Stock Screener
   if (parsed.mode === 'screen_stocks') {
     const side = parsed.side || 'AUTO';
     const gannFile =
@@ -1933,8 +1844,10 @@ export async function analyzeChatQuery({
           parsed: { ...parsed, questionFocus: 'full_analysis', isOptionQuery: false, explicitStockLookup: false },
           globalCtx,
           symbolQuery: row.symbol,
-          indicatorInterval,
+          indicatorInterval: effectiveInterval,
           accessToken,
+          riskProfile: effectiveRisk,
+          history,
           fetchImpl,
         }).then((res) => ({ row, res }))
       )
@@ -1973,7 +1886,6 @@ export async function analyzeChatQuery({
         eZone = `₹${formatInr(row.ltp - atr * 0.1)} – ₹${formatInr(row.ltp + atr * 0.15)}`;
       }
 
-      // Compute holistic score combining MTF alignment, Candle/Chart patterns, Fundamentals & News Trends
       let compositeScore = Math.abs(Number(ep.score || 0)) * 8 + Math.abs(Number(row.pctChange || 0)) * 5;
       if (st.multiTimeframe?.dominantMtfBias === (tradeDir === 'BUY' ? 'BULLISH' : 'BEARISH')) compositeScore += 18;
       const firstCandle = st.multiTimeframe?.allCandlePatterns?.[0];
@@ -2051,11 +1963,13 @@ export async function analyzeChatQuery({
       gannMatches,
     });
 
-    const llm = await generateGroundedAiReply({
+    const rewritten = await tryGroundedRewrite({
       userMessage: message,
       history,
       groundedContext: screenOut.structured,
       istNowLabel: ist.istLabel,
+      language: parsed.language,
+      deterministicText: screenOut.replyText,
       fetchImpl,
     });
 
@@ -2063,29 +1977,184 @@ export async function analyzeChatQuery({
       timestamp: now.toISOString(),
       intent: parsed,
       resolvedSymbol: screenedCandidates[0]?.symbol || gannMatches[0]?.symbol || preserveSymbol,
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
+      assistantEngine: rewritten.engine,
       ...screenOut,
-      replyText: llm?.text || screenOut.replyText,
+      replyText: rewritten.text,
+      riskProfile: effectiveRisk,
     };
   }
 
-  // 7. Side-by-side Comparison ("RELIANCE vs TCS")
-  if (parsed.mode === 'compare' && Array.isArray(parsed.symbols) && parsed.symbols.length >= 2) {
+  if (parsed.mode === 'market_overview') {
+    const overview = buildMarketOverviewResponse({
+      ...globalCtx,
+      isGreeting: Boolean(parsed.isGreeting),
+    });
+    const rewritten = await tryGroundedRewrite({
+      userMessage: message,
+      history,
+      groundedContext: overview.structured,
+      istNowLabel: ist.istLabel,
+      language: parsed.language,
+      deterministicText: overview.replyText,
+      fetchImpl,
+    });
+    return {
+      timestamp: now.toISOString(),
+      intent: parsed,
+      resolvedSymbol: contextSymbol || 'NIFTY',
+      assistantEngine: rewritten.engine,
+      ...overview,
+      replyText: rewritten.text,
+      riskProfile: effectiveRisk,
+    };
+  }
+
+  // Run Universal Resolver for Instrument / Option / Commodity / Compare / Multi-Stock / Unknown Query
+  const resolution = await resolveUniversalQuery(message, contextSymbol, {
+    masterFile,
+    masterIndex: sheetOptions.masterIndex || null,
+    fetchImpl,
+    history,
+    useLlmExtractor: parsed.mode === 'general_ai' || (parsed.extraction?.candidates?.length === 0 && !parsed.extraction?.hasPronounFollowup),
+  });
+
+  if (resolution.status === 'ambiguous') {
+    const optList = resolution.clarificationOptions || [];
+    return {
+      timestamp: now.toISOString(),
+      intent: { ...parsed, mode: 'clarification' },
+      resolvedSymbol: preserveSymbol,
+      assistantEngine: 'ok_jaanu_ai',
+      replyText:
+        `Multiple NSE/BSE companies match "**${resolution.failedQuery || message}**" (confidence < 85%). Tap the exact company below to analyse:`,
+      structured: {
+        mode: 'clarification',
+        query: resolution.failedQuery || message,
+        clarificationOptions: optList,
+      },
+      riskProfile: effectiveRisk,
+    };
+  }
+
+  if (resolution.status === 'upstream_error') {
+    return {
+      timestamp: now.toISOString(),
+      intent: { ...parsed, mode: 'upstream_error' },
+      resolvedSymbol: preserveSymbol,
+      assistantEngine: 'ok_jaanu_ai',
+      replyText: `I couldn't reach the market symbol directory for "**${resolution.failedQuery || message}**" due to a temporary upstream network timeout. Please tap **Retry** in a moment.`,
+      structured: {
+        mode: 'upstream_error',
+        query: resolution.failedQuery || message,
+        canRetry: true,
+        didYouMean: resolution.didYouMean || [],
+      },
+      riskProfile: effectiveRisk,
+    };
+  }
+
+  if (resolution.status === 'not_found') {
+    const suggestions = resolution.didYouMean || [];
+    const hintLine = suggestions.length
+      ? ` Did you mean **${suggestions.map((s) => `${s.symbol} (${s.label})`).join('**, **')}**?`
+      : ' Please double-check the NSE/BSE ticker or company name.';
+    return {
+      timestamp: now.toISOString(),
+      intent: { ...parsed, mode: 'not_found' },
+      resolvedSymbol: preserveSymbol,
+      assistantEngine: 'ok_jaanu_ai',
+      replyText: `I couldn't find any listed NSE/BSE or MCX instrument matching "**${resolution.failedQuery || message}**".${hintLine}`,
+      structured: {
+        mode: 'not_found',
+        query: resolution.failedQuery || message,
+        didYouMean: suggestions,
+      },
+      riskProfile: effectiveRisk,
+    };
+  }
+
+  if (resolution.status === 'no_entity') {
+    // Pure conversational question not naming any stock/commodity
+    if (effectiveRisk && /\b(capital|risk|budget)\b/i.test(message) && /\d/.test(message)) {
+      const budget = round2((effectiveRisk.capital * effectiveRisk.riskPct) / 100);
+      return {
+        timestamp: now.toISOString(),
+        intent: { ...parsed, mode: 'general_ai' },
+        resolvedSymbol: preserveSymbol,
+        assistantEngine: 'ok_jaanu_ai',
+        replyText: `Saved your risk profile: **₹${formatInr(effectiveRisk.capital)} capital** with **${effectiveRisk.riskPct}% per-trade risk** (max ₹${formatInr(budget)} risk per setup). Ask about any stock or MCX contract and I will size examples automatically!`,
+        structured: { mode: 'general_ai', topic: 'Risk Profile Saved', riskProfile: effectiveRisk },
+        riskProfile: effectiveRisk,
+      };
+    }
+
+    const rewritten = await tryGroundedRewrite({
+      userMessage: message,
+      history,
+      groundedContext: { istClock: ist, niftyBias: globalCtx?.biasData?.niftyBias || null, activeContextSymbol: contextSymbol || null },
+      istNowLabel: ist.istLabel,
+      language: parsed.language,
+      deterministicText: `I understood "${message}" at **${ist.istLabel}** (${ist.marketSession}). Mention any NSE/BSE company (e.g. *"how about voltas stock?"*, *"blue star"*), MCX commodity (*"gold mcx"*, *"crude oil future"*), or question like *"what is RELIANCE RSI?"*.`,
+      fetchImpl,
+    });
+    return {
+      timestamp: now.toISOString(),
+      intent: parsed,
+      resolvedSymbol: preserveSymbol,
+      assistantEngine: rewritten.engine,
+      replyText: rewritten.text,
+      structured: { mode: 'general_ai', topic: 'Assistant Reply' },
+      riskProfile: effectiveRisk,
+    };
+  }
+
+  // Multi-Stock Comparison ("RELIANCE vs TCS" or "tata motors vs tmpv")
+  if ((parsed.mode === 'compare' || resolution.extraction.isCompare) && resolution.resolved.length >= 2) {
+    const [instA, instB] = resolution.resolved;
+    if (instA.symbol === instB.symbol) {
+      const single = await analyzeSingleInstrument({
+        parsed: { ...parsed, questionFocus: 'full_analysis', isOptionQuery: false },
+        globalCtx,
+        symbolQuery: instA.symbol,
+        preResolvedInstrument: instA,
+        indicatorInterval: effectiveInterval,
+        accessToken,
+        riskProfile: effectiveRisk,
+        history,
+        fetchImpl,
+      });
+      return {
+        timestamp: now.toISOString(),
+        intent: parsed,
+        resolvedSymbol: instA.symbol,
+        assistantEngine: 'ok_jaanu_ai',
+        replyText: `Note: **Tata Motors** restructured/listed under ticker **${instA.symbol}** (${instA.label}), so both queries refer to the same NSE security:\n\n${single.replyText}`,
+        structured: single.structured,
+        riskProfile: effectiveRisk,
+      };
+    }
+
     const [aRes, bRes] = await Promise.all([
       analyzeSingleInstrument({
         parsed: { ...parsed, questionFocus: 'full_analysis', isOptionQuery: false },
         globalCtx,
-        symbolQuery: parsed.symbols[0],
-        indicatorInterval,
+        symbolQuery: instA.symbol,
+        preResolvedInstrument: instA,
+        indicatorInterval: effectiveInterval,
         accessToken,
+        riskProfile: effectiveRisk,
+        history,
         fetchImpl,
       }),
       analyzeSingleInstrument({
         parsed: { ...parsed, questionFocus: 'full_analysis', isOptionQuery: false },
         globalCtx,
-        symbolQuery: parsed.symbols[1],
-        indicatorInterval,
+        symbolQuery: instB.symbol,
+        preResolvedInstrument: instB,
+        indicatorInterval: effectiveInterval,
         accessToken,
+        riskProfile: effectiveRisk,
+        history,
         fetchImpl,
       }),
     ]);
@@ -2093,14 +2162,14 @@ export async function analyzeChatQuery({
     if (aRes && bRes) {
       const a = aRes.structured;
       const b = bRes.structured;
-      const aAbs = Math.abs(Number(a.entryPlan.score || 0));
-      const bAbs = Math.abs(Number(b.entryPlan.score || 0));
+      const aAbs = Math.abs(Number(a.entryPlan?.score || 0));
+      const bAbs = Math.abs(Number(b.entryPlan?.score || 0));
       const winner = aAbs >= bAbs ? a : b;
       const compareText =
         `Side-by-Side Comparison: **${a.symbol}** vs **${b.symbol}**\n` +
-        `• **${a.symbol}**: ₹${formatInr(a.spotPrice)} (${a.dayChangePct >= 0 ? '+' : ''}${a.dayChangePct}%) | Bias **${a.entryPlan.bias}** (Score ${a.entryPlan.score}) | RSI ${a.indicators.rsi14 ?? '—'} | Entry ${a.entryPlan.entryLow}–${a.entryPlan.entryHigh}, SL ₹${formatInr(a.entryPlan.stopLoss)}, T1 ₹${formatInr(a.entryPlan.target1)}\n` +
-        `• **${b.symbol}**: ₹${formatInr(b.spotPrice)} (${b.dayChangePct >= 0 ? '+' : ''}${b.dayChangePct}%) | Bias **${b.entryPlan.bias}** (Score ${b.entryPlan.score}) | RSI ${b.indicators.rsi14 ?? '—'} | Entry ${b.entryPlan.entryLow}–${b.entryPlan.entryHigh}, SL ₹${formatInr(b.entryPlan.stopLoss)}, T1 ₹${formatInr(b.entryPlan.target1)}\n` +
-        `• **AI Edge Verdict**: **${winner.symbol}** shows cleaner multi-indicator conviction right now (${winner.entryPlan.bias}, ${winner.entryPlan.action}).`;
+        `• **${a.symbol}**: ₹${formatInr(a.spotPrice)} (${a.dayChangePct >= 0 ? '+' : ''}${a.dayChangePct}%) | Bias **${a.entryPlan?.bias || '—'}** (Score ${a.entryPlan?.score ?? '—'}) | RSI ${a.indicators?.rsi14 ?? '—'} | Fund: ${a.fundamentals?.verdict || '—'}\n` +
+        `• **${b.symbol}**: ₹${formatInr(b.spotPrice)} (${b.dayChangePct >= 0 ? '+' : ''}${b.dayChangePct}%) | Bias **${b.entryPlan?.bias || '—'}** (Score ${b.entryPlan?.score ?? '—'}) | RSI ${b.indicators?.rsi14 ?? '—'} | Fund: ${b.fundamentals?.verdict || '—'}\n` +
+        `• **Quant Conviction Leader**: **${winner.symbol}** (${winner.entryPlan?.bias || '—'}).\n_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`;
 
       return {
         timestamp: now.toISOString(),
@@ -2112,108 +2181,85 @@ export async function analyzeChatQuery({
           mode: 'comparison',
           items: [a, b],
         },
+        riskProfile: effectiveRisk,
       };
     }
   }
 
-  // 8. Market overview mode
-  if (parsed.mode === 'market_overview') {
-    const overview = buildMarketOverviewResponse({
-      ...globalCtx,
-      isGreeting: Boolean(parsed.isGreeting),
-    });
-    const llm = await generateGroundedAiReply({
-      userMessage: message,
-      history,
-      groundedContext: overview.structured,
-      istNowLabel: ist.istLabel,
-      fetchImpl,
-    });
-    return {
-      timestamp: now.toISOString(),
-      intent: parsed,
-      resolvedSymbol: contextSymbol || 'NIFTY',
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
-      ...overview,
-      replyText: llm?.text || overview.replyText,
-    };
+  // Multi-Stock Watchlist ("analyse VOLTAS, BLUESTAR, HAVELLS")
+  if (resolution.resolved.length >= 2) {
+    const analyzedAll = await Promise.allSettled(
+      resolution.resolved.slice(0, 4).map((inst) =>
+        analyzeSingleInstrument({
+          parsed: { ...parsed, questionFocus: 'full_analysis', isOptionQuery: false },
+          globalCtx,
+          symbolQuery: inst.symbol,
+          preResolvedInstrument: inst,
+          indicatorInterval: effectiveInterval,
+          accessToken,
+          riskProfile: effectiveRisk,
+          history,
+          fetchImpl,
+        })
+      )
+    );
+    const items = analyzedAll
+      .filter((r) => r.status === 'fulfilled' && r.value?.structured)
+      .map((r) => r.value.structured);
+
+    if (items.length > 0) {
+      const lines = [
+        `**Multi-Stock Analysis (${items.map((x) => x.symbol).join(' · ')})**:`,
+        ...items.map((it) => {
+          const ep = it.entryPlan;
+          return `• **${it.symbol}** @ **₹${formatInr(it.spotPrice)}** (${it.dayChangePct >= 0 ? '+' : ''}${it.dayChangePct}%) | Bias **${ep?.bias || '—'}** | RSI ${it.indicators?.rsi14 ?? '—'} | Sup ₹${formatInr(ep?.supports?.[0]?.price)} / Res ₹${formatInr(ep?.resistances?.[0]?.price)} | Fund: ${it.fundamentals?.verdict || 'N/A'}`;
+        }),
+        `_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
+      ];
+      return {
+        timestamp: now.toISOString(),
+        intent: { ...parsed, mode: 'multi_instrument' },
+        resolvedSymbol: items[0].symbol,
+        assistantEngine: 'ok_jaanu_ai',
+        replyText: lines.join('\n'),
+        structured: {
+          mode: 'multi_instrument',
+          items,
+          followUpChips: items.map((x) => ({ label: `Deep Dive ${x.symbol}`, query: `Analyse ${x.symbol}` })),
+        },
+        riskProfile: effectiveRisk,
+      };
+    }
   }
 
-  // 9. General non-stock fallback question (e.g., general conversation / unverified word)
-  if (parsed.mode === 'general_ai') {
-    const llm = await generateGroundedAiReply({
-      userMessage: message,
-      history,
-      groundedContext: {
-        istClock: ist,
-        niftyBias: globalCtx?.biasData?.niftyBias || null,
-        activeContextSymbol: contextSymbol || null,
-      },
-      istNowLabel: ist.istLabel,
-      fetchImpl,
-    });
-    const fallbackText =
-      llm?.text ||
-      `I understood your question: "${message}". At the moment (${ist.istLabel}, ${ist.marketSession}), I don't recognize a specific NSE/BSE stock or Ghost Trader command in that message.\n` +
-        `Try asking me about:\n` +
-        `• Current time / market hours ("is the market open?")\n` +
-        `• Any live stock or option ("what is RELIANCE RSI?", "should I buy TCS?", "NIFTY 25600 PE")\n` +
-        `• My View tips, Gann Sq 9 picks, Futures contracts, or today's EOD report\n` +
-        `• Trading math ("calculate 2% risk on 100000") or trading concepts ("what is PCR?")`;
-    return {
-      timestamp: now.toISOString(),
-      intent: parsed,
-      resolvedSymbol: preserveSymbol,
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
-      replyText: fallbackText,
-      structured: { mode: 'general_ai', topic: 'Assistant Reply' },
-    };
-  }
-
-  // 10. Specific Instrument or Option query (returns null ONLY when strict ticker validation rejects fuzzy noise)
+  // Single Instrument / MCX Commodity / Option Contract analysis
+  const primaryInst = resolution.resolved[0];
   const analysis = await analyzeSingleInstrument({
-    parsed,
+    parsed: {
+      ...parsed,
+      language: resolution.extraction.language || parsed.language,
+      isOptionQuery: resolution.extraction.isOptionQuery || parsed.isOptionQuery,
+      strikePrice: resolution.extraction.strikePrice ?? parsed.strikePrice,
+      optionType: resolution.extraction.optionType ?? parsed.optionType,
+      explicitStockLookup: false,
+    },
     globalCtx,
-    symbolQuery: parsed.querySymbol,
-    indicatorInterval,
+    symbolQuery: primaryInst.symbol,
+    preResolvedInstrument: primaryInst,
+    indicatorInterval: effectiveInterval,
     accessToken,
+    riskProfile: effectiveRisk,
+    history,
     fetchImpl,
   });
 
-  if (!analysis) {
-    const indiaVix = await fetchIndiaVix(fetchImpl).catch(() => null);
-    const llm = await generateGroundedAiReply({
-      userMessage: message,
-      history,
-      groundedContext: {
-        istClock: ist,
-        niftyBias: globalCtx?.biasData?.niftyBias || null,
-        indiaVix,
-        note: `The user asked: "${message}". Respond directly and helpfully without inventing tickers.`,
-      },
-      istNowLabel: ist.istLabel,
-      fetchImpl,
-    });
-    return {
-      timestamp: now.toISOString(),
-      intent: { ...parsed, mode: 'general_ai' },
-      resolvedSymbol: preserveSymbol,
-      assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
-      replyText:
-        llm?.text ||
-        `I want to make sure I answer "${message}" accurately. Right now at **${ist.istLabel}** (${ist.marketSession}), try phrasing what you need:\n` +
-          `• **Buy/Sell Stock Ideas**: *"suggest a top buy stock"*, *"suggest a sell stock"*, or *"show My View tips"*\n` +
-          `• **Stock / Option Analysis**: *"RELIANCE RSI & entry"*, *"should I buy TCS?"*, *"NIFTY 25600 PE"*, or *"compare TCS vs INFY"*\n` +
-          `• **Reports / Hedging / Concepts / Math**: *"EOD report"*, *"NIFTY hedge strategy"*, *"what is PCR?"*, or *"calculate 2% risk on 100000"*`,
-      structured: { mode: 'general_ai', topic: 'Assistant Clarification' },
-    };
-  }
-
-  const llm = await generateGroundedAiReply({
+  const rewritten = await tryGroundedRewrite({
     userMessage: message,
     history,
     groundedContext: analysis.structured,
     istNowLabel: ist.istLabel,
+    language: resolution.extraction.language || parsed.language,
+    deterministicText: analysis.replyText,
     fetchImpl,
   });
 
@@ -2221,8 +2267,9 @@ export async function analyzeChatQuery({
     timestamp: now.toISOString(),
     intent: parsed,
     resolvedSymbol: analysis.resolvedSymbol,
-    assistantEngine: llm ? llm.provider : 'ok_jaanu_ai',
-    replyText: llm?.text || analysis.replyText,
+    assistantEngine: rewritten.engine,
+    replyText: rewritten.text,
     structured: analysis.structured,
+    riskProfile: effectiveRisk,
   };
 }

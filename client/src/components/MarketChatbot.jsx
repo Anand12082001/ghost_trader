@@ -5,8 +5,10 @@ import {
   Bot,
   CandlestickChart,
   Layers,
+  RefreshCw,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Target,
   Trash2,
@@ -18,16 +20,43 @@ import { api } from '../services/api.js';
 import { formatINR, formatNumber, formatPct } from '../utils/formatters.js';
 
 const SUGGESTED_PROMPTS = [
-  'RELIANCE weekly daily hourly patterns, fundamentals & news',
-  'Analyse fundamentals, news, chart patterns & weekly daily hourly charts to give stock tips',
-  'Can you suggest me a top buy entry stock?',
-  'Which option should I buy CE or PE?',
-  'Latest news & events on TCS',
-  'BEL chart patterns & candlestick patterns',
+  'how about voltas stock ?',
+  'voltas kaisa hai',
+  'gold mcx',
+  'crude oil future',
+  'analyse VOLTAS, BLUESTAR, HAVELLS',
+  'blue star',
   'Show My View top tips today',
-  "Show today's EOD tips report",
-  'What is the time now?',
+  'What are MCX market hours?',
 ];
+
+const RISK_STORAGE_KEY = 'gt_ok_jaanu_risk_profile';
+
+function loadSavedRiskProfile() {
+  try {
+    const raw = localStorage.getItem(RISK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Number(parsed?.capital) > 0) {
+      return { capital: Number(parsed.capital), riskPct: Number(parsed.riskPct || 1) };
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+function buildLoadingLabel(prompt = '') {
+  const clean = String(prompt || '').trim();
+  const up = clean.toUpperCase();
+  if (/\b(GOLD|SILVER|CRUDE|NATURAL\s*GAS|COPPER|ZINC|MCX)\b/.test(up)) {
+    return `Fetching live MCX contract specs, OI buildup & session hours for "${clean}"...`;
+  }
+  if (clean.length > 0 && clean.length <= 42) {
+    return `Resolving symbol & fetching live data for "${clean}"...`;
+  }
+  return 'Resolving entities, fetching MTF charts, fundamentals & live feeds...';
+}
 
 function RichChatText({ text }) {
   const lines = String(text || '').split('\n');
@@ -95,14 +124,19 @@ export default function MarketChatbot({
       role: 'assistant',
       timestamp: new Date().toISOString(),
       replyText:
-        'Hi, I am **OK JAANU**, your conversational AI market assistant. Ask me anything naturally — live time & market hours, any Stock or Option analysis ("what is RELIANCE RSI?", "should I buy TCS?"), My View 4-Origin tips, Futures contracts, today\'s EOD report, trading concepts, or risk math!',
+        'Hi, I am **OK JAANU**, your conversational NSE/BSE & MCX AI analyst. Ask naturally in English or Hinglish (*"how about voltas stock?"*, *"voltas kaisa hai"*, *"gold mcx"*, *"analyse VOLTAS, BLUESTAR, HAVELLS"*) or ask about its fundamentals, 1H chart, My View tips & EOD stats.',
       structured: null,
     },
   ]);
   const [input, setInput] = useState('');
   const [activeContextSymbol, setActiveContextSymbol] = useState(contextSymbol || '');
   const [sending, setSending] = useState(false);
+  const [loadingLabel, setLoadingLabel] = useState('Thinking & analysing live Ghost Trader data...');
   const [autoBootstrapped, setAutoBootstrapped] = useState(false);
+  const [riskProfile, setRiskProfile] = useState(loadSavedRiskProfile);
+  const [showRiskEditor, setShowRiskEditor] = useState(false);
+  const [capitalDraft, setCapitalDraft] = useState(() => String(loadSavedRiskProfile()?.capital || '100000'));
+  const [riskPctDraft, setRiskPctDraft] = useState(() => String(loadSavedRiskProfile()?.riskPct || '1'));
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -114,6 +148,16 @@ export default function MarketChatbot({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, sending]);
+
+  const persistRiskProfile = (next) => {
+    setRiskProfile(next);
+    try {
+      if (next?.capital > 0) localStorage.setItem(RISK_STORAGE_KEY, JSON.stringify(next));
+      else localStorage.removeItem(RISK_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const sendQuery = useCallback(
     async (textToSend) => {
@@ -129,6 +173,7 @@ export default function MarketChatbot({
 
       setMessages((prev) => [...prev, userMsg]);
       setInput('');
+      setLoadingLabel(buildLoadingLabel(prompt));
       setSending(true);
 
       const historyPayload = messages.slice(-8).map((m) => ({
@@ -143,12 +188,24 @@ export default function MarketChatbot({
           contextSymbol: activeContextSymbol,
           indicatorInterval: 15,
           history: historyPayload,
+          riskProfile,
         });
+
+        if (res?.riskProfile?.capital > 0) {
+          persistRiskProfile(res.riskProfile);
+          setCapitalDraft(String(res.riskProfile.capital));
+          setRiskPctDraft(String(res.riskProfile.riskPct || 1));
+        }
 
         const mode = res?.intent?.mode;
         if (
           res?.resolvedSymbol &&
-          (mode === 'instrument' || mode === 'option' || mode === 'compare' || mode === 'gann_symbol')
+          (mode === 'instrument' ||
+            mode === 'option' ||
+            mode === 'compare' ||
+            mode === 'gann_symbol' ||
+            mode === 'commodity' ||
+            mode === 'multi_instrument')
         ) {
           setActiveContextSymbol(res.resolvedSymbol);
         }
@@ -163,6 +220,7 @@ export default function MarketChatbot({
             structured: res?.structured || null,
             resolvedSymbol: res?.resolvedSymbol,
             assistantEngine: res?.assistantEngine || 'ok_jaanu_ai',
+            originalPrompt: prompt,
           },
         ]);
       } catch (err) {
@@ -172,16 +230,17 @@ export default function MarketChatbot({
             id: `err-${Date.now()}`,
             role: 'assistant',
             isError: true,
+            originalPrompt: prompt,
             timestamp: new Date().toISOString(),
-            replyText: err?.message || 'Unable to analyze this query right now. Please try rephrasing.',
-            structured: null,
+            replyText: err?.message || 'Unable to fetch market data right now. Please tap Retry.',
+            structured: { mode: 'upstream_error', canRetry: true, query: prompt },
           },
         ]);
       } finally {
         setSending(false);
       }
     },
-    [activeContextSymbol, messages, sending]
+    [activeContextSymbol, messages, riskProfile, sending]
   );
 
   // Auto-load a live market snapshot on first open of the dedicated AI Analyst tab
@@ -238,7 +297,20 @@ export default function MarketChatbot({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowRiskEditor((v) => !v)}
+            title="Set Capital & Risk % for Position Sizing"
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:border-emerald-400/50"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>
+              {riskProfile?.capital > 0
+                ? `₹${formatNumber(riskProfile.capital)} · ${riskProfile.riskPct || 1}%`
+                : 'Risk Profile'}
+            </span>
+          </button>
           {activeContextSymbol && (
             <button
               type="button"
@@ -260,6 +332,47 @@ export default function MarketChatbot({
           </button>
         </div>
       </div>
+
+      {showRiskEditor && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-emerald-400/15 bg-[#050d1e] px-4 py-2 text-[11px]">
+          <span className="font-bold text-emerald-300">Capital &amp; Risk:</span>
+          <input
+            type="number"
+            min="1000"
+            step="1000"
+            value={capitalDraft}
+            onChange={(e) => setCapitalDraft(e.target.value)}
+            placeholder="Capital ₹"
+            className="w-28 rounded-lg border border-emerald-400/25 bg-[#040714] px-2 py-1 text-white"
+          />
+          <input
+            type="number"
+            min="0.25"
+            max="10"
+            step="0.25"
+            value={riskPctDraft}
+            onChange={(e) => setRiskPctDraft(e.target.value)}
+            placeholder="Risk %"
+            className="w-20 rounded-lg border border-emerald-400/25 bg-[#040714] px-2 py-1 text-white"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const cap = Number(capitalDraft);
+              const pct = Number(riskPctDraft || 1);
+              if (cap > 0) {
+                persistRiskProfile({ capital: cap, riskPct: pct > 0 ? pct : 1 });
+              } else {
+                persistRiskProfile(null);
+              }
+              setShowRiskEditor(false);
+            }}
+            className="rounded-lg bg-emerald-500/25 px-2.5 py-1 font-bold text-emerald-200 hover:bg-emerald-500/40"
+          >
+            Save
+          </button>
+        </div>
+      )}
 
       {/* Quick Prompts */}
       <div className="flex gap-1.5 overflow-x-auto border-b border-blue-400/10 bg-[#040817]/70 px-3 py-2">
@@ -399,6 +512,94 @@ export default function MarketChatbot({
                     onSelectSymbol={onSelectSymbol}
                   />
                 )}
+
+                {msg.structured?.mode === 'commodity' && (
+                  <McxCommodityCard data={msg.structured} onAskPrompt={(q) => sendQuery(q)} />
+                )}
+
+                {msg.structured?.mode === 'multi_instrument' && msg.structured?.items?.length > 0 && (
+                  <div className="mt-3 grid gap-2 border-t border-blue-400/15 pt-3 sm:grid-cols-2 tabular-nums">
+                    {msg.structured.items.map((item) => (
+                      <button
+                        key={item.symbol}
+                        type="button"
+                        onClick={() => sendQuery(`Analyse ${item.symbol}`)}
+                        className="rounded-xl border border-blue-400/20 bg-[#050a1c] p-3 text-left transition hover:border-cyan-400/50"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-black text-white">{item.symbol}</span>
+                          <span className="font-bold text-cyan-300">
+                            {formatINR(item.spotPrice)} ({formatPct(item.dayChangePct)})
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[10px] text-slate-300">
+                          Bias <b>{item.entryPlan?.bias || '—'}</b> · RSI {item.indicators?.rsi14 ?? '—'} · Fund {item.fundamentals?.verdict || '—'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {msg.structured?.mode === 'clarification' && msg.structured?.clarificationOptions?.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2 border-t border-amber-400/20 pt-3">
+                    {msg.structured.clarificationOptions.map((opt) => (
+                      <button
+                        key={`${opt.symbol}-${opt.exchange}`}
+                        type="button"
+                        onClick={() => sendQuery(`Analyse ${opt.symbol}`)}
+                        className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 transition hover:border-amber-300 hover:bg-amber-500/25"
+                      >
+                        {opt.symbol} · {opt.label} ({opt.exchange})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {msg.structured?.mode === 'not_found' && msg.structured?.didYouMean?.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2 border-t border-blue-400/15 pt-3">
+                    <span className="w-full text-[10px] font-bold text-slate-400 uppercase">Did You Mean:</span>
+                    {msg.structured.didYouMean.map((sug) => (
+                      <button
+                        key={`${sug.symbol}-${sug.exchange}`}
+                        type="button"
+                        onClick={() => sendQuery(`Analyse ${sug.symbol}`)}
+                        className="rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-bold text-cyan-200 transition hover:bg-cyan-500/25"
+                      >
+                        {sug.symbol} — {sug.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {msg.structured?.mode === 'upstream_error' && msg.structured?.canRetry && msg.originalPrompt && (
+                  <div className="mt-3 border-t border-rose-400/20 pt-3">
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => sendQuery(msg.originalPrompt)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Retry Request
+                    </button>
+                  </div>
+                )}
+
+                {Array.isArray(msg.structured?.followUpChips) && msg.structured.followUpChips.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
+                    {msg.structured.followUpChips.map((chip) => (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        disabled={sending}
+                        onClick={() => sendQuery(chip.query)}
+                        className="rounded-lg border border-blue-400/25 bg-blue-500/10 px-2.5 py-1 text-[10px] font-bold text-cyan-200 transition hover:border-cyan-400/50 hover:bg-blue-500/25 disabled:opacity-50"
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )
@@ -407,9 +608,7 @@ export default function MarketChatbot({
         {sending && (
           <div className="flex items-center gap-2.5 rounded-2xl border border-blue-400/20 bg-[#070d24]/85 px-4 py-3 text-xs text-blue-300">
             <Sparkles className="h-4 w-4 animate-pulse text-cyan-400" />
-            <span>
-              Thinking &amp; analysing live Ghost Trader data...
-            </span>
+            <span>{loadingLabel}</span>
           </div>
         )}
         <div ref={bottomRef} />
@@ -424,7 +623,7 @@ export default function MarketChatbot({
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder='Ask anything (e.g. "what is the time?", "show My View tips", "RELIANCE RSI", "2% risk on 100000")...'
+          placeholder='Ask in English or Hinglish (e.g. "how about voltas stock?", "gold mcx", "what about its fundamentals?")...'
           className="flex-1 rounded-xl border border-blue-400/20 bg-[#040714] px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none"
         />
         <button
@@ -874,17 +1073,19 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
                 </span>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-slate-300">
-                <div>Mkt Cap: <b className="text-white">{fundamentals.marketCap || '—'}</b></div>
-                <div>ROE: <b className="text-white">{fundamentals.roePct ?? '—'}%</b></div>
+                <div>Mkt Cap: <b className="text-white">{fundamentals.marketCap || 'N/A'}</b></div>
+                <div>ROE / ROCE: <b className="text-white">{fundamentals.roePct ?? '—'}% / {fundamentals.rocePct != null ? `${fundamentals.rocePct}%` : 'N/A'}</b></div>
                 <div>P/E / Ind: <b className="text-white">{fundamentals.peRatio ?? '—'} / {fundamentals.industryPe ?? '—'}</b></div>
                 <div>Debt/Eq: <b className="text-white">{fundamentals.debtToEquity ?? '—'}</b></div>
                 <div>
                   Profit YoY:{' '}
                   <b className={Number(fundamentals.profitGrowth?.yoyPct) >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
-                    {fundamentals.profitGrowth?.yoyPct != null ? `${fundamentals.profitGrowth.yoyPct}%` : '—'}
+                    {fundamentals.profitGrowth?.yoyPct != null ? `${fundamentals.profitGrowth.yoyPct}%` : 'N/A'}
                   </b>
                 </div>
-                <div>DII/FII: <b className="text-cyan-200">{fundamentals.shareholding?.institutionalTrend || '—'}</b></div>
+                <div>Promoter / Pledge: <b className="text-white">{fundamentals.shareholding?.promoterPct ?? '—'}% / {fundamentals.promoterPledgePct != null ? `${fundamentals.promoterPledgePct}%` : 'N/A'}</b></div>
+                <div>52W Range: <b className="text-cyan-200">{fundamentals.week52Low ? `${formatNumber(fundamentals.week52Low, 0)}–${formatNumber(fundamentals.week52High, 0)}` : 'N/A'}</b></div>
+                <div>DII/FII: <b className="text-cyan-200">{fundamentals.shareholding?.institutionalTrend || 'N/A'}</b></div>
               </div>
             </div>
           )}
@@ -995,6 +1196,84 @@ function InstrumentAnalysisCard({ data, onAskPrompt, onSelectSymbol }) {
               </div>
             )}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function McxCommodityCard({ data, onAskPrompt }) {
+  return (
+    <div className="mt-4 space-y-3 border-t border-amber-400/20 pt-3 tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-[#0a0f24] p-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-extrabold text-white">{data.displayName}</span>
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+              MCX · {data.contractSymbol}
+            </span>
+          </div>
+          <div className="mt-1 text-[10px] text-slate-400">
+            Expiry: <b className="text-slate-200">{data.expiryDate || 'Near-Month'}</b> · Lot Size:{' '}
+            <b className="text-cyan-200">{data.lotSize ?? 'N/A'}</b> · Hours: {data.marketHours?.hoursLabel}
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="text-sm font-black text-cyan-300">
+            {data.ltp != null ? formatINR(data.ltp) : 'Quote N/A'}
+          </div>
+          {data.dayChangePct != null && (
+            <div className={`text-[10px] font-bold ${data.dayChangePct >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {formatPct(data.dayChangePct)} (Prev {formatINR(data.prevClose)})
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid gap-2.5 sm:grid-cols-3 text-[11px]">
+        <div className="rounded-xl border border-white/10 bg-[#050a1c] p-2.5">
+          <div className="text-[9px] font-bold text-slate-400 uppercase">Day Range &amp; Volume</div>
+          <div className="mt-1 font-semibold text-white">
+            L {data.dayLow != null ? formatINR(data.dayLow) : 'N/A'} – H {data.dayHigh != null ? formatINR(data.dayHigh) : 'N/A'}
+          </div>
+          <div className="mt-0.5 text-[10px] text-slate-400">Vol: {data.volume ? formatNumber(data.volume) : 'N/A'}</div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#050a1c] p-2.5">
+          <div className="text-[9px] font-bold text-slate-400 uppercase">OI Buildup</div>
+          <div className="mt-1 font-bold text-cyan-200">{data.oiBuildup?.label || 'N/A'}</div>
+          <div className="mt-0.5 text-[10px] text-slate-400">
+            OI: {data.openInterest ? formatNumber(data.openInterest) : 'N/A'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-white/10 bg-[#050a1c] p-2.5">
+          <div className="text-[9px] font-bold text-slate-400 uppercase">MCX Technicals</div>
+          {data.technicals ? (
+            <div className="mt-1 text-[10px] text-emerald-200">
+              RSI {data.technicals.rsi14 ?? '—'} · ST {formatINR(data.technicals.supertrend)} · VWAP {formatINR(data.technicals.vwap)}
+            </div>
+          ) : (
+            <div className="mt-1 text-[10px] text-amber-300">
+              OHLC candles unavailable without connected Groww Trade API MCX feed
+            </div>
+          )}
+        </div>
+      </div>
+
+      {data.nseProxies?.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300">
+          <span className="font-bold text-slate-400">Supported NSE Liquid Alternatives:</span>
+          {data.nseProxies.map((sym) => (
+            <button
+              key={sym}
+              type="button"
+              onClick={() => onAskPrompt(`Analyse ${sym}`)}
+              className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 font-bold text-emerald-200 hover:bg-emerald-500/20"
+            >
+              {sym}
+            </button>
+          ))}
         </div>
       )}
     </div>

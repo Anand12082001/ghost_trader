@@ -107,6 +107,7 @@ function parseFundamentalsArray(list = []) {
   return {
     marketCap: byName.get('Market Cap') || null,
     roePct: toNum('ROE'),
+    rocePct: toNum('ROCE') ?? null,
     peRatio: toNum('P/E Ratio(TTM)'),
     industryPe: toNum('Industry P/E'),
     eps: toNum('EPS(TTM)'),
@@ -173,24 +174,69 @@ function extractShareholdingTrend(shareHoldingPattern = {}) {
   });
 
   // Groww keys are newest first (e.g. ["Sep '26", "Jun '26", ...])
+    const latestQ = quarters[0];
+    const prevQ = quarters[1] || null;
+    const latest = getTotals(shareHoldingPattern[latestQ]);
+    const prev = prevQ ? getTotals(shareHoldingPattern[prevQ]) : null;
+
+    const fiiChangePct = prev ? round2(latest.fiiPct - prev.fiiPct) : 0;
+    const mfChangePct = prev ? round2(latest.mfPct - prev.mfPct) : 0;
+    const diiTotalPct = round2(latest.mfPct + latest.diiOtherPct);
+    const prevDiiTotal = prev ? round2(prev.mfPct + prev.diiOtherPct) : diiTotalPct;
+    const diiChangePct = round2(diiTotalPct - prevDiiTotal);
+    const instNetChange = round2(fiiChangePct + diiChangePct);
+
+    return {
+      quarter: latestQ,
+      ...latest,
+      diiPct: diiTotalPct,
+      diiChangePct,
+      fiiChangePct,
+      mfChangePct,
+      promoterPledgePct: null,
+      institutionalTrend:
+        instNetChange > 0.15
+          ? 'INSTITUTIONAL ACCUMULATION'
+          : instNetChange < -0.15
+            ? 'INSTITUTIONAL TRIMMING'
+            : 'STEADY INSTITUTIONAL HOLD',
+    };
+  }
+
+function extractShareholdingV2Fallback(shpV2 = {}, existingShp = null) {
+  const data = shpV2?.data;
+  if (!data || typeof data !== 'object') return existingShp;
+  const quarters = Object.keys(data);
+  if (quarters.length === 0) return existingShp;
   const latestQ = quarters[0];
   const prevQ = quarters[1] || null;
-  const latest = getTotals(shareHoldingPattern[latestQ]);
-  const prev = prevQ ? getTotals(shareHoldingPattern[prevQ]) : null;
+  const cur = data[latestQ] || {};
+  const prev = prevQ ? data[prevQ] || {} : null;
 
-  const fiiChangePct = prev ? round2(latest.fiiPct - prev.fiiPct) : 0;
-  const mfChangePct = prev ? round2(latest.mfPct - prev.mfPct) : 0;
-  const instNetChange = round2(fiiChangePct + mfChangePct);
+  const promoterPct = existingShp?.promoterPct ?? round2(cur.promoters ?? 0);
+  const fiiPct = round2(cur.fii ?? existingShp?.fiiPct ?? 0);
+  const diiPct = round2(cur.dii ?? existingShp?.diiPct ?? 0);
+  const publicPct = round2(cur.public ?? existingShp?.retailPct ?? 0);
+  const fiiChangePct = prev ? round2(fiiPct - Number(prev.fii ?? fiiPct)) : existingShp?.fiiChangePct ?? 0;
+  const diiChangePct = prev ? round2(diiPct - Number(prev.dii ?? diiPct)) : existingShp?.diiChangePct ?? 0;
+  const net = round2(fiiChangePct + diiChangePct);
 
   return {
     quarter: latestQ,
-    ...latest,
+    promoterPct,
+    fiiPct,
+    mfPct: existingShp?.mfPct ?? diiPct,
+    diiPct,
+    diiOtherPct: existingShp?.diiOtherPct ?? 0,
+    retailPct: publicPct,
     fiiChangePct,
-    mfChangePct,
+    mfChangePct: existingShp?.mfChangePct ?? diiChangePct,
+    diiChangePct,
+    promoterPledgePct: existingShp?.promoterPledgePct ?? null,
     institutionalTrend:
-      instNetChange > 0.15
+      net > 0.15
         ? 'INSTITUTIONAL ACCUMULATION'
-        : instNetChange < -0.15
+        : net < -0.15
           ? 'INSTITUTIONAL TRIMMING'
           : 'STEADY INSTITUTIONAL HOLD',
   };
@@ -284,7 +330,23 @@ export async function analyzeStockFundamentalsAndNews({
   if (comp && (Array.isArray(comp.fundamentals) || comp.financialStatementV2)) {
     const metrics = parseFundamentalsArray(comp.fundamentals);
     const growth = extractGrowthFromFinancials(comp.financialStatementV2);
-    const shareholding = extractShareholdingTrend(comp.shareHoldingPattern);
+    const rawShp = extractShareholdingTrend(comp.shareHoldingPattern);
+    const shareholding = extractShareholdingV2Fallback(comp.shareholdingPatternV2, rawShp);
+
+    const peers = Array.isArray(comp.similarAssets?.peerList)
+      ? comp.similarAssets.peerList
+          .slice(0, 4)
+          .map((p) => ({
+            symbol: String(p?.companyHeader?.nseScriptCode || p?.companyHeader?.bseScriptCode || '').toUpperCase(),
+            name: p?.companyHeader?.displayName || p?.companyHeader?.shortName || '',
+            peRatio: p?.peRatio ?? null,
+            marketCap: p?.marketCap ?? null,
+          }))
+          .filter((p) => p.symbol && p.symbol !== String(symbol).toUpperCase())
+      : [];
+
+    const week52High = comp.priceData?.nse?.yearHighPrice ?? comp.priceData?.bse?.yearHighPrice ?? null;
+    const week52Low = comp.priceData?.nse?.yearLowPrice ?? comp.priceData?.bse?.yearLowPrice ?? null;
 
     let fundScore = 0;
     const reasons = [];
@@ -342,16 +404,16 @@ export async function analyzeStockFundamentalsAndNews({
     if (shareholding?.institutionalTrend === 'INSTITUTIONAL ACCUMULATION') {
       fundScore += 1;
       reasons.push(
-        `Institutional buying (FII ${shareholding.fiiChangePct >= 0 ? '+' : ''}${shareholding.fiiChangePct}%, MF ${
-          shareholding.mfChangePct >= 0 ? '+' : ''
-        }${shareholding.mfChangePct}%)`
+        `Institutional buying (FII ${shareholding.fiiChangePct >= 0 ? '+' : ''}${shareholding.fiiChangePct}%, DII/MF ${
+          shareholding.diiChangePct >= 0 ? '+' : ''
+        }${shareholding.diiChangePct}%)`
       );
     } else if (shareholding?.institutionalTrend === 'INSTITUTIONAL TRIMMING') {
       fundScore -= 1;
       reasons.push(
-        `Institutional trimming (FII ${shareholding.fiiChangePct >= 0 ? '+' : ''}${shareholding.fiiChangePct}%, MF ${
-          shareholding.mfChangePct >= 0 ? '+' : ''
-        }${shareholding.mfChangePct}%)`
+        `Institutional trimming (FII ${shareholding.fiiChangePct >= 0 ? '+' : ''}${shareholding.fiiChangePct}%, DII/MF ${
+          shareholding.diiChangePct >= 0 ? '+' : ''
+        }${shareholding.diiChangePct}%)`
       );
     }
 
@@ -366,6 +428,12 @@ export async function analyzeStockFundamentalsAndNews({
       companyName: comp.header?.displayName || companyName,
       sector: comp.header?.industryName || 'NSE Equity',
       ceo: comp.details?.ceo || null,
+      isFnoEnabled: Boolean(comp.header?.isFnoEnabled || comp.header?.isNseFnoEnabled),
+      week52High,
+      week52Low,
+      upcomingResultsDate: comp.upcomingEvents?.[0]?.date || null,
+      promoterPledgePct: shareholding?.promoterPledgePct ?? null,
+      peers,
       ...metrics,
       ...growth,
       shareholding,

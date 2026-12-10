@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node --max-old-space-size=256 src/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:jest": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.config.cjs --forceExit"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -18,5 +19,8 @@
     "ghost-trader": "file:..",
     "mongodb": "^7.9.1",
     "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "jest": "^30.5.2"
   }
 }

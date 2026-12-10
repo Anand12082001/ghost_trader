@@ -360,10 +360,10 @@ export const api = {
     apiFetch('/api/my-view/report', {
       method: 'DELETE',
     }),
-  askAnalyst: ({ message, contextSymbol = '', indicatorInterval = 15, history = [] }) =>
+  askAnalyst: ({ message, contextSymbol = '', indicatorInterval = 15, history = [], riskProfile = null }) =>
     apiFetch('/api/chat/analyze', {
       method: 'POST',
-      body: JSON.stringify({ message, contextSymbol, indicatorInterval, history }),
+      body: JSON.stringify({ message, contextSymbol, indicatorInterval, history, riskProfile }),
     }),
   getPreviewQuote: ({ exchange, segment, tradingSymbol }) =>
     apiFetch(

@@ -65,6 +65,7 @@ export function getDetailedIstStatus(now = new Date()) {
     istLabel: `${time12} IST`,
     marketSession,
     sessionDetail,
+    mcxHours: '09:00 AM – 11:30 PM / 11:55 PM IST (Mon–Fri, Metals/Bullion/Energy)',
   };
 }
 
@@ -349,7 +350,7 @@ const CONCEPT_KNOWLEDGE = [
     ],
     title: 'How Ghost Trader Weighted NIFTY Bias Works (50% / 50%)',
     explain:
-      '• **50% Breadth (Excel 50-Stock Formula)**: Evaluates all 50 NIFTY stocks vs Previous Close with 0.50% Target vs Stoploss rules (raw % ÷ 2).\n• **50% Live Technicals (10 NIFTY Indicators)**: Scores live 15m/5m RSI(14), EMA(30/100) Crossover, VWAP, Supertrend(10,3), MACD, India VIX, Bollinger Bands, Keltner Channel, CPR, and Gann Box (5% weight each).',
+      '• **50% Breadth (Excel 50-Stock Formula)**: Evaluates all 50 NIFTY stocks vs Previous Close with 0.50% Target vs Stoploss rules (raw % ÷ 2).\n• **50% Live Technicals (10 NIFTY 5m Indicators)**: Scores VWAP (7.5%), 15m Opening Range (7.5%), ADX(14) (5%), RSI(14) (5%), Volume vs 20-bar Avg (5%), CPR (5%), PDH/PDL (5%), 1H EMA 20/50 (5%), ATR(14) (2.5%), and India VIX (2.5%), with automated No-Trade Chop/Session Filters.',
     liveHook: (ctx) => {
       const nb = ctx?.biasData?.niftyBias;
       return nb
@@ -411,8 +412,9 @@ export function buildTimeAndMarketReply(now = new Date(), biasData = null) {
     category: 'time_date',
     replyText:
       `Current time is **${ist.istLabel}** (${ist.fullDate}).\n` +
-      `• Market Status: **${ist.marketSession}** — ${ist.sessionDetail}` +
-      `${biasLine}\nWould you like me to check My View tips, today's EOD report, or analyse a specific stock/option?`,
+      `• NSE/BSE Equity & F&O: **${ist.marketSession}** — ${ist.sessionDetail}\n` +
+      `• MCX Commodities: **${ist.mcxHours}**` +
+      `${biasLine}\nWould you like me to analyse any NSE/BSE stock, MCX commodity, My View setups, or today's EOD report?`,
     structured: {
       mode: 'general_ai',
       topic: 'IST Clock & Market Hours',
@@ -487,8 +489,35 @@ export function buildGreetingOrIdentityReply(intentKind, rawMessage, biasData = 
   };
 }
 
+const SEBI_DISCLAIMER = 'Educational analysis, not investment advice. Consult a SEBI-registered adviser.';
+
+const BEGINNER_JARGON_GLOSSARY = [
+  { key: 'VWAP', pattern: /\bVWAP\b/, note: '**VWAP** = Volume-Weighted Average Price (institutional fair value intraday anchor).' },
+  { key: 'CPR', pattern: /\bCPR\b/, note: '**CPR** = Central Pivot Range (narrow width hints breakout day; wide hints rangebound).' },
+  { key: 'PCR', pattern: /\bPCR\b/, note: '**PCR** = Put/Call OI Ratio (>1.15 often reflects strong Put support; <0.75 heavy Call overhead).' },
+  { key: 'MAX_PAIN', pattern: /\bMax Pain\b/i, note: '**Max Pain** = Expiry strike where combined option buyers experience highest time-decay loss.' },
+  { key: 'SUPERTREND', pattern: /\bSupertrend\b/i, note: '**Supertrend** = ATR-based trailing trend band that flips green/red on volatility breaks.' },
+];
+
+export function pickFirstTimeJargonNote(replyText = '', history = []) {
+  const pastText = (Array.isArray(history) ? history : [])
+    .filter((m) => m?.role === 'assistant' && typeof m?.text === 'string')
+    .map((m) => m.text)
+    .join('\n');
+
+  const notes = [];
+  for (const item of BEGINNER_JARGON_GLOSSARY) {
+    if (item.pattern.test(replyText) && !pastText.includes(`**${item.key === 'MAX_PAIN' ? 'Max Pain' : item.key === 'SUPERTREND' ? 'Supertrend' : item.key}** =`)) {
+      notes.push(item.note);
+      if (notes.length >= 2) break;
+    }
+  }
+  return notes.length > 0 ? `ℹ️ **Term Quick Guide**: ${notes.join(' | ')}` : null;
+}
+
 /**
- * Tailors the natural-language answer to the user's exact question focus on a stock/option.
+ * Tailors the natural-language answer to the user's exact question focus on a stock/option,
+ * structuring full analyses into 5 SEBI-compliant layers with explicit availability disclosures.
  */
 export function formatFocusedInstrumentReply({
   symbol,
@@ -507,13 +536,23 @@ export function formatFocusedInstrumentReply({
   niftyBias,
   multiTimeframe = null,
   fundamentalsNews = null,
+  language = 'en',
+  riskProfile = null,
+  fnoLotSize = null,
+  history = [],
 }) {
   const pct = round2(quote?.day_change_perc ?? 0);
   const pctStr = `${pct >= 0 ? '+' : ''}${pct}%`;
   const stLabel = indicators.supertrendTrend === 1 ? 'BUY' : 'SELL';
   const fund = fundamentalsNews?.fundamentals || null;
   const ne = fundamentalsNews?.newsAndEvents || null;
+  const isHinglish = language === 'hinglish';
   const lines = [];
+
+  const s1Level = entryPlan.supports?.[0]?.price ?? pivots?.classic?.s1 ?? entryPlan.stopLoss;
+  const s2Level = entryPlan.supports?.[1]?.price ?? pivots?.classic?.s2 ?? entryPlan.stopLoss;
+  const r1Level = entryPlan.resistances?.[0]?.price ?? pivots?.classic?.r1 ?? entryPlan.target1;
+  const r2Level = entryPlan.resistances?.[1]?.price ?? pivots?.classic?.r2 ?? entryPlan.target2;
 
   const formatMtfBullet = () => {
     if (!multiTimeframe?.timeframes) return null;
@@ -547,77 +586,117 @@ export function formatFocusedInstrumentReply({
     return out;
   };
 
+  const buildRiskExampleLine = () => {
+    const entryMid = (Number(entryPlan.entryLow || spotPrice) + Number(entryPlan.entryHigh || spotPrice)) / 2;
+    const slDist = Math.max(0.5, Math.abs(entryMid - Number(entryPlan.stopLoss || spotPrice)));
+    if (riskProfile?.capital > 0) {
+      const cap = Number(riskProfile.capital);
+      const rPct = Number(riskProfile.riskPct || 1);
+      const maxRiskInr = round2((cap * rPct) / 100);
+      const qty = Math.max(1, Math.floor(maxRiskInr / slDist));
+      const lotNote =
+        fnoLotSize > 1
+          ? ` (F&O Lot ${fnoLotSize} = ₹${fmtInr(round2(slDist * fnoLotSize))} risk/lot)`
+          : '';
+      return `• **Risk Sizing Example** (₹${fmtInr(cap)} capital, ${rPct}% risk = **₹${fmtInr(maxRiskInr)}** budget): ~**${qty} shares** against structural invalidation distance ₹${fmtInr(slDist)}/sh${lotNote}.`;
+    }
+    return `• **Position Sizing**: Share your capital & risk % (e.g., *"capital 100000 risk 1%"*) to size exact quantities/lots.`;
+  };
+
+  const buildScenarioLines = () => {
+    const holdLevel = entryPlan.bias === 'BEARISH' ? r1Level : Math.max(entryPlan.entryLow, s1Level);
+    const breakLevel = entryPlan.bias === 'BEARISH' ? Math.min(entryPlan.entryHigh, s1Level) : entryPlan.stopLoss;
+    if (isHinglish) {
+      return [
+        `**Layer 5 — Scenarios & Risk Control**:`,
+        `• Agar **${symbol}** **₹${fmtInr(holdLevel)}** ke upar hold karta hai, next upside levels **₹${fmtInr(r1Level)} / ₹${fmtInr(r2Level)}** watch karein.`,
+        `• Agar price **₹${fmtInr(breakLevel)}** ke neeche break hota hai, downside levels **₹${fmtInr(s1Level)} / ₹${fmtInr(s2Level)}** test ho sakte hain.`,
+        buildRiskExampleLine(),
+      ];
+    }
+    return [
+      `**Layer 5 — Scenarios & Risk Control**:`,
+      `• If **${symbol}** holds above **₹${fmtInr(holdLevel)}**, the next upside levels to watch are **₹${fmtInr(r1Level)} → ₹${fmtInr(r2Level)}**.`,
+      `• If it breaks below **₹${fmtInr(breakLevel)}**, the next downside support levels are **₹${fmtInr(s1Level)} → ₹${fmtInr(s2Level)}**.`,
+      buildRiskExampleLine(),
+    ];
+  };
+
   switch (questionFocus) {
     case 'fundamentals': {
-      lines.push(`Fundamental & Financial Analysis for **${symbol}** (${fund?.companyName || label || exchange}) @ **₹${fmtInr(spotPrice)}**:`);
+      lines.push(`**Fundamental Analysis — ${symbol}** (${fund?.companyName || label || exchange}) @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
       if (fund) {
         lines.push(
-          `• **Verdict**: **${fund.verdict}** (Score ${fund.score}) | Sector: ${fund.sector} | Mkt Cap: **${fund.marketCap || '—'}**`
+          `• **Verdict**: **${fund.verdict}** (Score ${fund.score}) | Sector: ${fund.sector} | Mkt Cap: **${fund.marketCap || 'not available right now'}**`
         );
         lines.push(
-          `• **Valuation & Ratios**: P/E **${fund.peRatio ?? '—'}** vs Industry P/E **${fund.industryPe ?? '—'}** | P/B **${fund.pbRatio ?? '—'}** | ROE **${fund.roePct ?? '—'}%** | Debt/Eq **${fund.debtToEquity ?? '—'}** | Div Yield **${fund.dividendYieldPct ?? '—'}%**`
+          `• **Valuation & Ratios**: P/E **${fund.peRatio ?? 'not available right now'}** vs Ind P/E **${fund.industryPe ?? 'not available right now'}** | ROE **${fund.roePct != null ? `${fund.roePct}%` : 'not available right now'}** | ROCE: **${fund.rocePct != null ? `${fund.rocePct}%` : 'not available right now'}** | Debt/Eq **${fund.debtToEquity ?? 'not available right now'}** | Div Yield **${fund.dividendYieldPct != null ? `${fund.dividendYieldPct}%` : 'not available right now'}**`
         );
-        if (fund.profitGrowth || fund.revenueGrowth) {
-          lines.push(
-            `• **Financial Growth**: Profit YoY **${fund.profitGrowth?.yoyPct != null ? `${fund.profitGrowth.yoyPct >= 0 ? '+' : ''}${fund.profitGrowth.yoyPct}%` : '—'}** (QoQ ${fund.profitGrowth?.qoqPct ?? '—'}%) | Revenue YoY **${fund.revenueGrowth?.yoyPct != null ? `${fund.revenueGrowth.yoyPct >= 0 ? '+' : ''}${fund.revenueGrowth.yoyPct}%` : '—'}**`
-          );
-        }
-        if (fund.shareholding) {
-          lines.push(
-            `• **Shareholding (${fund.shareholding.quarter})**: Promoters **${fund.shareholding.promoterPct}%** | FII **${fund.shareholding.fiiPct}%** (${fund.shareholding.fiiChangePct >= 0 ? '+' : ''}${fund.shareholding.fiiChangePct}%) | Mutual Funds **${fund.shareholding.mfPct}%** (${fund.shareholding.mfChangePct >= 0 ? '+' : ''}${fund.shareholding.mfChangePct}%) → **${fund.shareholding.institutionalTrend}**`
-          );
-        }
+        lines.push(
+          `• **52W Range & Earnings**: 52W ₹${fmtInr(fund.week52Low ?? quote?.week52Low)} – ₹${fmtInr(fund.week52High ?? quote?.week52High)} | Profit YoY **${fund.profitGrowth?.yoyPct != null ? `${fund.profitGrowth.yoyPct >= 0 ? '+' : ''}${fund.profitGrowth.yoyPct}%` : 'not available right now'}** (QoQ ${fund.profitGrowth?.qoqPct ?? '—'}%) | Revenue YoY **${fund.revenueGrowth?.yoyPct != null ? `${fund.revenueGrowth.yoyPct >= 0 ? '+' : ''}${fund.revenueGrowth.yoyPct}%` : 'not available right now'}** | Upcoming Results Date: **${fund.upcomingResultsDate || 'not available right now'}**`
+        );
+        lines.push(
+          fund.shareholding
+            ? `• **Ownership (${fund.shareholding.quarter})**: Promoters **${fund.shareholding.promoterPct}%** (Pledge %: **${fund.promoterPledgePct ?? 'not available right now'}**) | FII **${fund.shareholding.fiiPct}%** (${fund.shareholding.fiiChangePct >= 0 ? '+' : ''}${fund.shareholding.fiiChangePct}%) | DII/MF **${fund.shareholding.diiPct ?? fund.shareholding.mfPct}%** → **${fund.shareholding.institutionalTrend}**`
+            : `• **Ownership & Pledge**: not available right now`
+        );
       } else {
-        lines.push(`• Detailed fundamental ratios are unavailable on public feed for ${symbol} (showing live MTF technical bias: **${entryPlan.bias}**).`);
+        lines.push(`• Fundamental ratios are not available right now for ${symbol} on the current public feed.`);
       }
       if (ne?.headlines?.length) {
-        lines.push(`• **News & Events Sentiment**: **${ne.sentiment}** — Latest: "${ne.headlines[0].title}"`);
+        lines.push(`• **News & Catalysts (${ne.sentiment})**: "${ne.headlines[0].title}" (${ne.headlines[0].publishedAt || 'Recent'})`);
       }
-      lines.push(`• **Trading Entry Plan**: ${entryPlan.triggerCondition} SL ₹${fmtInr(entryPlan.stopLoss)}, T1 ₹${fmtInr(entryPlan.target1)}.`);
+      lines.push(...buildScenarioLines());
       break;
     }
 
     case 'news_events': {
-      lines.push(`Live News Trends & Financial Events for **${symbol}** (${exchange}) @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
-      lines.push(`• **News Sentiment**: **${ne?.sentiment || 'NEUTRAL'}** (${ne?.positiveCount ?? 0} Positive vs ${ne?.negativeCount ?? 0} Negative headlines).`);
+      lines.push(`**Live News & Catalysts — ${symbol}** (${exchange}) @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(`• **Sentiment**: **${ne?.sentiment || 'NEUTRAL'}** (${ne?.positiveCount ?? 0} Positive vs ${ne?.negativeCount ?? 0} Negative headlines).`);
       if (ne?.headlines?.length) {
         for (const h of ne.headlines.slice(0, 4)) {
-          lines.push(`  - [${h.eventType} · ${h.sentiment}] ${h.title} (${h.source})`);
+          lines.push(`  - [${h.eventType} · ${h.sentiment}] ${h.title} (${h.source}${h.publishedAt ? ` · ${h.publishedAt}` : ''})`);
         }
       } else {
-        lines.push(`• No major breaking news or corporate event headlines detected in the latest live feed for ${symbol}.`);
+        lines.push(`• Verified news headlines for ${symbol} are not available right now.`);
       }
       if (fund?.profitGrowth) {
-        lines.push(`• **Latest Earnings Event**: ${fund.profitGrowth.latestPeriod} Profit YoY ${fund.profitGrowth.yoyPct ?? '—'}% (${fund.verdict}).`);
+        lines.push(`• **Latest Earnings (${fund.profitGrowth.latestPeriod})**: Net Profit YoY ${fund.profitGrowth.yoyPct ?? '—'}% (${fund.verdict}) | Upcoming Results: ${fund.upcomingResultsDate || 'not available right now'}.`);
       }
-      lines.push(`• **Live Technical Reaction**: Bias **${entryPlan.bias}**, Trigger ${entryPlan.triggerCondition} SL ₹${fmtInr(entryPlan.stopLoss)}, T1 ₹${fmtInr(entryPlan.target1)}.`);
+      lines.push(...buildScenarioLines());
       break;
     }
 
+    case 'hourly_1h':
     case 'mtf_patterns': {
-      lines.push(`Multi-Timeframe Charts, Candlestick & Chart Patterns for **${symbol}** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
+      lines.push(`**Multi-Timeframe & 1H/Pattern Analysis — ${symbol}** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`);
       const mtfBullet = formatMtfBullet();
       if (mtfBullet) lines.push(mtfBullet);
+      if (multiTimeframe?.timeframes?.hourly?.available) {
+        const h1 = multiTimeframe.timeframes.hourly;
+        lines.push(`• **1-Hour Chart Detail**: Bias **${h1.bias}** | RSI(14) **${h1.rsi14 ?? '—'}** | EMA20 ₹${fmtInr(h1.ema20)} | EMA50 ₹${fmtInr(h1.ema50)} | Supertrend ₹${fmtInr(h1.supertrend)} (${h1.supertrendTrend === 1 ? 'BUY' : 'SELL'}).`);
+      }
       lines.push(...formatPatternsBullets());
       if (formatPatternsBullets().length === 0) {
-        lines.push(`• Pattern Scan: Price is currently consolidating between Swing Low ₹${fmtInr(intradayStructure.lastSwingLow)} and Swing High ₹${fmtInr(intradayStructure.lastSwingHigh)}.`);
+        lines.push(`• Pattern Scan: Price consolidating between Swing Low ₹${fmtInr(intradayStructure.lastSwingLow)} and Swing High ₹${fmtInr(intradayStructure.lastSwingHigh)}.`);
       }
-      lines.push(`• **Actionable Setup (${entryPlan.bias})**: ${entryPlan.triggerCondition} SL ₹${fmtInr(entryPlan.stopLoss)} | T1 ₹${fmtInr(entryPlan.target1)} | T2 ₹${fmtInr(entryPlan.target2)} (${entryPlan.riskReward}).`);
+      lines.push(...buildScenarioLines());
       break;
     }
 
     case 'price_only':
       lines.push(
-        `**${symbol}** (${exchange}) is currently at **₹${fmtInr(spotPrice)}** (${pctStr} today; Day High ₹${fmtInr(
+        `**${symbol}** (${exchange}) is at **₹${fmtInr(spotPrice)}** (${pctStr} today; Open ₹${fmtInr(quote?.ohlc?.open)}, High ₹${fmtInr(
           quote?.ohlc?.high
-        )} / Low ₹${fmtInr(quote?.ohlc?.low)} / Prev Close ₹${fmtInr(quote?.ohlc?.close)}).`
+        )}, Low ₹${fmtInr(quote?.ohlc?.low)}, Prev Close ₹${fmtInr(quote?.ohlc?.close)}).`
       );
-      lines.push(`• Technical Bias: **${entryPlan.bias}** (MTF: ${multiTimeframe?.alignmentLabel || intradayStructure.trend}).`);
+      lines.push(`• Technical Bias: **${entryPlan.bias}** (Daily: ${dailyStructure.trend} · 15m: ${intradayStructure.trend}).`);
+      lines.push(...buildScenarioLines());
       break;
 
     case 'indicators_only':
       lines.push(
-        `Here are the live ${symbol} technical indicators at **₹${fmtInr(spotPrice)}** (${pctStr}):`
+        `**Technical Indicators — ${symbol}** @ **₹${fmtInr(spotPrice)}** (${pctStr}):`
       );
       lines.push(
         `• **RSI(14)**: ${indicators.rsi14 ?? '—'} | **VWAP**: ₹${fmtInr(indicators.vwap)} (${
@@ -625,18 +704,18 @@ export function formatFocusedInstrumentReply({
         })`
       );
       lines.push(
-        `• **Supertrend(10,3)**: ₹${fmtInr(indicators.supertrend)} (**${stLabel}**) | **15m EMA 30**: ₹${fmtInr(
+        `• **Supertrend(10,3)**: ₹${fmtInr(indicators.supertrend)} (**${stLabel}**) | **15m EMA 30/100**: ₹${fmtInr(
           indicators.ema30
-        )} | **MACD**: ${indicators.macd ?? '—'} (Signal ${indicators.macdSignal ?? '—'})`
+        )} / ₹${fmtInr(indicators.ema100)} | **MACD**: ${indicators.macd ?? '—'} (Signal ${indicators.macdSignal ?? '—'}) | **ATR(14)**: ₹${fmtInr(indicators.atr14)}`
       );
       if (formatMtfBullet()) lines.push(formatMtfBullet());
       lines.push(...formatPatternsBullets());
-      lines.push(`• Confluence Verdict: **${entryPlan.bias}** (ATR ₹${fmtInr(indicators.atr14)}).`);
+      lines.push(...buildScenarioLines());
       break;
 
     case 'why_bias':
       lines.push(
-        `${symbol} @ **₹${fmtInr(spotPrice)}** (${pctStr}) currently carries a **${entryPlan.bias}** bias (Quantitative Score: **${entryPlan.score}**) for these exact reasons:`
+        `**${symbol}** @ **₹${fmtInr(spotPrice)}** (${pctStr}) shows a **${entryPlan.bias}** technical bias (Composite Score: **${entryPlan.score}**):`
       );
       lines.push(`• Structure: Daily is **${dailyStructure.trend}** and 15m intraday is **${intradayStructure.trend}** (${intradayStructure.bos}).`);
       if (formatMtfBullet()) lines.push(formatMtfBullet());
@@ -644,47 +723,18 @@ export function formatFocusedInstrumentReply({
       lines.push(
         `• Technicals: Price vs VWAP (₹${fmtInr(indicators.vwap)}), Supertrend **${stLabel}** @ ₹${fmtInr(
           indicators.supertrend
-        )}, 15m RSI **${indicators.rsi14 ?? '—'}**${fund ? ` | Fundamentals: ${fund.verdict}` : ''}${
+        )}, RSI **${indicators.rsi14 ?? '—'}**${fund ? ` | Fundamentals: ${fund.verdict}` : ''}${
           ne ? ` | News: ${ne.sentiment}` : ''
         }.`
       );
       if (niftyBias) {
         lines.push(`• Index Context: Weighted NIFTY Bias is **${niftyBias.dominant}** (${niftyBias.sellPct}% Sell vs ${niftyBias.buyPct}% Buy).`);
       }
-      break;
-
-    case 'buy_sell_advice': {
-      const verdict =
-        entryPlan.bias === 'BULLISH'
-          ? `Technical & multi-timeframe alignment leans **BULLISH** — favoring **BUY** setups (${entryPlan.action}).`
-          : entryPlan.bias === 'BEARISH'
-            ? `Technical & multi-timeframe alignment leans **BEARISH** — **SELL / Short-on-rise** is favored over chasing longs (${entryPlan.action}).`
-            : `Structure is **RANGE-BOUND / WAIT** — wait for a clean breakout confirmation before entering.`;
-      lines.push(`**${symbol}** @ ₹${fmtInr(spotPrice)} (${pctStr}): ${verdict}`);
-      if (formatMtfBullet()) lines.push(formatMtfBullet());
-      lines.push(...formatPatternsBullets());
-      if (fund) {
-        lines.push(`• Fundamentals: **${fund.verdict}** (ROE ${fund.roePct ?? '—'}%, P/E ${fund.peRatio ?? '—'} vs Ind ${fund.industryPe ?? '—'}) · News: **${ne?.sentiment || 'NEUTRAL'}**.`);
-      }
-      lines.push(`• Trigger: ${entryPlan.triggerCondition}`);
-      lines.push(`• Risk Control: Stop Loss **₹${fmtInr(entryPlan.stopLoss)}** | Targets **₹${fmtInr(entryPlan.target1)}** / **₹${fmtInr(entryPlan.target2)}** (${entryPlan.riskReward}).`);
-      break;
-    }
-
-    case 'entry_targets':
-      lines.push(`Trade plan for **${symbol}** (${exchange}) @ **₹${fmtInr(spotPrice)}** — Bias: **${entryPlan.bias}** (${entryPlan.action}):`);
-      lines.push(`• ${entryPlan.triggerCondition}`);
-      lines.push(
-        `• Stop Loss: **₹${fmtInr(entryPlan.stopLoss)}** | Target 1: **₹${fmtInr(entryPlan.target1)}** | Target 2: **₹${fmtInr(
-          entryPlan.target2
-        )}** (R:R **${entryPlan.riskReward}**).`
-      );
-      if (formatMtfBullet()) lines.push(formatMtfBullet());
-      lines.push(`• ${entryPlan.alternatePlan}`);
+      lines.push(...buildScenarioLines());
       break;
 
     case 'levels_only':
-      lines.push(`Key Support, Resistance & Pivot Levels for **${symbol}** @ **₹${fmtInr(spotPrice)}**:`);
+      lines.push(`**Support, Resistance & Pivot Levels — ${symbol}** @ **₹${fmtInr(spotPrice)}**:`);
       if (entryPlan.supports?.length) {
         lines.push(`• Supports: ${entryPlan.supports.slice(0, 4).map((s) => `₹${fmtInr(s.price)} (${s.label})`).join(' · ')}`);
       }
@@ -695,70 +745,108 @@ export function formatFocusedInstrumentReply({
         lines.push(
           `• Pivots (${pivots.referenceDate}): P ₹${fmtInr(pivots.classic.pivot)} | CPR ₹${fmtInr(pivots.cpr.bc)}–₹${fmtInr(
             pivots.cpr.tc
-          )} (${pivots.cpr.regime}) | R1 ₹${fmtInr(pivots.classic.r1)}, S1 ₹${fmtInr(pivots.classic.s1)}.`
+          )} (${pivots.cpr.regime}) | R1 ₹${fmtInr(pivots.classic.r1)}, S1 ₹${fmtInr(pivots.classic.s1)} | Camarilla H3 ₹${fmtInr(pivots.camarilla.h3)}, L3 ₹${fmtInr(pivots.camarilla.l3)}.`
         );
       }
+      lines.push(...buildScenarioLines());
       break;
 
-    default:
-      lines.push(`${symbol} (${exchange}${label && label !== symbol ? ` · ${label}` : ''}) @ ₹${fmtInr(spotPrice)} (${pctStr}) — Bias: ${entryPlan.bias}`);
-      lines.push(`• Market Structure: Daily ${dailyStructure.trend} | 15m ${intradayStructure.trend} (${intradayStructure.bos}).`);
-      if (formatMtfBullet()) lines.push(formatMtfBullet());
-      lines.push(...formatPatternsBullets());
+    default: {
+      // Full 5-Layer Analysis (Quick Take -> Technicals -> Fundamentals -> News -> Scenarios)
+      const mainReason = [
+        intradayStructure.bos !== 'INSIDE SWING RANGE' ? intradayStructure.bos : `15m ${intradayStructure.trend}`,
+        indicators.vwap ? (spotPrice >= indicators.vwap ? 'above VWAP' : 'below VWAP') : null,
+        `Supertrend ${stLabel}`,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      lines.push(`**Layer 1 — Quick Take (${symbol} · ${exchange}${label && label !== symbol ? ` · ${label}` : ''})**:`);
+      lines.push(
+        isHinglish
+          ? `• **Price & Trend**: **₹${fmtInr(spotPrice)}** (${pctStr}) | Daily: **${dailyStructure.trend}** | 15m: **${intradayStructure.trend}**`
+          : `• **Price & Trend**: **₹${fmtInr(spotPrice)}** (${pctStr}) | Daily: **${dailyStructure.trend}** | 15m: **${intradayStructure.trend}**`
+      );
+      lines.push(
+        isHinglish
+          ? `• **Bias & Reason**: **${entryPlan.bias}** bias (${mainReason}). Key levels: Support **₹${fmtInr(s1Level)}**, Resistance **₹${fmtInr(r1Level)}**.`
+          : `• **Bias & Reason**: **${entryPlan.bias}** (${mainReason}). Key Support **₹${fmtInr(s1Level)}** · Key Resistance **₹${fmtInr(r1Level)}**.`
+      );
+
+      lines.push(`**Layer 2 — Technicals**:`);
+      lines.push(
+        `• RSI(14) **${indicators.rsi14 ?? '—'}** | EMA 30/100 **₹${fmtInr(indicators.ema30)} / ₹${fmtInr(indicators.ema100)}** | VWAP **₹${fmtInr(indicators.vwap)}** | Supertrend **₹${fmtInr(indicators.supertrend)}** (${stLabel}) | MACD **${indicators.macd ?? '—'}** | ATR **₹${fmtInr(indicators.atr14)}**${indicators.bollinger ? ` | BB ₹${fmtInr(indicators.bollinger.lower)}–₹${fmtInr(indicators.bollinger.upper)}` : ''}`
+      );
       if (pivots) {
         lines.push(
-          `• Pivots (${pivots.referenceDate}): P ₹${fmtInr(pivots.classic.pivot)} | CPR ₹${fmtInr(pivots.cpr.bc)}–₹${fmtInr(
-            pivots.cpr.tc
-          )} (${pivots.cpr.regime}) | R1 ₹${fmtInr(pivots.classic.r1)}, R2 ₹${fmtInr(pivots.classic.r2)} | S1 ₹${fmtInr(
-            pivots.classic.s1
-          )}, S2 ₹${fmtInr(pivots.classic.s2)}.`
+          `• **Pivots (${pivots.referenceDate})**: P ₹${fmtInr(pivots.classic.pivot)} | CPR ₹${fmtInr(pivots.cpr.bc)}–₹${fmtInr(pivots.cpr.tc)} (${pivots.cpr.regime}) | R1 ₹${fmtInr(pivots.classic.r1)}, R2 ₹${fmtInr(pivots.classic.r2)} | S1 ₹${fmtInr(pivots.classic.s1)}, S2 ₹${fmtInr(pivots.classic.s2)}`
         );
       }
       lines.push(
-        `• Technicals: RSI ${indicators.rsi14 ?? '—'} | VWAP ₹${fmtInr(indicators.vwap)} | Supertrend ₹${fmtInr(
-          indicators.supertrend
-        )} (${stLabel}) | ATR ₹${fmtInr(indicators.atr14)}.`
+        `• **Volume & Delivery**: Day Volume ${quote?.volume ? Number(quote.volume).toLocaleString('en-IN') : 'not available right now'} | NSE Delivery %: **not available right now** (Groww/Yahoo feeds do not expose delivery %)`
       );
-      if (fund) {
+      if (formatMtfBullet()) lines.push(formatMtfBullet());
+      lines.push(...formatPatternsBullets());
+      if (optionChain) {
         lines.push(
-          `• Fundamentals: **${fund.verdict}** (ROE ${fund.roePct ?? '—'}%, P/E ${fund.peRatio ?? '—'} vs Ind ${
-            fund.industryPe ?? '—'
-          }, Profit YoY ${fund.profitGrowth?.yoyPct != null ? `${fund.profitGrowth.yoyPct}%` : '—'}${
-            fund.shareholding ? `, ${fund.shareholding.institutionalTrend}` : ''
-          }).`
+          `• **Option Chain (${optionChain.expiry}${fnoLotSize ? `, Lot ${fnoLotSize}` : ''})**: PCR **${optionChain.pcr}** (${optionChain.oiSentiment}) | Max Pain **₹${fmtInr(optionChain.levels?.maxPain)}** | Put Sup ${optionChain.levels?.support} / Call Res ${optionChain.levels?.resistance}`
         );
       }
-      if (ne?.headlines?.length) {
-        lines.push(`• News & Financial Events (**${ne.sentiment}**): ${ne.headlines.slice(0, 3).map((h) => `[${h.eventType} · ${h.sentiment}] ${h.title}`).join(' | ')}`);
+
+      lines.push(`**Layer 3 — Fundamentals**:`);
+      if (fund) {
+        const w52L = fund.week52Low ?? quote?.week52Low;
+        const w52H = fund.week52High ?? quote?.week52High;
+        lines.push(
+          `• **${fund.verdict}** (${fund.sector}) | Mkt Cap: **${fund.marketCap || 'not available right now'}** | P/E **${fund.peRatio ?? '—'}** vs Sector P/E **${fund.industryPe ?? '—'}** | ROE **${fund.roePct != null ? `${fund.roePct}%` : 'not available right now'}** | ROCE: **${fund.rocePct != null ? `${fund.rocePct}%` : 'not available right now'}** | Debt/Eq **${fund.debtToEquity ?? 'not available right now'}**`
+        );
+        lines.push(
+          `• Growth: Revenue YoY **${fund.revenueGrowth?.yoyPct != null ? `${fund.revenueGrowth.yoyPct}%` : 'not available right now'}** (QoQ ${fund.revenueGrowth?.qoqPct ?? '—'}%), Profit YoY **${fund.profitGrowth?.yoyPct != null ? `${fund.profitGrowth.yoyPct}%` : 'not available right now'}** (QoQ ${fund.profitGrowth?.qoqPct ?? '—'}%) | Div Yield **${fund.dividendYieldPct != null ? `${fund.dividendYieldPct}%` : 'not available right now'}**`
+        );
+        lines.push(
+          `• Holding (${fund.shareholding?.quarter || 'Latest'}): Promoters **${fund.shareholding?.promoterPct ?? '—'}%** (Pledge %: **${fund.promoterPledgePct ?? 'not available right now'}**) | FII/DII: **${fund.shareholding?.institutionalTrend || 'not available right now'}** | 52W Range: **₹${fmtInr(w52L)} – ₹${fmtInr(w52H)}** | Next Results: **${fund.upcomingResultsDate || 'not available right now'}**`
+        );
+      } else {
+        lines.push(`• Fundamental metrics are not available right now for ${symbol} (52W Range: ${quote?.week52Low ? `₹${fmtInr(quote.week52Low)} – ₹${fmtInr(quote.week52High)}` : 'not available right now'}).`);
       }
-      lines.push(
-        `• Entry Plan (${entryPlan.action}): ${entryPlan.triggerCondition} SL ₹${fmtInr(entryPlan.stopLoss)} | T1 ₹${fmtInr(
-          entryPlan.target1
-        )} | T2 ₹${fmtInr(entryPlan.target2)} (${entryPlan.riskReward}).`
-      );
+
+      lines.push(`**Layer 4 — News & Catalysts**:`);
+      if (ne?.headlines?.length) {
+        lines.push(
+          `• Sentiment **${ne.sentiment}**: ${ne.headlines
+            .slice(0, 3)
+            .map((h) => `[${h.eventType} · ${h.sentiment}] ${h.title}${h.publishedAt ? ` (${h.publishedAt})` : ''}`)
+            .join(' | ')}`
+        );
+      } else {
+        lines.push(`• No recent verified news headlines available right now.`);
+      }
+
+      lines.push(...buildScenarioLines());
+      break;
+    }
   }
 
-  if (optionChain && (requestedOption?.optionType || questionFocus === 'full_analysis')) {
-    lines.push(
-      `• Option Chain (${optionChain.expiry}): PCR ${optionChain.pcr} (${optionChain.oiSentiment}) | Total OI ${optionChain.totalOi?.toLocaleString(
-        'en-IN'
-      )} | Max Pain ₹${fmtInr(optionChain.levels?.maxPain)} | Predicted ₹${fmtInr(optionChain.predictedLevel)}.`
-    );
-  }
-  if (entryPlan.optionSetup && (requestedOption?.optionType || questionFocus === 'full_analysis' || questionFocus === 'entry_targets')) {
+  if (entryPlan.optionSetup && (requestedOption?.optionType || questionFocus === 'entry_targets')) {
     const o = entryPlan.optionSetup;
     lines.push(
-      `• Option Contract (${o.contractName}): LTP ₹${fmtInr(o.ltp)} | Strike OI ${o.oi?.toLocaleString(
+      `• **Option Contract Context (${o.contractName})**: LTP ₹${fmtInr(o.ltp)} | Strike OI ${o.oi?.toLocaleString(
         'en-IN'
-      )} | ${o.spotTrigger} | Option Entry ${o.entryZone}, SL ₹${fmtInr(o.stopLoss)}, T1 ₹${fmtInr(o.target1)}, T2 ₹${fmtInr(o.target2)}.`
+      )} | Scenario Trigger: ${o.spotTrigger} (Zone ${o.entryZone}, Reference SL ₹${fmtInr(o.stopLoss)}, Reference Zones ₹${fmtInr(o.target1)} / ₹${fmtInr(o.target2)}).`
     );
   }
+
+  const jargonNote = pickFirstTimeJargonNote(lines.join('\n'), history);
+  if (jargonNote) {
+    lines.push(jargonNote);
+  }
+  lines.push(`_${SEBI_DISCLAIMER}_`);
 
   return lines.join('\n');
 }
 
 /**
- * Formats intelligent Buy / Sell / Intraday equity stock recommendations from live market screening.
+ * Formats intelligent Buy / Sell / Intraday equity screening candidates from live market screening.
  */
 export function buildStockScreenResponse({
   side = 'AUTO',
@@ -775,34 +863,34 @@ export function buildStockScreenResponse({
   if (side === 'BUY') {
     if (marketIsBearish) {
       lines.push(
-        `Heads up: Overall NIFTY Bias is currently **BEARISH / SELL** (${nb.sellPct}% Sell vs ${nb.buyPct}% Buy), so Buy setups are counter-trend unless price holds VWAP & Supertrend support.`
+        `Heads up: Overall NIFTY Bias is currently **BEARISH / SELL** (${nb.sellPct}% Sell vs ${nb.buyPct}% Buy), so bullish setups carry counter-trend risk unless price holds VWAP & Supertrend support.`
       );
     } else {
       lines.push(
-        `Top **BUY Entry** candidates screened from live breadth & 15m technicals (NIFTY Bias: **${nb.dominant}**, ${nb.buyPct}% Buy vs ${nb.sellPct}% Sell):`
+        `Top **Bullish Screen** candidates from live breadth & 15m technicals (NIFTY Bias: **${nb.dominant}**, ${nb.buyPct}% Buy vs ${nb.sellPct}% Sell):`
       );
     }
 
     if (candidates.length > 0) {
-      lines.push('Here are the strongest **BUY** stock setups active right now:');
+      lines.push('Strongest **BULLISH** setups observed right now (conditional scenarios):');
       for (const c of candidates) {
         lines.push(
-          `• **${c.symbol}** @ **₹${fmtInr(c.ltp)}** (${c.pctChange >= 0 ? '+' : ''}${c.pctChange}% · ${c.badge}) | Entry **${c.entryZone}**, SL **₹${fmtInr(c.stopLoss)}**, T1 **₹${fmtInr(c.target1)}**, T2 **₹${fmtInr(c.target2)}**\n  Why: ${c.reason}`
+          `• **${c.symbol}** @ **₹${fmtInr(c.ltp)}** (${c.pctChange >= 0 ? '+' : ''}${c.pctChange}% · ${c.badge}) | Watch Zone **${c.entryZone}**, Invalidation **₹${fmtInr(c.stopLoss)}**, Scenario Levels **₹${fmtInr(c.target1)} / ₹${fmtInr(c.target2)}**\n  Why: ${c.reason}`
         );
       }
     } else {
       lines.push(
         `Right now, **0 NIFTY 50 stocks** satisfy strong confirmed BUY technicals (` +
-          `almost all stocks are trading below Prev Close / VWAP under ${nb.sellPct}% sell pressure). Consider waiting for a VWAP/Supertrend reclaim before forcing long entries.`
+          `almost all stocks are trading below Prev Close / VWAP under ${nb.sellPct}% sell pressure). Consider waiting for a VWAP/Supertrend reclaim before forcing long setups.`
       );
     }
 
     if (gannMatches.length > 0) {
       lines.push(
-        `• **Gann Sq 9 Support-Low BUY Qualifiers (≤ 0.002%)**: ${gannMatches
+        `• **Gann Sq 9 Support-Low Qualifiers (≤ 0.002%)**: ${gannMatches
           .map(
             (g) =>
-              `${g.symbol} @ ₹${fmtInr(g.ltp)} (Matched ${g.matchedLevel?.name}, Entry ₹${fmtInr(g.activeEntry)}, SL ₹${fmtInr(g.activeStopLoss)}, T1 ₹${fmtInr(g.activeTargets?.[0])})`
+              `${g.symbol} @ ₹${fmtInr(g.ltp)} (Matched ${g.matchedLevel?.name}, Level ₹${fmtInr(g.activeEntry)}, Invalidation ₹${fmtInr(g.activeStopLoss)}, L1 ₹${fmtInr(g.activeTargets?.[0])})`
           )
           .join(' · ')}`
       );
@@ -810,39 +898,39 @@ export function buildStockScreenResponse({
   } else if (side === 'SELL') {
     if (marketIsBullish) {
       lines.push(
-        `Heads up: Overall NIFTY Bias is **BULLISH / BUY** (${nb.buyPct}% Buy vs ${nb.sellPct}% Sell), so Short/SELL entries carry counter-trend squeeze risk.`
+        `Heads up: Overall NIFTY Bias is **BULLISH / BUY** (${nb.buyPct}% Buy vs ${nb.sellPct}% Sell), so short setups carry counter-trend squeeze risk.`
       );
     } else {
       lines.push(
-        `Top **SELL / Short Entry** candidates screened from live breadth & 15m technicals (NIFTY Bias: **${nb.dominant}**, ${nb.sellPct}% Sell vs ${nb.buyPct}% Buy):`
+        `Top **Bearish Screen** candidates from live breadth & 15m technicals (NIFTY Bias: **${nb.dominant}**, ${nb.sellPct}% Sell vs ${nb.buyPct}% Buy):`
       );
     }
 
     if (candidates.length > 0) {
       for (const c of candidates) {
         lines.push(
-          `• **${c.symbol}** @ **₹${fmtInr(c.ltp)}** (${c.pctChange >= 0 ? '+' : ''}${c.pctChange}% · ${c.badge}) | Entry **${c.entryZone}**, SL **₹${fmtInr(c.stopLoss)}**, T1 **₹${fmtInr(c.target1)}**, T2 **₹${fmtInr(c.target2)}**\n  Why: ${c.reason}`
+          `• **${c.symbol}** @ **₹${fmtInr(c.ltp)}** (${c.pctChange >= 0 ? '+' : ''}${c.pctChange}% · ${c.badge}) | Watch Zone **${c.entryZone}**, Invalidation **₹${fmtInr(c.stopLoss)}**, Scenario Levels **₹${fmtInr(c.target1)} / ₹${fmtInr(c.target2)}**\n  Why: ${c.reason}`
         );
       }
     }
     if (gannMatches.length > 0) {
       lines.push(
-        `• **Gann Sq 9 Resistance-High SELL Qualifiers (≤ 0.002%)**: ${gannMatches
+        `• **Gann Sq 9 Resistance-High Qualifiers (≤ 0.002%)**: ${gannMatches
           .map(
             (g) =>
-              `${g.symbol} @ ₹${fmtInr(g.ltp)} (Matched ${g.matchedLevel?.name}, Entry ₹${fmtInr(g.activeEntry)}, SL ₹${fmtInr(g.activeStopLoss)}, T1 ₹${fmtInr(g.activeTargets?.[0])})`
+              `${g.symbol} @ ₹${fmtInr(g.ltp)} (Matched ${g.matchedLevel?.name}, Level ₹${fmtInr(g.activeEntry)}, Invalidation ₹${fmtInr(g.activeStopLoss)}, L1 ₹${fmtInr(g.activeTargets?.[0])})`
           )
           .join(' · ')}`
       );
     }
   } else {
     lines.push(
-      `Live Stock Trading Tips analysed across **Weekly, Daily, Hourly & Lower (15m/5m)** charts, **Candlestick/Chart Patterns**, **Fundamentals**, & **News/Events** (NIFTY Bias: **${nb.dominant}** ${nb.sellPct}% Sell vs ${nb.buyPct}% Buy):`
+      `Live Stock Screen analysed across **Weekly, Daily, Hourly & Lower (15m/5m)** charts, **Candlestick/Chart Patterns**, **Fundamentals**, & **News/Events** (NIFTY Bias: **${nb.dominant}** ${nb.sellPct}% Sell vs ${nb.buyPct}% Buy):`
     );
     if (candidates.length > 0) {
       for (const c of candidates) {
         lines.push(
-          `• **${c.symbol}** (**${c.direction}**) @ **₹${fmtInr(c.ltp)}** (${c.pctChange >= 0 ? '+' : ''}${c.pctChange}% · ${c.badge}) | Entry **${c.entryZone}**, SL **₹${fmtInr(c.stopLoss)}**, T1 **₹${fmtInr(c.target1)}**, T2 **₹${fmtInr(c.target2)}**\n  Analysis: ${c.reason}`
+          `• **${c.symbol}** (**${c.direction}**) @ **₹${fmtInr(c.ltp)}** (${c.pctChange >= 0 ? '+' : ''}${c.pctChange}% · ${c.badge}) | Watch Zone **${c.entryZone}**, Invalidation **₹${fmtInr(c.stopLoss)}**, Scenario Levels **₹${fmtInr(c.target1)} / ₹${fmtInr(c.target2)}**\n  Analysis: ${c.reason}`
         );
       }
     } else {
@@ -853,12 +941,14 @@ export function buildStockScreenResponse({
         `• **Gann Sq 9 Qualifiers (≤ 0.002%)**: ${gannMatches
           .map(
             (g) =>
-              `${g.symbol} (${g.direction} @ ₹${fmtInr(g.ltp)}, Entry ₹${fmtInr(g.activeEntry)}, SL ₹${fmtInr(g.activeStopLoss)})`
+              `${g.symbol} (${g.direction} @ ₹${fmtInr(g.ltp)}, Level ₹${fmtInr(g.activeEntry)}, Invalidation ₹${fmtInr(g.activeStopLoss)})`
           )
           .join(' · ')}`
       );
     }
   }
+
+  lines.push(`_${SEBI_DISCLAIMER}_`);
 
   return {
     mode: 'screen_stocks',
