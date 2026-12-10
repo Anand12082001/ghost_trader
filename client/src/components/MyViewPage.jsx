@@ -59,10 +59,28 @@ function trackingStatusStyle(status) {
       Icon: CheckCircle2,
     };
   }
-  if (s === 'STOPLOSS HIT') {
+  if (s === 'TRAIL SL AT COST HIT') {
+    return {
+      cls: 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200',
+      Icon: ShieldCheck,
+    };
+  }
+  if (s === 'STOPLOSS HIT' || s === 'IMMEDIATE EXIT') {
     return {
       cls: 'border-rose-400/50 bg-rose-500/20 text-rose-200',
       Icon: ShieldAlert,
+    };
+  }
+  if (s === 'PENDING ENTRY') {
+    return {
+      cls: 'border-amber-400/50 bg-amber-500/20 text-amber-200',
+      Icon: Clock,
+    };
+  }
+  if (s === 'EXPIRED' || s === 'NOT TRIGGERED' || s === 'EOD CLOSED') {
+    return {
+      cls: 'border-slate-500/50 bg-slate-500/20 text-slate-300',
+      Icon: AlertCircle,
     };
   }
   return {
@@ -71,10 +89,95 @@ function trackingStatusStyle(status) {
   };
 }
 
-function CallTimingStrip({ item }) {
+function formatRemainingWindow(validUntilIso, nowMs) {
+  if (!validUntilIso) return null;
+  const target = Date.parse(validUntilIso);
+  if (!Number.isFinite(target)) return null;
+  const remSec = Math.max(0, Math.floor((target - nowMs) / 1000));
+  if (remSec <= 0) return 'Window Ended';
+  const m = Math.floor(remSec / 60);
+  const s = remSec % 60;
+  return `${m}:${String(s).padStart(2, '0')} left`;
+}
+
+function ClientSizingStrip({ capital, riskPct, item, isFuture = false }) {
+  const cap = Number(capital);
+  const pct = Number(riskPct);
+  const rpu = Number(item?.riskPerUnitInr || 0);
+  const lot = Math.max(1, Number(item?.lotSize || 1));
+  if (!(cap > 0) || !(pct > 0) || !(rpu > 0)) return null;
+  const maxRisk = (cap * pct) / 100;
+  const perLotRisk = rpu * lot;
+  const count = lot > 1 ? Math.floor(maxRisk / perLotRisk) : Math.floor(maxRisk / rpu);
+  const totalRiskInr = lot > 1 ? count * perLotRisk : count * rpu;
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-400/20 bg-blue-500/[0.07] px-3 py-1.5 text-[11px] tabular-nums">
+      <span className="text-slate-300">
+        Est. Risk:{' '}
+        <strong className="text-rose-200">
+          {lot > 1 ? `₹${formatNumber(perLotRisk, 0)} / lot` : `₹${formatNumber(rpu, 2)} / share`}
+        </strong>
+        {isFuture && item?.marginRequiredInr ? (
+          <span className="ml-2 text-slate-400">
+            · Est. Margin <strong className="text-slate-200">{formatINR(item.marginRequiredInr)}</strong>
+          </span>
+        ) : null}
+      </span>
+      <span className="font-bold text-cyan-200">
+        Size ({pct}% of ₹{formatNumber(cap, 0)}):{' '}
+        <strong className="text-white">
+          {count} {lot > 1 ? `lot${count === 1 ? '' : 's'} (${count * lot} qty)` : 'shares'}
+        </strong>{' '}
+        (Risk {formatINR(totalRiskInr)})
+      </span>
+    </div>
+  );
+}
+
+function AdvancedTelemetryExpander({ item }) {
+  const hasTimeline = Array.isArray(item?.statusHistory) && item.statusHistory.length > 0;
+  const factors = item?.scoreSnapshot?.factors;
+  if (!item?.smc?.available && !hasTimeline && !factors) return null;
+  return (
+    <details className="mt-2.5 rounded-xl border border-white/10 bg-[#050919]/80 px-3 py-2 text-[11px]">
+      <summary className="cursor-pointer font-bold text-cyan-300 select-none hover:text-cyan-200">
+        Advanced Details · Score Breakdown, SMC &amp; Timeline
+        {item?.scoreSnapshot?.scoreBucket ? ` (${item.scoreSnapshot.scoreBucket})` : ''}
+      </summary>
+      <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
+        {factors && (
+          <div className="flex flex-wrap gap-1.5 text-[10px] tabular-nums">
+            {Object.entries(factors).map(([k, v]) => (
+              <span key={k} className="rounded bg-white/5 px-2 py-0.5 text-slate-300">
+                {k}: <b className={v >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{v}</b>
+              </span>
+            ))}
+          </div>
+        )}
+        <SmcIndicatorStrip smc={item.smc} />
+        {hasTimeline && (
+          <div className="space-y-1 text-[10px] text-slate-300">
+            {item.statusHistory.slice(-4).map((ev, idx) => (
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <b className="text-cyan-200">{ev.to}</b> · {ev.note}
+                </span>
+                <span className="text-slate-400 tabular-nums">{ev.ist}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function CallTimingStrip({ item, nowMs = Date.now() }) {
   if (!item?.generatedTimeIst && !item?.trackingStatus) return null;
   const stMeta = trackingStatusStyle(item.trackingStatus);
   const StIcon = stMeta.Icon;
+  const countdown =
+    item.trackingStatus === 'PENDING ENTRY' ? formatRemainingWindow(item.validUntil, nowMs) : null;
 
   return (
     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#050919]/95 px-3 py-1.5 text-[11px] tabular-nums">
@@ -83,13 +186,23 @@ function CallTimingStrip({ item }) {
           <Clock className="h-3 w-3" />
           Generated: <b>{item.generatedTimeIst || 'Live'}</b>
         </span>
+        {countdown && (
+          <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+            {countdown}
+          </span>
+        )}
         {item.completedTimeIst && (
           <span className="text-slate-400">
             · Completed: <b className="text-slate-200">{item.completedTimeIst}</b>
           </span>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {item.doNotChaseBeyond != null && (
+          <span className="rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+            Chase Cap: {formatINR(item.doNotChaseBeyond)}
+          </span>
+        )}
         {item.trailedToCost && (
           <span className="rounded-md border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200">
             SL Trailed @ Cost
@@ -191,7 +304,15 @@ export default function MyViewPage({ onSelectSymbol = null }) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const marketOpen = useNseMarketOpen();
   const [intervalMinutes, setIntervalMinutes] = useState(15);
+  const [clientCapital, setClientCapital] = useState(100000);
+  const [clientRiskPct, setClientRiskPct] = useState(1);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTickMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const loadMyView = useCallback(
     async (force = false) => {
@@ -318,7 +439,61 @@ export default function MyViewPage({ onSelectSymbol = null }) {
 
         {/* Live Market Context Strip */}
         {data && (
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <>
+            {(data.staleFeedDetected || data.riskGuardStatus?.paused || data.marketClosed) && (
+              <div className="mt-4 space-y-2">
+                {data.staleFeedDetected && (
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" />
+                    <span>STALE DATA WARNING — Fallback cached candles detected; new Origins 1–3 signals paused.</span>
+                  </div>
+                )}
+                {data.riskGuardStatus?.paused && !data.staleFeedDetected && (
+                  <div className="flex items-center gap-2 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3.5 py-2 text-xs font-bold text-rose-200">
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
+                    <span>{data.riskGuardStatus.reason}</span>
+                  </div>
+                )}
+                {data.marketClosed && (
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-500/40 bg-slate-800/60 px-3.5 py-2 text-xs font-semibold text-slate-300">
+                    <Clock className="h-4 w-4 shrink-0 text-cyan-300" />
+                    <span>NSE/BSE Market Closed — Displaying frozen saved session snapshot.</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-blue-400/20 bg-[#050a1c]/80 px-3.5 py-2 text-xs">
+              <span className="font-bold text-cyan-300">Position Sizing Profile:</span>
+              <label className="inline-flex items-center gap-1.5 text-slate-300">
+                Capital ₹
+                <input
+                  type="number"
+                  min="5000"
+                  step="5000"
+                  value={clientCapital}
+                  onChange={(e) => setClientCapital(Number(e.target.value) || 0)}
+                  className="w-24 rounded-lg border border-white/15 bg-[#040714] px-2 py-1 font-bold text-white"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-300">
+                Risk / Trade %
+                <input
+                  type="number"
+                  min="0.25"
+                  max="5"
+                  step="0.25"
+                  value={clientRiskPct}
+                  onChange={(e) => setClientRiskPct(Number(e.target.value) || 0.5)}
+                  className="w-16 rounded-lg border border-white/15 bg-[#040714] px-2 py-1 font-bold text-white"
+                />
+              </label>
+              <span className="text-[11px] text-slate-400">
+                Self-service quantitative research only · Not investment advice.
+              </span>
+            </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="rounded-xl border border-white/10 bg-[#060c20]/90 p-3.5">
               <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                 Weighted NIFTY Bias
@@ -383,6 +558,7 @@ export default function MyViewPage({ onSelectSymbol = null }) {
               </div>
             </div>
           </div>
+          </>
         )}
       </section>
 
@@ -487,10 +663,23 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       riskReward={item.riskReward}
                     />
 
-                    <CallTimingStrip item={item} />
+                    <CallTimingStrip item={item} nowMs={nowTickMs} />
+
+                    <ClientSizingStrip capital={clientCapital} riskPct={clientRiskPct} item={item} />
+
+                    {item.overlapWarning && (
+                      <div className="mt-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1 text-[10px] font-bold text-amber-200">
+                        {item.overlapWarning}
+                      </div>
+                    )}
 
                     {/* Key Live Indicators Strip */}
                     <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-slate-300">
+                      {item.sector && (
+                        <span className="rounded-md border border-indigo-400/25 bg-indigo-500/10 px-2 py-0.5 font-semibold text-indigo-200">
+                          {item.sector}
+                        </span>
+                      )}
                       <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
                         RSI(14): <b>{item.indicators?.rsi14 ?? '—'}</b>
                       </span>
@@ -521,7 +710,7 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       )}
                     </div>
 
-                    <SmcIndicatorStrip smc={item.smc} />
+                    <AdvancedTelemetryExpander item={item} />
 
                     <ReasonCallout originLabel={item.originLabel} reason={item.reason} />
                   </article>
@@ -591,7 +780,29 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       riskReward={opt.riskReward}
                     />
 
-                    <CallTimingStrip item={opt} />
+                    <CallTimingStrip item={opt} nowMs={nowTickMs} />
+
+                    <ClientSizingStrip capital={clientCapital} riskPct={clientRiskPct} item={opt} />
+
+                    {(opt.expirySchedule || opt.delta != null || opt.dteDays != null) && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] tabular-nums">
+                        {opt.expirySchedule && (
+                          <span className="rounded bg-white/5 px-2 py-0.5 text-slate-300">
+                            {opt.expirySchedule}
+                          </span>
+                        )}
+                        {opt.dteDays != null && (
+                          <span className="rounded bg-cyan-500/10 px-2 py-0.5 font-bold text-cyan-200">
+                            DTE {opt.dteDays}d
+                          </span>
+                        )}
+                        {opt.delta != null && (
+                          <span className="rounded bg-purple-500/15 px-2 py-0.5 font-bold text-purple-200">
+                            Δ {opt.delta}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-slate-300">
                       <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5">
@@ -620,8 +831,13 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                         OI Wall Caution: {opt.oiWallWarning}
                       </div>
                     )}
+                    {opt.expiryDayCaution && (
+                      <div className="mt-2 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-[11px] font-bold text-rose-200">
+                        {opt.expiryDayCaution}
+                      </div>
+                    )}
 
-                    <SmcIndicatorStrip smc={opt.smc} />
+                    <AdvancedTelemetryExpander item={opt} />
 
                     <ReasonCallout
                       originLabel={opt.originLabel}
@@ -697,7 +913,25 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       riskReward={fut.riskReward}
                     />
 
-                    <CallTimingStrip item={fut} />
+                    <CallTimingStrip item={fut} nowMs={nowTickMs} />
+
+                    <ClientSizingStrip capital={clientCapital} riskPct={clientRiskPct} item={fut} isFuture />
+
+                    {(fut.rolloverRequired || fut.overlapWarning) && (
+                      <div className="mt-2 space-y-1">
+                        {fut.rolloverRequired && (
+                          <div className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[10px] font-bold text-amber-200">
+                            Expiry Rollover Notice (DTE {fut.dteDays}d):{' '}
+                            {fut.rolloverContractSymbol ? `Rollover candidate ${fut.rolloverContractSymbol}` : 'Expiry week active'}
+                          </div>
+                        )}
+                        {fut.overlapWarning && (
+                          <div className="rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 py-1 text-[10px] font-bold text-cyan-200">
+                            {fut.overlapWarning}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-slate-300">
                       <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 tabular-nums">
@@ -723,7 +957,7 @@ export default function MyViewPage({ onSelectSymbol = null }) {
                       </span>
                     </div>
 
-                    <SmcIndicatorStrip smc={fut.smc} />
+                    <AdvancedTelemetryExpander item={fut} />
 
                     <ReasonCallout
                       originLabel={fut.originLabel}
@@ -850,6 +1084,10 @@ export default function MyViewPage({ onSelectSymbol = null }) {
               </div>
             )}
           </section>
+
+          <p className="rounded-xl border border-white/10 bg-[#050919]/80 px-4 py-2.5 text-center text-[11px] text-slate-400">
+            Educational and informational quantitative market research only — not investment advice or a guaranteed return. Derivatives carry substantial risk; consult a SEBI-registered adviser.
+          </p>
         </>
       )}
     </div>

@@ -317,6 +317,7 @@ export const api = {
     apiFetch(
       `/api/my-view?force=${force ? 'true' : 'false'}&indicatorInterval=${indicatorInterval}&_=${Date.now()}`
     ),
+  getMyViewAudit: () => apiFetch(`/api/my-view/audit?_=${Date.now()}`),
   getExclusiveNifty: ({
     force = false,
     bandMode = 'ATR',

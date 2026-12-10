@@ -31,6 +31,12 @@ function statusBadgeMeta(status) {
       Icon: CheckCircle2,
     };
   }
+  if (s === 'TRAIL SL AT COST HIT') {
+    return {
+      cls: 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200',
+      Icon: CheckCircle2,
+    };
+  }
   if (s === 'STOPLOSS HIT') {
     return {
       cls: 'border-rose-400/50 bg-rose-500/20 text-rose-200',
@@ -41,6 +47,12 @@ function statusBadgeMeta(status) {
     return {
       cls: 'border-rose-400/70 bg-rose-500/30 text-rose-100',
       Icon: ShieldAlert,
+    };
+  }
+  if (s === 'PENDING ENTRY' || s === 'EXPIRED' || s === 'NOT TRIGGERED' || s === 'EOD CLOSED') {
+    return {
+      cls: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
+      Icon: Clock,
     };
   }
   return {
@@ -71,13 +83,18 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
   const [refreshing, setRefreshing] = useState(false);
   const [confirmMode, setConfirmMode] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [auditInfo, setAuditInfo] = useState(null);
   const [error, setError] = useState('');
 
   const loadReport = useCallback(async ({ date = '', refresh = false } = {}) => {
     try {
       setError('');
-      const res = await api.getTipsReport({ date, refresh });
+      const [res, auditRes] = await Promise.all([
+        api.getTipsReport({ date, refresh }),
+        api.getMyViewAudit().catch(() => null),
+      ]);
       setReport(res);
+      if (auditRes) setAuditInfo(auditRes);
       if (res?.selectedDate) {
         setSelectedDate(res.selectedDate);
       }
@@ -102,6 +119,16 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
     }
   };
 
+  const summary = report?.summary || {
+    totalTips: 0,
+    activeCount: 0,
+    target1HitCount: 0,
+    target2HitCount: 0,
+    targetsCompletedCount: 0,
+    stoplossHitCount: 0,
+    winRatePct: 0,
+    avgPnlPct: 0,
+  };
   const activeDateKey = selectedDate || report?.selectedDate || '';
   const hasDeletableReport =
     summary.totalTips > 0 ||
@@ -211,16 +238,6 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
     URL.revokeObjectURL(url);
   };
 
-  const summary = report?.summary || {
-    totalTips: 0,
-    activeCount: 0,
-    target1HitCount: 0,
-    target2HitCount: 0,
-    targetsCompletedCount: 0,
-    stoplossHitCount: 0,
-    winRatePct: 0,
-    avgPnlPct: 0,
-  };
   const sBadge = sessionBadge(report?.sessionState);
 
   return (
@@ -312,7 +329,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Delete {activeDateKey}
+                  Archive {activeDateKey}
                 </button>
               )
             )}
@@ -326,7 +343,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                     onClick={handleDeleteAll}
                     className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500 disabled:opacity-50"
                   >
-                    {deleting ? 'Clearing...' : 'Confirm Delete All EOD'}
+                    {deleting ? 'Archiving...' : 'Confirm Archive All (Audit Kept)'}
                   </button>
                   <button
                     type="button"
@@ -344,7 +361,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/25 disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Delete All EOD
+                  Archive View (Audit Kept)
                 </button>
               )
             )}
@@ -619,6 +636,56 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
           </div>
         )}
       </section>
+
+      {/* Immutable Audit & Net Score Calibration Summary */}
+      {auditInfo?.calibration && (
+        <section className="glass-panel rounded-2xl border border-blue-400/20 p-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+            <div>
+              <h3 className="text-sm font-black text-white">
+                Append-Only Calibration &amp; Post-Cost Net Ledger (Origins 1–3)
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Preserves all winners, losers &amp; archived dates ({auditInfo.archivedDaysCount || 0} archived days ·{' '}
+                {auditInfo.auditEventsCount || 0} immutable events · Telegram Bot:{' '}
+                <b className={auditInfo.telegramConfigured ? 'text-emerald-300' : 'text-amber-300'}>
+                  {auditInfo.telegramConfigured ? 'Configured' : 'Queued Only (Set TELEGRAM_BOT_TOKEN)'}
+                </b>
+                )
+              </p>
+            </div>
+            <div className="text-right tabular-nums">
+              <div className={`text-sm font-black ${pnlColor(auditInfo.calibration.overall?.netPnlInr)}`}>
+                Net PnL: {formatINR(auditInfo.calibration.overall?.netPnlInr)}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                Max DD {formatINR(auditInfo.calibration.overall?.maxDrawdownInr)} · Friction{' '}
+                {formatINR(auditInfo.calibration.overall?.totalFrictionInr)}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3 tabular-nums">
+            {Object.entries(auditInfo.calibration.byScoreBucket || {}).map(([bucket, m]) => (
+              <div key={bucket} className="rounded-xl border border-white/10 bg-[#050a1b] p-3">
+                <div className="text-[10px] font-bold text-cyan-300">{bucket}</div>
+                <div className="mt-1 text-slate-200">
+                  Closed: <b>{m.closedCount}</b>/{m.totalEmitted} · Realized Win Rate:{' '}
+                  <b className="text-white">{m.realizedWinRatePct != null ? `${m.realizedWinRatePct}%` : 'Pending N'}</b>
+                </div>
+                <div className="mt-0.5 text-[10px] text-slate-400">
+                  Net Expectancy:{' '}
+                  <b className={pnlColor(m.netExpectancyInr)}>
+                    {m.netExpectancyInr != null ? formatINR(m.netExpectancyInr) : '—'}
+                  </b>{' '}
+                  · Fill {m.fillRatePct}%
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2.5 text-[10px] text-slate-400">{auditInfo.calibration.disclaimer}</p>
+        </section>
+      )}
     </div>
   );
 }

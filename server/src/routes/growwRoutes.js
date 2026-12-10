@@ -39,8 +39,14 @@ import {
   deleteAllTipsReports,
   deleteTipsReportByDate,
   getDailyTipsReport,
+  getMyViewAuditAndCalibration,
   readTrackerStore,
 } from '../services/tipsTrackerService.js';
+import {
+  EDUCATIONAL_COMPLIANCE_DISCLAIMER,
+  calculateClientPositionSize,
+  dispatchTelegramText,
+} from '../services/telegramAlertService.js';
 import { getNiftyHedgingSuggestion } from '../services/niftyHedgeService.js';
 import {
   analyzeCustomOptionStrategy,
@@ -1418,6 +1424,53 @@ export function createGrowwRouter({
         oiFile: resolveOiFile(),
       });
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/my-view/audit', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const data = await getMyViewAuditAndCalibration({
+        reportFile: resolveReportFile(),
+      });
+      res.json({
+        ...data,
+        telegramConfigured: Boolean(config.telegram?.enabled),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/my-view/position-size', (req, res) => {
+    const capitalInr = Number(req.body?.capitalInr ?? 100000);
+    const riskPct = Number(req.body?.riskPct ?? 1);
+    const riskPerUnitInr = Number(req.body?.riskPerUnitInr ?? 0);
+    const lotSize = Number(req.body?.lotSize ?? 1);
+    res.json({
+      ...calculateClientPositionSize({ capitalInr, riskPct, riskPerUnitInr, lotSize }),
+      disclaimer: EDUCATIONAL_COMPLIANCE_DISCLAIMER,
+    });
+  });
+
+  router.post('/my-view/telegram/test', guardAdminDelete, async (req, res, next) => {
+    try {
+      const customText = String(req.body?.message || '').trim();
+      const text =
+        customText ||
+        `[Ghost Trader · Test Research Alert]\nTelegram bot webhook verified cleanly.\n\n${EDUCATIONAL_COMPLIANCE_DISCLAIMER}`;
+      const result = await dispatchTelegramText({
+        text,
+        botToken: req.body?.botToken || config.telegram?.botToken,
+        chatId: req.body?.chatId || config.telegram?.chatId,
+        fetchImpl,
+      });
+      res.json({
+        configured: Boolean(config.telegram?.enabled || (req.body?.botToken && req.body?.chatId)),
+        ...result,
+      });
     } catch (err) {
       next(err);
     }

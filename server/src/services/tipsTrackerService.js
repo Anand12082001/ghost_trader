@@ -1,15 +1,38 @@
 import path from 'node:path';
 import { config } from '../config/env.js';
+import { fetchHistoricalCandles } from './growwClient.js';
 import { getIstClock } from './historyService.js';
 import { mongoStore } from './mongoStore.js';
+import {
+  DEFAULT_MY_VIEW_AUDIT_FILE,
+  advanceTipStateWithCandle,
+  appendMyViewAuditEvents,
+  computeMyViewCalibrationReport,
+  createFrozenTipRecord,
+  readMyViewAuditStore,
+  replay1mCandlesOnTip,
+} from './myViewLedgerEngine.js';
 import { DEFAULT_OI_FILE, getIndicesOiPredictions } from './optionChainService.js';
-import { fetchGrowwFnoLiveQuote, fetchPublicBatchOhlc } from './publicMarketFeed.js';
+import {
+  fetchGrowwFnoLiveQuote,
+  fetchPublicBatchOhlc,
+  fetchPublicIntradayCandles,
+} from './publicMarketFeed.js';
 import { appendExclusiveAuditEvent, DEFAULT_EXCLUSIVE_AUDIT_FILE } from './exclusiveOosService.js';
+import {
+  DEFAULT_ALERT_OUTBOX_FILE,
+  queueAndDispatchTipAlerts,
+} from './telegramAlertService.js';
 
 export const DEFAULT_TIPS_REPORT_FILE = path.join(
   path.dirname(config.sheet.dataFile),
   'tips-eod-report.json'
 );
+
+function resolveSiblingFile(reportFile, defaultFile, basename) {
+  if (!reportFile || reportFile === DEFAULT_TIPS_REPORT_FILE) return defaultFile;
+  return path.join(path.dirname(reportFile), basename);
+}
 
 const MAX_STORED_REPORT_DAYS = 30;
 
@@ -349,18 +372,26 @@ export async function readTrackerStore(reportFile = DEFAULT_TIPS_REPORT_FILE) {
   try {
     const parsed = await mongoStore.readJsonWithFallback(reportFile, 'tips-eod-report');
     if (parsed && typeof parsed.days === 'object' && parsed.days !== null) {
-      return parsed;
+      return {
+        days: parsed.days,
+        archivedDays:
+          parsed.archivedDays && typeof parsed.archivedDays === 'object' ? parsed.archivedDays : {},
+      };
     }
   } catch {
     // Initialize fresh ledger if missing or invalid
   }
-  return { days: {} };
+  return { days: {}, archivedDays: {} };
 }
 
 async function writeTrackerStore(reportFile, store) {
   const keys = Object.keys(store.days || {}).sort().reverse();
   if (keys.length > MAX_STORED_REPORT_DAYS) {
+    if (!store.archivedDays) store.archivedDays = {};
     for (const staleKey of keys.slice(MAX_STORED_REPORT_DAYS)) {
+      if (store.days[staleKey]?.items?.length) {
+        store.archivedDays[staleKey] = store.days[staleKey];
+      }
       delete store.days[staleKey];
     }
   }
@@ -411,18 +442,42 @@ function normalizeSectionItems(sections = {}) {
     flat.push({
       callKey: `NIFTY_BIAS_INDICATORS:${item.symbol}:${item.direction}`,
       origin: 'NIFTY_BIAS_INDICATORS',
-      originLabel: 'Origin 1 · Equity Tips (NIFTY Bias + Indicators)',
+      originNumber: 1,
+      originLabel: 'Origin 1 · Equity Tips (NIFTY Bias + 5-Factor Technicals)',
       instrumentType: 'EQUITY',
+      exchange: 'NSE',
       symbol: item.symbol,
       underlying: item.symbol,
+      sector: item.sector || null,
       direction: item.direction,
       ltp: item.ltp,
       entryPrice: resolveTipEntryPrice(item),
+      entryLow: item.entryLow,
+      entryHigh: item.entryHigh,
+      doNotChaseBeyond: item.doNotChaseBeyond,
+      thesisInvalidationLevel: item.thesisInvalidationLevel ?? item.stopLoss,
+      entryTrigger: item.entryTrigger,
       entryZone: item.entryZone,
       stopLoss: item.stopLoss,
       target1: item.target1,
       target2: item.target2,
+      lotSize: 1,
+      scoreSnapshot: item.scoreSnapshot || null,
+      maxHoldMinutes: 180,
+      validMinutes: item.entryTimingStatus === 'WAIT_VWAP_PULLBACK' ? 45 : 30,
       reason: item.reason,
+      uiMeta: {
+        action: item.action,
+        sector: item.sector,
+        conviction: item.conviction,
+        excelSignal: item.excelSignal,
+        relativeVolume: item.relativeVolume,
+        vwapDistAtr: item.vwapDistAtr,
+        entryTimingStatus: item.entryTimingStatus,
+        pullbackTarget: item.pullbackTarget,
+        marketStructure: item.marketStructure,
+        indicators: item.indicators,
+      },
       ref: item,
     });
   }
@@ -431,22 +486,49 @@ function normalizeSectionItems(sections = {}) {
     flat.push({
       callKey: `MARKET_BIAS_OI_LEVELS:${opt.contractName}:${opt.optionType}`,
       origin: 'MARKET_BIAS_OI_LEVELS',
+      originNumber: 2,
       originLabel: 'Origin 2 · Index Options (Market Bias + OI)',
       instrumentType: 'INDEX_OPTION',
+      exchange: opt.symbol === 'SENSEX' ? 'BSE' : 'NSE',
       symbol: opt.contractName,
       underlying: opt.symbol,
       direction: opt.direction,
       strike: opt.strike,
       optionType: opt.optionType,
       expiry: opt.expiry,
-      lotSize: opt.lotSize,
+      lotSize: opt.lotSize || 1,
       ltp: opt.ltp,
       entryPrice: resolveTipEntryPrice(opt),
+      entryLow: opt.entryLow,
+      entryHigh: opt.entryHigh,
+      doNotChaseBeyond: opt.doNotChaseBeyond,
+      thesisInvalidationLevel: opt.thesisInvalidationLevel ?? opt.stopLoss,
       entryZone: opt.entryZone,
       stopLoss: opt.stopLoss,
       target1: opt.target1,
       target2: opt.target2,
+      scoreSnapshot: opt.scoreSnapshot || null,
+      maxHoldMinutes: opt.maxHoldMinutes || 120,
+      validMinutes: 30,
       reason: opt.reason,
+      uiMeta: {
+        label: opt.label,
+        contractName: opt.contractName,
+        alignment: opt.alignment,
+        oiWallWarning: opt.oiWallWarning,
+        wallClearanceAtr: opt.wallClearanceAtr,
+        expirySchedule: opt.expirySchedule,
+        hasWeeklyExpiry: opt.hasWeeklyExpiry,
+        dteDays: opt.dteDays,
+        expiryDayCaution: opt.expiryDayCaution,
+        delta: opt.delta,
+        maxPremiumCap: opt.maxPremiumCap,
+        pcr: opt.pcr,
+        oiSentiment: opt.oiSentiment,
+        predictedLevel: opt.predictedLevel,
+        spotTrigger: opt.spotTrigger,
+        oiWalls: opt.oiWalls,
+      },
       ref: opt,
     });
   }
@@ -455,24 +537,54 @@ function normalizeSectionItems(sections = {}) {
     flat.push({
       callKey: `LIVE_FUTURES_ANALYSIS:${fut.contractSymbol}:${fut.direction}`,
       origin: 'LIVE_FUTURES_ANALYSIS',
+      originNumber: 3,
       originLabel: 'Origin 3 · F&O Futures Contracts',
       instrumentType: fut.instrumentType || 'INDEX_FUTURE',
+      exchange: fut.underlying === 'SENSEX' ? 'BSE' : 'NSE',
       symbol: fut.contractSymbol,
       underlying: fut.underlying,
       direction: fut.direction,
       expiry: fut.expiry,
-      lotSize: fut.lotSize,
+      lotSize: fut.lotSize || 1,
+      marginRequiredInr: fut.marginRequiredInr ?? null,
       ltp: fut.ltp,
       entryPrice: resolveTipEntryPrice(fut),
+      entryLow: fut.entryLow,
+      entryHigh: fut.entryHigh,
+      doNotChaseBeyond: fut.doNotChaseBeyond,
+      thesisInvalidationLevel: fut.thesisInvalidationLevel ?? fut.stopLoss,
       entryZone: fut.entryZone,
       stopLoss: fut.stopLoss,
       target1: fut.target1,
       target2: fut.target2,
+      scoreSnapshot: fut.scoreSnapshot || null,
+      maxHoldMinutes: 180,
+      validMinutes: 35,
       reason: fut.reason,
+      uiMeta: {
+        contractSymbol: fut.contractSymbol,
+        title: fut.title,
+        action: fut.action,
+        dteDays: fut.dteDays,
+        lotSizeSource: fut.lotSizeSource,
+        rolloverRequired: fut.rolloverRequired,
+        rolloverContractSymbol: fut.rolloverContractSymbol,
+        basisPts: fut.basisPts,
+        basisPct: fut.basisPct,
+        annualizedBasisPct: fut.annualizedBasisPct,
+        oiBuildup: fut.oiBuildup,
+        openInterest: fut.openInterest,
+        oiChangePct: fut.oiChangePct,
+        totalBuyQty: fut.totalBuyQty,
+        totalSellQty: fut.totalSellQty,
+        structureTrend: fut.structureTrend,
+        indicators: fut.indicators,
+      },
       ref: fut,
     });
   }
 
+  // Origin 4 (GANN_SQ9_FILTER) left strictly untouched
   for (const gann of sections?.gannRecommendations?.items || []) {
     flat.push({
       callKey: `GANN_SQ9_FILTER:${gann.symbol}:${gann.direction}`,
@@ -497,8 +609,8 @@ function normalizeSectionItems(sections = {}) {
 }
 
 /**
- * Persists newly generated tips with first-seen `generatedAt` timestamp, follows ALL tips generated
- * today against live prices, and annotates each My View item with its persistent timestamps & status.
+ * Persists frozen Origins 1–3 tips & Origin 4 Gann picks with immutable `publishedAt` / `validUntil`,
+ * runs 1-minute candle / live LTP state transitions, records append-only audit events, and queues Telegram alerts.
  */
 export async function recordAndFollowDailyTips({
   sections,
@@ -506,12 +618,15 @@ export async function recordAndFollowDailyTips({
   oiData = null,
   gannData = null,
   futuresByContract = {},
+  accessToken = '',
+  fetchImpl = fetch,
   now = new Date(),
   reportFile = DEFAULT_TIPS_REPORT_FILE,
 }) {
-  const clock = getIstClock(now);
-  const nowIso = now.toISOString();
-  const nowIst = formatIstTimeLabel(now);
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const clock = getIstClock(nowDate);
+  const nowIso = nowDate.toISOString();
+  const nowIst = formatIstTimeLabel(nowDate);
   const store = await readTrackerStore(reportFile);
 
   if (!store.days[clock.dateKey]) {
@@ -530,6 +645,11 @@ export async function recordAndFollowDailyTips({
     dayBucket.niftyBias = biasData.niftyBias;
   }
 
+  const auditFile = resolveSiblingFile(reportFile, DEFAULT_MY_VIEW_AUDIT_FILE, 'my-view-audit-log.json');
+  const outboxFile = resolveSiblingFile(reportFile, DEFAULT_ALERT_OUTBOX_FILE, 'my-view-alert-outbox.json');
+  const auditEvents = [];
+  const alertEvents = [];
+
   const existingByKey = new Map((dayBucket.items || []).map((rec) => [rec.callKey, rec]));
   const lookup = buildLivePriceLookup({ biasData, oiData, gannData, futuresByContract });
   const incoming = normalizeSectionItems(sections);
@@ -541,63 +661,163 @@ export async function recordAndFollowDailyTips({
     let rec = existingByKey.get(tip.callKey);
 
     if (!rec) {
-      rec = {
-        callKey: tip.callKey,
-        origin: tip.origin,
-        originLabel: tip.originLabel,
-        instrumentType: tip.instrumentType,
-        symbol: tip.symbol,
-        underlying: tip.underlying,
-        direction: tip.direction,
-        strike: tip.strike ?? null,
-        optionType: tip.optionType ?? null,
-        expiry: tip.expiry ?? null,
-        lotSize: tip.lotSize ?? null,
-        generatedAt: nowIso,
-        generatedTimeIst: tip.generatedTimeIst || nowIst,
-        candleBatchLabel: tip.candleBatchLabel || tip.underlyingTrigger?.candleBatchLabel || null,
-        initialLtp: round2(tip.ltp),
-        currentLtp: round2(livePrice),
-        entryPrice: tip.entryPrice,
-        entryZone: tip.entryZone,
-        stopLoss: tip.stopLoss != null ? round2(tip.stopLoss) : null,
-        target1: tip.target1 != null ? round2(tip.target1) : null,
-        target2: tip.target2 != null ? round2(tip.target2) : null,
-        status: 'ACTIVE',
-        outcome: 'OPEN',
-        completed: false,
-        target1HitAt: null,
-        target1HitTimeIst: null,
-        target1HitLtp: null,
-        completedAt: null,
-        completedTimeIst: null,
-        completedLtp: null,
-        lastCheckedAt: nowIso,
-        lastCheckedTimeIst: nowIst,
-        peakFavorableMove: 0,
-        peakFavorableLtp: round2(livePrice),
-        pnlPts: 0,
-        pnlPct: 0,
-        reason: tip.reason,
-      };
-      evaluateTipLifecycle(rec, livePrice, now);
+      if (tip.origin === 'GANN_SQ9_FILTER') {
+        rec = {
+          callKey: tip.callKey,
+          origin: tip.origin,
+          originLabel: tip.originLabel,
+          instrumentType: tip.instrumentType,
+          symbol: tip.symbol,
+          underlying: tip.underlying,
+          direction: tip.direction,
+          strike: tip.strike ?? null,
+          optionType: tip.optionType ?? null,
+          expiry: tip.expiry ?? null,
+          lotSize: tip.lotSize ?? null,
+          generatedAt: nowIso,
+          generatedTimeIst: tip.generatedTimeIst || nowIst,
+          candleBatchLabel: tip.candleBatchLabel || tip.underlyingTrigger?.candleBatchLabel || null,
+          initialLtp: round2(tip.ltp),
+          currentLtp: round2(livePrice),
+          entryPrice: tip.entryPrice,
+          entryZone: tip.entryZone,
+          stopLoss: tip.stopLoss != null ? round2(tip.stopLoss) : null,
+          target1: tip.target1 != null ? round2(tip.target1) : null,
+          target2: tip.target2 != null ? round2(tip.target2) : null,
+          status: 'ACTIVE',
+          outcome: 'OPEN',
+          completed: false,
+          target1HitAt: null,
+          target1HitTimeIst: null,
+          target1HitLtp: null,
+          completedAt: null,
+          completedTimeIst: null,
+          completedLtp: null,
+          lastCheckedAt: nowIso,
+          lastCheckedTimeIst: nowIst,
+          peakFavorableMove: 0,
+          peakFavorableLtp: round2(livePrice),
+          pnlPts: 0,
+          pnlPct: 0,
+          reason: tip.reason,
+        };
+        evaluateTipLifecycle(rec, livePrice, nowDate);
+      } else {
+        rec = createFrozenTipRecord({
+          origin: tip.origin,
+          originNumber: tip.originNumber,
+          originLabel: tip.originLabel,
+          symbol: tip.symbol,
+          underlying: tip.underlying,
+          exchange: tip.exchange,
+          instrumentType: tip.instrumentType,
+          sector: tip.sector,
+          direction: tip.direction,
+          currentPrice: livePrice,
+          entryZoneLow: tip.entryLow ?? tip.entryPrice,
+          entryZoneHigh: tip.entryHigh ?? tip.entryPrice,
+          doNotChaseBeyond: tip.doNotChaseBeyond ?? tip.entryPrice,
+          stopLoss: tip.stopLoss,
+          target1: tip.target1,
+          target2: tip.target2,
+          thesisInvalidationLevel: tip.thesisInvalidationLevel ?? tip.stopLoss,
+          lotSize: tip.lotSize || 1,
+          marginRequiredInr: tip.marginRequiredInr ?? null,
+          entryTrigger: tip.entryTrigger || 'PULLBACK_OR_HOLD',
+          scoreSnapshot: tip.scoreSnapshot || {},
+          reason: tip.reason,
+          validMinutes: tip.validMinutes || 35,
+          maxHoldMinutes: tip.maxHoldMinutes || 180,
+          now: nowDate,
+        });
+        rec.callKey = tip.callKey;
+        rec.strike = tip.strike ?? null;
+        rec.optionType = tip.optionType ?? null;
+        rec.expiry = tip.expiry ?? null;
+        rec.uiMeta = tip.uiMeta || {};
+        auditEvents.push({
+          eventType: 'SIGNAL_PUBLISHED',
+          dedupeKey: `PUB:${rec.tipId}`,
+          payload: {
+            tipId: rec.tipId,
+            origin: rec.origin,
+            symbol: rec.symbol,
+            direction: rec.direction,
+            lifecycleState: rec.lifecycleState,
+            entryZone: rec.entryZone,
+            doNotChaseBeyond: rec.doNotChaseBeyond,
+            stopLoss: rec.stopLoss,
+            target1: rec.target1,
+            target2: rec.target2,
+            riskPerLotInr: rec.riskPerLotInr,
+            validUntil: rec.validUntil,
+          },
+        });
+        alertEvents.push({
+          tipId: rec.tipId,
+          origin: rec.origin,
+          originNumber: rec.originNumber,
+          originLabel: rec.originLabel,
+          symbol: rec.symbol,
+          direction: rec.direction,
+          eventType: rec.lifecycleState === 'ENTERED' ? 'TIP_ENTERED' : 'TIP_PENDING_OPEN',
+          price: livePrice,
+          note:
+            rec.lifecycleState === 'ENTERED'
+              ? `Entered inside zone ₹${rec.entryZoneLow}–₹${rec.entryZoneHigh}.`
+              : `Entry window open until ${rec.validUntilIst}; do not chase past ₹${rec.doNotChaseBeyond}.`,
+          entryZoneLow: rec.entryZoneLow,
+          entryZoneHigh: rec.entryZoneHigh,
+          doNotChaseBeyond: rec.doNotChaseBeyond,
+          stopLoss: rec.stopLoss,
+          target1: rec.target1,
+          target2: rec.target2,
+          riskPerUnitInr: rec.riskPerUnitInr,
+          lotSize: rec.lotSize,
+          validUntilIst: rec.validUntilIst,
+        });
+      }
       dayBucket.items.push(rec);
       existingByKey.set(tip.callKey, rec);
+    } else if (rec.frozen && rec.origin !== 'GANN_SQ9_FILTER') {
+      if (tip.uiMeta) rec.uiMeta = { ...(rec.uiMeta || {}), ...tip.uiMeta };
+      const barSec = Math.floor(nowDate.getTime() / 1000);
+      if (livePrice > 0) {
+        const beforeState = rec.lifecycleState;
+        advanceTipStateWithCandle(rec, [barSec, livePrice, livePrice, livePrice, livePrice], {
+          alertOut: alertEvents,
+          nowOverride: nowDate,
+        });
+        if (beforeState !== rec.lifecycleState) {
+          auditEvents.push({
+            eventType: `STATE_${rec.lifecycleState}`,
+            dedupeKey: `STATE:${rec.tipId}:${rec.lifecycleState}`,
+            payload: { tipId: rec.tipId, symbol: rec.symbol, from: beforeState, to: rec.lifecycleState, price: livePrice, pnlPct: rec.pnlPct },
+          });
+        }
+      }
     } else {
-      evaluateTipLifecycle(rec, livePrice, now);
+      evaluateTipLifecycle(rec, livePrice, nowDate);
     }
 
-    // Annotate live My View response item with canonical first-generated time & followed status
+    // Annotate live My View response item with canonical frozen timestamps & state
     tip.ref.callKey = rec.callKey;
+    tip.ref.tipId = rec.tipId || rec.callKey;
+    tip.ref.frozen = Boolean(rec.frozen);
     tip.ref.generatedAt = rec.generatedAt;
     tip.ref.generatedTimeIst = rec.generatedTimeIst;
+    tip.ref.validUntil = rec.validUntil || null;
+    tip.ref.validUntilIst = rec.validUntilIst || null;
+    tip.ref.lifecycleState = rec.lifecycleState || null;
     tip.ref.trackingStatus = rec.status;
+    tip.ref.statusHistory = rec.statusHistory || [];
     tip.ref.target1HitTimeIst = rec.target1HitTimeIst || null;
     tip.ref.completedAt = rec.completedAt || rec.target1HitAt || null;
     tip.ref.completedTimeIst = rec.completedTimeIst || rec.target1HitTimeIst || null;
     tip.ref.trackedPnlPct = rec.pnlPct;
     tip.ref.trailedToCost = Boolean(rec.trailedToCost);
     tip.ref.trailingStopLoss = rec.trailingStopLoss ?? null;
+    tip.ref.entryFillPrice = rec.entryFillPrice ?? null;
   }
 
   // Also follow any earlier calls generated today that are not in the current snapshot,
@@ -623,7 +843,7 @@ export async function recordAndFollowDailyTips({
           rec,
           exitPrice,
           brokenMatch.accurateReason || brokenMatch.reason || 'Kept Gann High/Low broken — exit immediately.',
-          now
+          nowDate
         );
         continue;
       }
@@ -631,7 +851,23 @@ export async function recordAndFollowDailyTips({
     if (seenKeysThisPass.has(rec.callKey)) continue;
     const freshPrice = lookupPriceForRecord(rec, lookup);
     if (freshPrice != null) {
-      evaluateTipLifecycle(rec, freshPrice, now);
+      if (rec.frozen && rec.origin !== 'GANN_SQ9_FILTER') {
+        const beforeState = rec.lifecycleState;
+        const barSec = Math.floor(nowDate.getTime() / 1000);
+        advanceTipStateWithCandle(rec, [barSec, freshPrice, freshPrice, freshPrice, freshPrice], {
+          alertOut: alertEvents,
+          nowOverride: nowDate,
+        });
+        if (beforeState !== rec.lifecycleState) {
+          auditEvents.push({
+            eventType: `STATE_${rec.lifecycleState}`,
+            dedupeKey: `STATE:${rec.tipId}:${rec.lifecycleState}`,
+            payload: { tipId: rec.tipId, symbol: rec.symbol, from: beforeState, to: rec.lifecycleState, price: freshPrice, pnlPct: rec.pnlPct },
+          });
+        }
+      } else {
+        evaluateTipLifecycle(rec, freshPrice, nowDate);
+      }
     }
   }
 
@@ -642,6 +878,12 @@ export async function recordAndFollowDailyTips({
   dayBucket.byOrigin = stats.byOrigin;
 
   await writeTrackerStore(reportFile, store);
+  if (auditEvents.length > 0) {
+    await appendMyViewAuditEvents(auditEvents, { auditFile }).catch(() => {});
+  }
+  if (alertEvents.length > 0) {
+    await queueAndDispatchTipAlerts(alertEvents, { outboxFile, fetchImpl }).catch(() => {});
+  }
   return dayBucket;
 }
 
@@ -883,11 +1125,18 @@ export async function recordAndFollowExclusiveTips({
  */
 async function followUnresolvedTipsOnDate(
   dayBucket,
-  { accessToken = '', oiFile = DEFAULT_OI_FILE, fetchImpl = fetch, now = new Date() }
+  { accessToken = '', oiFile = DEFAULT_OI_FILE, fetchImpl = fetch, now = new Date(), reportFile = DEFAULT_TIPS_REPORT_FILE }
 ) {
   const unresolved = (dayBucket?.items || []).filter((i) => !i.completed);
   if (unresolved.length === 0) return;
 
+  const eqFrozenSymbols = Array.from(
+    new Set(
+      unresolved
+        .filter((i) => i.origin === 'NIFTY_BIAS_INDICATORS' && i.frozen)
+        .map((i) => i.symbol)
+    )
+  );
   const cashSymbols = Array.from(
     new Set(
       unresolved
@@ -902,11 +1151,41 @@ async function followUnresolvedTipsOnDate(
     new Set(unresolved.filter((i) => i.origin === 'LIVE_FUTURES_ANALYSIS').map((i) => i.symbol))
   );
 
-  const [cashSettled, oiSettled, ...futSettled] = await Promise.allSettled([
-    cashSymbols.length > 0 ? fetchPublicBatchOhlc(cashSymbols, fetchImpl) : Promise.resolve([]),
-    needOptions ? getIndicesOiPredictions({ accessToken, force: true, oiFile, fetchImpl }) : Promise.resolve(null),
-    ...futuresSymbols.map((contract) =>
-      fetchGrowwFnoLiveQuote(contract, fetchImpl).then((q) => ({ contract, ltp: q?.ltp ?? null }))
+  const [cashSettled, oiSettled, futSettled, candles1mSettled] = await Promise.all([
+    cashSymbols.length > 0 ? fetchPublicBatchOhlc(cashSymbols, fetchImpl).catch(() => []) : Promise.resolve([]),
+    needOptions ? getIndicesOiPredictions({ accessToken, force: true, oiFile, fetchImpl }).catch(() => null) : Promise.resolve(null),
+    Promise.allSettled(
+      futuresSymbols.map((contract) =>
+        fetchGrowwFnoLiveQuote(contract, fetchImpl).then((q) => ({ contract, ltp: q?.ltp ?? null }))
+      )
+    ),
+    Promise.allSettled(
+      eqFrozenSymbols.map(async (sym) => {
+        if (accessToken) {
+          try {
+            const nowD = new Date();
+            const fromD = new Date(nowD.getTime() - 6 * 3600_000);
+            const fmt = (d) =>
+              `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+                d.getDate()
+              ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+                d.getMinutes()
+              ).padStart(2, '0')}:00`;
+            const gr = await fetchHistoricalCandles(
+              accessToken,
+              { exchange: 'NSE', segment: 'CASH', tradingSymbol: sym, startTime: fmt(fromD), endTime: fmt(nowD), intervalInMinutes: 1 },
+              fetchImpl
+            );
+            if (Array.isArray(gr?.payload?.candles) && gr.payload.candles.length > 0) {
+              return { sym, bars: gr.payload.candles };
+            }
+          } catch {
+            // fallback to public 1m bars
+          }
+        }
+        const pubBars = await fetchPublicIntradayCandles(sym, fetchImpl, 'NSE', 4000).catch(() => []);
+        return { sym, bars: pubBars };
+      })
     ),
   ]);
 
@@ -917,16 +1196,52 @@ async function followUnresolvedTipsOnDate(
     }
   }
 
+  const bars1mBySym = new Map();
+  for (const res of candles1mSettled) {
+    if (res.status === 'fulfilled' && res.value?.sym && Array.isArray(res.value.bars) && res.value.bars.length > 0) {
+      bars1mBySym.set(res.value.sym, res.value.bars);
+    }
+  }
+
   const lookup = buildLivePriceLookup({
-    biasData: { stocks: cashSettled.status === 'fulfilled' ? cashSettled.value : [] },
-    oiData: oiSettled.status === 'fulfilled' ? oiSettled.value : null,
+    biasData: { stocks: cashSettled || [] },
+    oiData: oiSettled,
     futuresByContract,
   });
 
+  const auditFile = resolveSiblingFile(reportFile, DEFAULT_MY_VIEW_AUDIT_FILE, 'my-view-audit-log.json');
+  const outboxFile = resolveSiblingFile(reportFile, DEFAULT_ALERT_OUTBOX_FILE, 'my-view-alert-outbox.json');
+  const alertEvents = [];
+  const auditEvents = [];
+
   for (const rec of dayBucket.items) {
-    const freshPrice = lookupPriceForRecord(rec, lookup);
-    if (freshPrice != null) {
-      evaluateTipLifecycle(rec, freshPrice, now);
+    if (rec.frozen && rec.origin !== 'GANN_SQ9_FILTER') {
+      const beforeState = rec.lifecycleState;
+      const bars1m = bars1mBySym.get(rec.symbol);
+      if (bars1m?.length > 0 && Number(bars1m.at(-1)?.[0] || 0) * 1000 >= Date.parse(rec.publishedAt || 0)) {
+        replay1mCandlesOnTip(rec, bars1m, { alertOut: alertEvents });
+      } else {
+        const freshPrice = lookupPriceForRecord(rec, lookup);
+        if (freshPrice != null) {
+          const barSec = Math.floor((now instanceof Date ? now : new Date(now)).getTime() / 1000);
+          advanceTipStateWithCandle(rec, [barSec, freshPrice, freshPrice, freshPrice, freshPrice], {
+            alertOut: alertEvents,
+            nowOverride: now instanceof Date ? now : new Date(now),
+          });
+        }
+      }
+      if (beforeState !== rec.lifecycleState) {
+        auditEvents.push({
+          eventType: `STATE_${rec.lifecycleState}`,
+          dedupeKey: `STATE:${rec.tipId}:${rec.lifecycleState}`,
+          payload: { tipId: rec.tipId, symbol: rec.symbol, from: beforeState, to: rec.lifecycleState, price: rec.exitPrice || rec.currentLtp, pnlPct: rec.pnlPct },
+        });
+      }
+    } else {
+      const freshPrice = lookupPriceForRecord(rec, lookup);
+      if (freshPrice != null) {
+        evaluateTipLifecycle(rec, freshPrice, now);
+      }
     }
   }
 
@@ -936,6 +1251,13 @@ async function followUnresolvedTipsOnDate(
   const stats = buildDayReportSummary(dayBucket.items);
   dayBucket.summary = stats.summary;
   dayBucket.byOrigin = stats.byOrigin;
+
+  if (auditEvents.length > 0) {
+    await appendMyViewAuditEvents(auditEvents, { auditFile }).catch(() => {});
+  }
+  if (alertEvents.length > 0) {
+    await queueAndDispatchTipAlerts(alertEvents, { outboxFile, fetchImpl }).catch(() => {});
+  }
 }
 
 /**
@@ -971,7 +1293,7 @@ export async function getDailyTipsReport({
   };
 
   if (refresh && dayBucket.items?.length > 0 && selectedDate === clock.dateKey) {
-    await followUnresolvedTipsOnDate(dayBucket, { accessToken, oiFile, fetchImpl, now });
+    await followUnresolvedTipsOnDate(dayBucket, { accessToken, oiFile, fetchImpl, now, reportFile });
     await writeTrackerStore(reportFile, store);
   }
 
@@ -981,21 +1303,33 @@ export async function getDailyTipsReport({
 
   const stats = buildDayReportSummary(dayBucket.items || []);
 
+  // Compute net calibration metrics across ALL active + archived days so real losers are always reflected
+  const allCombinedItems = [
+    ...Object.values(store.days || {}).flatMap((d) => d?.items || []),
+    ...Object.values(store.archivedDays || {}).flatMap((d) => d?.items || []),
+  ];
+  const calibration = computeMyViewCalibrationReport(allCombinedItems);
+
   return {
     selectedDate,
     availableDates: availableDates.length > 0 ? availableDates : [selectedDate],
+    archivedDateCount: Object.keys(store.archivedDays || {}).length,
     sessionState,
     updatedAt: dayBucket.updatedAt,
     updatedTimeIst: dayBucket.updatedTimeIst,
     niftyBias: dayBucket.niftyBias,
     summary: stats.summary,
     byOrigin: stats.byOrigin,
+    calibration,
     items: [...(dayBucket.items || [])].sort(
       (a, b) => new Date(a.generatedAt).getTime() - new Date(b.generatedAt).getTime()
     ),
   };
 }
 
+/**
+ * Non-destructive Archive Cursor for single date (preserves full records in `archivedDays` + append-only audit log!).
+ */
 export async function deleteTipsReportByDate(
   dateKey,
   { reportFile = DEFAULT_TIPS_REPORT_FILE, oiFile = DEFAULT_OI_FILE, now = new Date() } = {}
@@ -1003,8 +1337,25 @@ export async function deleteTipsReportByDate(
   const cleanDate = String(dateKey || '').trim();
   const store = await readTrackerStore(reportFile);
   if (cleanDate && store.days && Object.prototype.hasOwnProperty.call(store.days, cleanDate)) {
+    if (!store.archivedDays) store.archivedDays = {};
+    store.archivedDays[cleanDate] = store.days[cleanDate];
     delete store.days[cleanDate];
     await writeTrackerStore(reportFile, store);
+
+    const auditFile = resolveSiblingFile(reportFile, DEFAULT_MY_VIEW_AUDIT_FILE, 'my-view-audit-log.json');
+    await appendMyViewAuditEvents(
+      [
+        {
+          eventType: 'REPORT_DATE_ARCHIVED',
+          actor: 'admin',
+          payload: {
+            archivedDate: cleanDate,
+            preservedItemsCount: store.archivedDays[cleanDate]?.items?.length || 0,
+          },
+        },
+      ],
+      { auditFile }
+    ).catch(() => {});
   }
   const report = await getDailyTipsReport({
     refresh: false,
@@ -1015,16 +1366,43 @@ export async function deleteTipsReportByDate(
   return {
     ok: true,
     deletedDate: cleanDate,
+    archivedToImmutableLog: true,
     report,
   };
 }
 
+/**
+ * Non-destructive Archive All View (moves days into `archivedDays` & logs to append-only audit store; never deletes history permanently).
+ */
 export async function deleteAllTipsReports({
   reportFile = DEFAULT_TIPS_REPORT_FILE,
   oiFile = DEFAULT_OI_FILE,
   now = new Date(),
 } = {}) {
-  await writeTrackerStore(reportFile, { days: {} });
+  const store = await readTrackerStore(reportFile);
+  const archivedDates = Object.keys(store.days || {});
+  if (!store.archivedDays) store.archivedDays = {};
+  for (const dk of archivedDates) {
+    store.archivedDays[dk] = store.days[dk];
+  }
+  store.days = {};
+  await writeTrackerStore(reportFile, store);
+
+  const auditFile = resolveSiblingFile(reportFile, DEFAULT_MY_VIEW_AUDIT_FILE, 'my-view-audit-log.json');
+  await appendMyViewAuditEvents(
+    [
+      {
+        eventType: 'REPORT_ALL_DATES_ARCHIVED',
+        actor: 'admin',
+        payload: {
+          archivedDates,
+          totalArchivedDaysCount: Object.keys(store.archivedDays).length,
+        },
+      },
+    ],
+    { auditFile }
+  ).catch(() => {});
+
   const report = await getDailyTipsReport({
     refresh: false,
     oiFile,
@@ -1033,7 +1411,34 @@ export async function deleteAllTipsReports({
   });
   return {
     ok: true,
+    archivedToImmutableLog: true,
     report,
+  };
+}
+
+export async function getMyViewAuditAndCalibration({
+  reportFile = DEFAULT_TIPS_REPORT_FILE,
+} = {}) {
+  const store = await readTrackerStore(reportFile);
+  const auditFile = resolveSiblingFile(reportFile, DEFAULT_MY_VIEW_AUDIT_FILE, 'my-view-audit-log.json');
+  const outboxFile = resolveSiblingFile(reportFile, DEFAULT_ALERT_OUTBOX_FILE, 'my-view-alert-outbox.json');
+  const [auditStore, outboxStore] = await Promise.all([
+    readMyViewAuditStore(auditFile),
+    import('./telegramAlertService.js').then((m) => m.readAlertOutbox({ outboxFile })),
+  ]);
+
+  const allCombinedItems = [
+    ...Object.values(store.days || {}).flatMap((d) => d?.items || []),
+    ...Object.values(store.archivedDays || {}).flatMap((d) => d?.items || []),
+  ];
+  return {
+    auditEventsCount: auditStore.events.length,
+    auditEvents: [...auditStore.events].reverse().slice(0, 200),
+    activeDaysCount: Object.keys(store.days || {}).length,
+    archivedDaysCount: Object.keys(store.archivedDays || {}).length,
+    calibration: computeMyViewCalibrationReport(allCombinedItems),
+    alertOutboxCount: outboxStore.items.length,
+    recentAlerts: [...outboxStore.items].reverse().slice(0, 100),
   };
 }
 

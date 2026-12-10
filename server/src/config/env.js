@@ -123,5 +123,17 @@ export const config = {
     brevoApiKey: (process.env.BREVO_API_KEY || '').trim(),
     resendApiKey: (process.env.RESEND_API_KEY || '').trim(),
   },
+  telegram: {
+    botToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
+    chatId: (process.env.TELEGRAM_CHAT_ID || '').trim(),
+    enabled: Boolean(
+      (process.env.TELEGRAM_BOT_TOKEN || '').trim() &&
+        (process.env.TELEGRAM_CHAT_ID || '').trim()
+    ),
+  },
+  myView: {
+    dailyMaxLossInr: Number(process.env.MYVIEW_DAILY_MAX_LOSS_INR ?? -10000),
+    eventDatesCsv: (process.env.MYVIEW_EVENT_DATES || '').trim(),
+  },
 };
 
