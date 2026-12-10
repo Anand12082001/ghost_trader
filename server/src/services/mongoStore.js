@@ -28,7 +28,7 @@ export function docKeyFromFile(filePath) {
 }
 
 export function createMongoStore({
-  uri = process.env.NODE_TEST_CONTEXT ? '' : config.mongoUri,
+  uri = process.env.NODE_TEST_CONTEXT || process.env.JEST_WORKER_ID ? '' : config.mongoUri,
   dbName = config.mongoDbName || 'ghost_trader',
   dataDir = config.dataDir,
 } = {}) {

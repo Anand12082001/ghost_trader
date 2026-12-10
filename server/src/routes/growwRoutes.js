@@ -443,6 +443,8 @@ export function createGrowwRouter({
     res.json({
       ok: true,
       service: 'ghost-trader-api',
+      release: 'myview-v2',
+      ...(process.env.RENDER_GIT_COMMIT ? { gitCommit: process.env.RENDER_GIT_COMMIT } : {}),
       timestamp: new Date().toISOString(),
       connected: Boolean(store.getAccessToken()),
       mongo,
