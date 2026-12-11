@@ -1,8 +1,8 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
 import { fetchGrowwOptionChain } from './growwClient.js';
 import { isNseMarketOpen } from './historyService.js';
+import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import { fetchPublicTick } from './publicMarketFeed.js';
 
 export const DEFAULT_OI_FILE = path.join(
@@ -834,7 +834,7 @@ export async function getIndicesOiPredictions({
   // After market close, serve the last saved OI snapshot unless user manually forces sync
   if (!force && !marketOpen) {
     try {
-      const saved = JSON.parse(await fs.readFile(oiFile, 'utf8'));
+      const saved = await mongoStore.readJsonWithFallback(oiFile, docKeyFromFile(oiFile));
       if (saved?.indices?.length) {
         return { ...saved, marketClosed: true, cachedSnapshot: true };
       }
@@ -851,8 +851,7 @@ export async function getIndicesOiPredictions({
 
   if (indices.length === 0) {
     try {
-      const savedRaw = await fs.readFile(oiFile, 'utf8');
-      const saved = JSON.parse(savedRaw);
+      const saved = await mongoStore.readJsonWithFallback(oiFile, docKeyFromFile(oiFile));
       if (saved?.indices?.length) {
         return { ...saved, staleFallback: true };
       }
@@ -868,8 +867,11 @@ export async function getIndicesOiPredictions({
     indices,
   };
 
-  await fs.mkdir(path.dirname(oiFile), { recursive: true });
-  await fs.writeFile(oiFile, JSON.stringify(payload, null, 2), 'utf8');
+  try {
+    await mongoStore.writeJsonAndSync(oiFile, payload, docKeyFromFile(oiFile));
+  } catch {
+    // Non-fatal snapshot cache write failure
+  }
 
   if (allowCache) {
     lastOiCache = { key: cacheKey, timestamp: Date.now(), payload };

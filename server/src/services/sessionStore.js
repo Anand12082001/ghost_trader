@@ -67,6 +67,37 @@ export function createSessionStore(initial = config.initialAuth) {
       state.lastError = null;
     },
 
+    exportSession() {
+      return {
+        mode: state.mode,
+        apiKey: state.apiKey,
+        apiSecret: state.apiSecret,
+        directAccessToken: state.directAccessToken,
+        accessToken: state.sessionToken,
+        sessionMeta: state.sessionMeta,
+      };
+    },
+
+    hydrateSession(saved = null) {
+      if (!saved || typeof saved !== 'object') return false;
+      const savedToken = String(saved.accessToken || '').trim();
+      if (!savedToken) return false;
+      state.mode = saved.mode || state.mode || 'totp';
+      if (saved.apiKey) state.apiKey = String(saved.apiKey).trim();
+      if (saved.apiSecret) state.apiSecret = String(saved.apiSecret).trim();
+      if (saved.directAccessToken) state.directAccessToken = String(saved.directAccessToken).trim();
+      state.sessionToken = savedToken;
+      state.sessionMeta = saved.sessionMeta || state.sessionMeta || {
+        tokenRefId: null,
+        sessionName: 'Persisted MONEY Session',
+        expiry: null,
+        isActive: true,
+        connectedAt: new Date().toISOString(),
+      };
+      state.lastError = null;
+      return true;
+    },
+
     getPublicStatus() {
       const diag = diagnoseCredentials({
         mode: state.mode,

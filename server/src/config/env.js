@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -8,9 +9,23 @@ const serverRoot = path.resolve(__dirname, '../..');
 
 dotenv.config({ path: path.join(serverRoot, '.env') });
 
+const isVercelRuntime = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION
+);
+
+// Vercel's /var/task bundle is read-only; default local cache files to writable /tmp while MongoDB stores durable state
 const dataDir = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
-  : path.join(serverRoot, 'data');
+  : isVercelRuntime
+    ? path.join(os.tmpdir(), 'ghost-trader-data')
+    : path.join(serverRoot, 'data');
+
+export function normalizeOriginUrl(raw = '') {
+  const val = String(raw || '').trim().replace(/\/+$/, '');
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  return `https://${val}`;
+}
 
 export function parseAllowedOrigins(rawOrigin = 'http://localhost:5173', extraOrigins = []) {
   const combined = [
@@ -61,6 +76,17 @@ export function isOriginAllowed(origin, allowedOrigins = []) {
       return true;
     }
 
+    // Allow Vercel preview deployment URLs belonging to the same configured *.vercel.app project
+    if (allowedHost.endsWith('.vercel.app')) {
+      const projectPrefix = allowedHost.replace(/\.vercel\.app$/i, '');
+      if (
+        reqHost === allowedHost ||
+        (reqHost.endsWith('.vercel.app') && reqHost.startsWith(`${projectPrefix}-`))
+      ) {
+        return true;
+      }
+    }
+
     // Allow localhost / 127.0.0.1 interchangeably across dev ports when a local origin is configured
     if (
       (allowedHost === 'localhost' || allowedHost === '127.0.0.1') &&
@@ -74,7 +100,13 @@ export function isOriginAllowed(origin, allowedOrigins = []) {
 }
 
 const rawClientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
-const clientOrigins = parseAllowedOrigins(rawClientOrigin, [process.env.RENDER_EXTERNAL_URL]);
+const clientOrigins = parseAllowedOrigins(rawClientOrigin, [
+  process.env.CORS_ALLOWED_ORIGINS || '',
+  process.env.RENDER_EXTERNAL_URL || '',
+  normalizeOriginUrl(process.env.VERCEL_URL),
+  normalizeOriginUrl(process.env.VERCEL_BRANCH_URL),
+  normalizeOriginUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL),
+]);
 
 export const config = {
   isProd: process.env.NODE_ENV === 'production',
@@ -82,6 +114,13 @@ export const config = {
   clientOrigin: clientOrigins[0] || 'http://localhost:5173',
   clientOrigins,
   dataDir,
+  vercel: {
+    isVercel: isVercelRuntime,
+    url: normalizeOriginUrl(process.env.VERCEL_URL),
+    branchUrl: normalizeOriginUrl(process.env.VERCEL_BRANCH_URL),
+    productionUrl: normalizeOriginUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL),
+    cronSecret: (process.env.CRON_SECRET || '').trim(),
+  },
   growwBaseUrl: process.env.GROWW_BASE_URL || 'https://api.groww.in/v1',
   growwApiVersion: process.env.GROWW_API_VERSION || '1.0',
   mongoUri: (process.env.MONGO_URI || process.env.MONGODB_URI || '').trim(),

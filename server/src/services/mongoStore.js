@@ -231,18 +231,30 @@ export function createMongoStore({
   }
 
   async function writeJsonAndSync(filePath, data, docKey = docKeyFromFile(filePath)) {
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    const canSyncMongo = isConfigured() && isDefaultStoragePath(filePath, dataDir);
+    let mongoSaved = false;
+
+    if (canSyncMongo) {
+      try {
+        await writeStateDoc(docKey, data);
+        mongoSaved = true;
+      } catch (err) {
+        console.warn(`[Ghost Trader MongoDB] write sync fallback (${docKey}):`, err.message);
+      }
+    }
+
     // Store large multi-hundred-KB Gann payloads compactly so disk & serialization stay lean
     const serialized = String(docKey || '').startsWith('gann-')
       ? JSON.stringify(data)
       : JSON.stringify(data, null, 2);
-    await fs.writeFile(filePath, serialized, 'utf8');
 
-    if (isConfigured() && isDefaultStoragePath(filePath, dataDir)) {
-      try {
-        await writeStateDoc(docKey, data);
-      } catch (err) {
-        console.warn(`[Ghost Trader MongoDB] write sync fallback (${docKey}):`, err.message);
+    try {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, serialized, 'utf8');
+    } catch (diskErr) {
+      // On read-only serverless environments, durable persistence already succeeded in MongoDB
+      if (!mongoSaved) {
+        throw diskErr;
       }
     }
   }

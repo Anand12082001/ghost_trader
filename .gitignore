@@ -13,6 +13,7 @@ server/.env
 client/dist/
 server/dist/
 .netlify/
+.vercel/
 
 # Logs
 *.log

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Ghost Trader - MONEY Trading API Dashboard (Node/Express + React + Tailwind CSS)",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "install:all": "npm install --include=dev && npm --prefix server install && npm --prefix client install --include=dev",

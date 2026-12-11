@@ -152,6 +152,17 @@ export function createGrowwRouter({
     }
   });
 
+  function isCronAuthorized(req) {
+    const cronSecret = String(process.env.CRON_SECRET || config.vercel?.cronSecret || '').trim();
+    const authHeader = String(req?.headers?.authorization || '');
+    if (cronSecret) {
+      return authHeader === `Bearer ${cronSecret}`;
+    }
+    if (req.clientUser?.role === 'admin') return true;
+    const ua = String(req?.headers?.['user-agent'] || '');
+    return ua.startsWith('vercel-cron/') || !enforceClientAuth;
+  }
+
   if (enforceClientAuth) {
     router.use((req, res, next) => {
       const p = req.path;
@@ -160,6 +171,7 @@ export function createGrowwRouter({
         p === '/auth/status' ||
         p.startsWith('/client-auth/') ||
         p.startsWith('/account-opening/') ||
+        (req.method === 'GET' && p === '/cron/tick' && isCronAuthorized(req)) ||
         (req.method === 'GET' && (p === '/groww/watchlist' || p === '/bias'));
 
       if (isPublic || req.clientUser) {
@@ -440,11 +452,13 @@ export function createGrowwRouter({
       ? await mongoStore.verifyConnection()
       : mongoStore.getCachedStatus();
     const gann = gannScheduler ? await gannScheduler.getStatus().catch(() => null) : null;
+    const gitCommit = process.env.VERCEL_GIT_COMMIT_SHA || process.env.RENDER_GIT_COMMIT || '';
     res.json({
       ok: true,
       service: 'ghost-trader-api',
+      platform: config.vercel?.isVercel ? 'vercel' : process.env.RENDER ? 'render' : 'node',
       release: 'myview-v2',
-      ...(process.env.RENDER_GIT_COMMIT ? { gitCommit: process.env.RENDER_GIT_COMMIT } : {}),
+      ...(gitCommit ? { gitCommit } : {}),
       timestamp: new Date().toISOString(),
       connected: Boolean(store.getAccessToken()),
       mongo,
@@ -499,6 +513,10 @@ export function createGrowwRouter({
         sessionMeta: session,
       });
 
+      if (mongoStore.isConfigured() && typeof store.exportSession === 'function') {
+        mongoStore.writeStateDoc('groww_active_session', store.exportSession()).catch(() => {});
+      }
+
       res.json({
         ok: true,
         message: 'Connected to MONEY Trade API successfully.',
@@ -512,6 +530,9 @@ export function createGrowwRouter({
 
   router.post('/auth/disconnect', (_req, res) => {
     store.clearSession();
+    if (mongoStore.isConfigured()) {
+      mongoStore.writeStateDoc('groww_active_session', null).catch(() => {});
+    }
     res.json({
       ok: true,
       message: 'Disconnected active MONEY session.',
@@ -1503,6 +1524,89 @@ export function createGrowwRouter({
         fetchImpl,
       });
       return res.json(result);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get('/cron/tick', async (req, res, next) => {
+    try {
+      if (!isCronAuthorized(req)) {
+        return res.status(401).json({
+          status: 'ERROR',
+          code: 'CRON_UNAUTHORIZED',
+          message: 'Valid CRON_SECRET bearer token or admin session is required.',
+        });
+      }
+
+      const clock = getIstClock();
+      if (!clock.isWeekday && req.query.force !== 'true') {
+        return res.json({
+          ok: true,
+          skipped: true,
+          reason: 'Non-trading day (weekend IST). Pass ?force=true to run manually.',
+          dateKey: clock.dateKey,
+        });
+      }
+
+      const token = store.getAccessToken();
+      const pastEodTime = clock.hour > 15 || (clock.hour === 15 && clock.minute >= 35);
+      const captureMode = pastEodTime ? 'auto_eod' : 'auto_live';
+      const historyFilePath = resolveHistoryFile();
+      const reportFilePath = resolveReportFile();
+      const oiFilePath = resolveOiFile();
+      const exclusiveFilePath = resolveExclusiveNiftyFile();
+      const indexGannFile = sheetOptions.dataFile
+        ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-index-options.json')
+        : DEFAULT_GANN_INDEX_FILE;
+      const indexGannStateFile = sheetOptions.dataFile
+        ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-index-state.json')
+        : DEFAULT_GANN_INDEX_STATE_FILE;
+
+      const jobs = await Promise.allSettled([
+        getBuySellBias({ refresh: true, force: true, accessToken: token, fetchImpl, ...sheetOptions }).then((bias) =>
+          upsertDailyHistory(bias, {
+            historyFile: historyFilePath,
+            dateKey: clock.dateKey,
+            captureMode,
+          })
+        ),
+        scanIndexOptionsGannEntries({
+          force: true,
+          gannFile: indexGannFile,
+          gannStateFile: indexGannStateFile,
+          fetchImpl,
+          isMarketOpenFn: isNseMarketOpen,
+        }),
+        getExclusiveNiftySnapshot({
+          force: true,
+          accessToken: token,
+          dataFile: exclusiveFilePath,
+          fetchImpl,
+        }),
+        getDailyTipsReport({
+          refresh: true,
+          accessToken: token,
+          oiFile: oiFilePath,
+          reportFile: reportFilePath,
+          fetchImpl,
+        }),
+      ]);
+
+      return res.json({
+        ok: true,
+        dateKey: clock.dateKey,
+        captureMode,
+        tasks: {
+          biasHistory: jobs[0].status,
+          indexGann: jobs[1].status,
+          exclusiveNifty: jobs[2].status,
+          tipsReport: jobs[3].status,
+        },
+        errors: jobs
+          .map((job, idx) => (job.status === 'rejected' ? `#${idx}: ${job.reason?.message || 'failed'}` : null))
+          .filter(Boolean),
+      });
     } catch (err) {
       return next(err);
     }

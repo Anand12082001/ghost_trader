@@ -469,15 +469,14 @@ export function createClientAuthService({
   }
 
   async function writeStore(state) {
-    await fs.mkdir(path.dirname(dataFile), { recursive: true });
     const cleanState = {
       ...state,
       pendingOtps: (state.pendingOtps || []).filter(
         (item) => Number(item.expiresAtMs) > Date.now()
       ),
     };
-    await fs.writeFile(dataFile, JSON.stringify(cleanState, null, 2), 'utf8');
 
+    let mongoSaved = false;
     if (canUseMongo) {
       try {
         await Promise.all([
@@ -489,8 +488,18 @@ export function createClientAuthService({
             updatedAt: new Date().toISOString(),
           }),
         ]);
+        mongoSaved = true;
       } catch (err) {
         console.warn('[Ghost Trader MongoDB] clientAuth write fallback:', err.message);
+      }
+    }
+
+    try {
+      await fs.mkdir(path.dirname(dataFile), { recursive: true });
+      await fs.writeFile(dataFile, JSON.stringify(cleanState, null, 2), 'utf8');
+    } catch (diskErr) {
+      if (!mongoSaved) {
+        throw diskErr;
       }
     }
   }
@@ -810,7 +819,7 @@ export function createClientAuthService({
         }
       }
       const timeoutHint = /timeout|ETIMEDOUT/i.test(String(err?.message || err?.code || ''))
-        ? 'Connection timeout — Render Free tier blocks outbound SMTP ports (465/587). Configure MAIL_WEBHOOK_URL (free Google Apps Script Gmail relay), BREVO_API_KEY, or RESEND_API_KEY to send OTP emails over HTTPS port 443.'
+        ? 'Connection timeout — outbound SMTP ports (465/587) may be blocked by the host. Configure MAIL_WEBHOOK_URL (free Google Apps Script Gmail relay), BREVO_API_KEY, or RESEND_API_KEY to send OTP emails over HTTPS port 443.'
         : err?.message || 'SMTP connection error.';
       const smtpReason =
         err?.responseCode === 535

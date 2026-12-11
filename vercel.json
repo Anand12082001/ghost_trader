@@ -1,0 +1,43 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "client": {
+      "root": "client",
+      "framework": "vite",
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
+    },
+    "ghost-trader-official": {
+      "root": "server",
+      "framework": "express",
+      "entrypoint": "src/index.js",
+      "buildCommand": "npm install"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "ghost-trader-official"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "client"
+      }
+    }
+  ],
+  "schedules": {
+    "nse-market-tick": {
+      "schedule": "*/15 9-16 * * 1-5",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/cron/tick",
+      "requestMethod": "GET"
+    }
+  }
+}

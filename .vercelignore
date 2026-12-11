@@ -1,0 +1,17 @@
+# Dependencies & build caches
+node_modules/
+client/node_modules/
+server/node_modules/
+client/dist/
+server/dist/
+.netlify/
+client/.netlify/
+
+# Local env secrets & runtime JSON scratch files (persisted in MongoDB Atlas in production)
+.env
+.env.local
+client/.env
+server/.env
+server/data/
+*.log
+

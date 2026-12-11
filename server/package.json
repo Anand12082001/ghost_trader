@@ -10,7 +10,7 @@
     "test:jest": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.config.cjs --forceExit"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "cors": "^2.8.5",
