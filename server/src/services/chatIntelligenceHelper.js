@@ -422,7 +422,7 @@ export function buildTimeAndMarketReply(now = new Date(), biasData = null) {
       `Current time is **${ist.istLabel}** (${ist.fullDate}).\n` +
       `• NSE/BSE Equity & F&O: **${ist.marketSession}** — ${ist.sessionDetail}\n` +
       `• MCX Commodities: **${ist.mcxHours}**` +
-      `${biasLine}\nWould you like me to analyse any NSE/BSE stock, MCX commodity, My View setups, or today's EOD report?`,
+      `${biasLine}\nWould you like me to analyse any NSE/BSE stock, MCX commodity, NIFTY 50 & MCX Supertrend Scanner setups, or today's EOD report?`,
     structured: {
       mode: 'general_ai',
       topic: 'IST Clock & Market Hours',
@@ -444,7 +444,7 @@ export function buildGreetingOrIdentityReply(intentKind, rawMessage, biasData = 
         `I can answer general questions (IST time, market hours, trading concepts, position/risk math) AND analyse live Ghost Trader data:\n` +
         `• **Multi-Timeframe & Pattern Entries**: Analyses **Weekly (1W), Daily (1D), Hourly (1H), 15m & 5m** charts, Candlestick Patterns (Engulfing, Hammer, Morning/Evening Star, Inside Bar) & Chart Patterns (Double Top/Bottom, Head & Shoulders, Triangles, Wedges, Breakouts)\n` +
         `• **Fundamentals, News Trends & Events**: Scores ROE, P/E vs Industry P/E, Debt/Equity, QoQ/YoY Profit growth, FII/MF accumulation & live Google News / corporate events\n` +
-        `• **My View, Options, Futures & EOD Report**: Top 4 Equities, Index Options, 2 F&O Stock/Index Futures, strict ≤ 0.002% Gann Sq 9 picks & live target/SL performance tracking.`,
+        `• **Scanner, Options & EOD Report**: Live 3-rule NIFTY 50 Supertrend Scanner (1H → 15m → 15m Support/Resistance touch), Exclusive Nifty PRO, strict ≤ 0.002% Gann Sq 9 picks & EOD performance tracking.`,
       structured: { mode: 'general_ai', topic: 'OK JAANU Capabilities' },
     };
   }
@@ -454,7 +454,7 @@ export function buildGreetingOrIdentityReply(intentKind, rawMessage, biasData = 
     return {
       mode: 'general_ai',
       category: 'greeting',
-      replyText: `You're welcome! Anytime you want live pivots, option chains, My View picks, EOD tip performance, or quick risk math, just ask.`,
+      replyText: `You're welcome! Anytime you want live pivots, option chains, Supertrend Scanner setups, EOD tip performance, or quick risk math, just ask.`,
       structured: { mode: 'general_ai', topic: 'Conversation' },
     };
   }
@@ -492,7 +492,7 @@ export function buildGreetingOrIdentityReply(intentKind, rawMessage, biasData = 
   return {
     mode: 'general_ai',
     category: 'greeting',
-    replyText: `${greetingLead} I'm **OK JAANU**, ready to help.${biasNote}\nAsk me anything — e.g. *"show My View tips"*, *"what is RELIANCE RSI?"*, *"should I buy NIFTY 25600 PE?"*, or even *"calculate 2% risk on 100000"*.`,
+    replyText: `${greetingLead} I'm **OK JAANU**, ready to help.${biasNote}\nAsk me anything — e.g. *"show scanner setups"*, *"what is RELIANCE RSI?"*, *"should I buy NIFTY 25600 PE?"*, or even *"calculate 2% risk on 100000"*.`,
     structured: { mode: 'general_ai', topic: 'Greeting' },
   };
 }
@@ -1276,7 +1276,7 @@ export function buildFollowupSummaryOrMore({ message, history = [], ist }) {
   if (!lastAssistant) {
     return {
       mode: 'general_ai',
-      replyText: `There's no earlier message to summarize yet — ask me about any stock, Top Buy/Sell picks, My View tips, EOD report, or IST time!`,
+      replyText: `There's no earlier message to summarize yet — ask me about any stock, Top Buy/Sell picks, NIFTY 50 Supertrend Scanner, EOD report, or IST time!`,
       structured: { mode: 'general_ai', topic: 'Conversation' },
     };
   }

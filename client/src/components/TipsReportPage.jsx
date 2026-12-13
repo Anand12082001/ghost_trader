@@ -511,7 +511,7 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="rounded-xl border border-slate-700/70 bg-[#060c1f]/80 p-6 text-center text-xs text-slate-400">
-            No tips recorded for this filter/date yet. Open the <b className="text-white">My View</b> tab to generate and start following live tips.
+            No tips recorded for this filter/date yet. Open the <b className="text-white">Exclusive Nifty</b> or <b className="text-white">Gann Sq 9</b> tab to generate and track live tips.
           </div>
         ) : (
           <div className="space-y-3">

@@ -237,8 +237,8 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', _history = 
     return { mode: 'eod_report', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
-  if (/\b(MY\s*VIEW|4\s*ORIGINS?|TOP\s*4|TODAY'?S?\s*TIPS|ALL\s+TIPS)\b/i.test(message)) {
-    return { mode: 'my_view', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
+  if (/\b(SCANNER|SUPERTREND\s*SCAN|1H\s*15M\s*SCAN|MY\s*VIEW|4\s*ORIGINS?|TOP\s*4|TODAY'?S?\s*TIPS|ALL\s+TIPS)\b/i.test(message)) {
+    return { mode: 'scanner', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
   if (/\b(GANN|SQUARE\s+OF\s+9|SQ\s*9)\b/i.test(message)) {
@@ -1584,64 +1584,67 @@ export async function analyzeChatQuery({
     };
   }
 
-  // 4. My View / Futures Suggestions
-  if (parsed.mode === 'my_view' || parsed.mode === 'futures_analysis') {
-    const { buildMyViewRecommendations } = await import('./myViewService.js');
-    const mv = await buildMyViewRecommendations({
-      accessToken,
-      indicatorInterval: effectiveInterval,
-      fetchImpl,
-      sheetOptions,
-    });
-    const eq = mv.sections?.equityTips?.items || [];
-    const opt = mv.sections?.indexOptions?.items || [];
-    const fut = mv.sections?.futuresEntries?.items || [];
-    const gann = mv.sections?.gannRecommendations?.items || [];
-
-    const lines = [];
+  // 4. Live NIFTY 50 Supertrend Scanner & Futures Suggestions
+  if (parsed.mode === 'scanner' || parsed.mode === 'futures_analysis') {
     if (parsed.mode === 'futures_analysis') {
-      lines.push(`Live F&O Futures Contracts (**${mv.marketBiasDirection}** NIFTY Bias):`);
-      for (const f of fut) {
-        lines.push(
-          `• **${f.contractSymbol}** (${f.instrumentType === 'STOCK_FUTURE' ? 'F&O Stock Future' : 'Index Future'}, Lot ${f.lotSize}, Generated ${f.generatedTimeIst}): **${f.direction}** @ ₹${formatInr(f.ltp)} (${f.oiBuildup}) | Entry ${f.entryZone}, SL ₹${formatInr(f.stopLoss)}, T1 ₹${formatInr(f.target1)}, T2 ₹${formatInr(f.target2)}.\n  Reason: ${f.reason}`
-        );
-      }
-    } else {
-      lines.push(`Here is your live **My View** synthesis (**${mv.marketBiasDirection}** NIFTY Bias, VIX ${mv.indiaVix?.value ?? '—'}):`);
-      lines.push(`• **Origin 1 — Top ${eq.length} Equity Tips**: ${eq.map((x) => `${x.symbol} (${x.direction} @ ₹${formatInr(x.ltp)}, T1 ₹${formatInr(x.target1)})`).join(' · ') || 'None'}`);
-      lines.push(`• **Origin 2 — Index Options**: ${opt.map((o) => `${o.contractName} @ ₹${formatInr(o.ltp)} (T1 ₹${formatInr(o.target1)})`).join(' · ') || 'None'}`);
-      lines.push(`• **Origin 3 — Top 2 Futures**: ${fut.map((f) => `${f.contractSymbol} (${f.direction}, ${f.oiBuildup})`).join(' · ') || 'None'}`);
-      lines.push(`• **Origin 4 — Gann Sq 9 (≤ 0.002%)**: ${gann.length ? gann.map((g) => `${g.symbol} (${g.signal} @ ${g.matchedLevel?.errPct}%)`).join(' · ') : '0 qualifying right now'}`);
+      const biasRes = await getBuySellBias({
+        accessToken,
+        indicatorInterval: effectiveInterval,
+        fetchImpl,
+        ...sheetOptions,
+      }).catch(() => null);
+      const biasDir = biasRes?.niftyBias?.dominant || 'NEUTRAL';
+      return {
+        timestamp: now.toISOString(),
+        intent: parsed,
+        resolvedSymbol: preserveSymbol,
+        assistantEngine: 'ok_jaanu_ai',
+        replyText:
+          `Live Market Bias is **${biasDir}** (Sell ${biasRes?.niftyBias?.sellPct ?? 0}% / Buy ${biasRes?.niftyBias?.buyPct ?? 0}%).\n` +
+          `Ask me about any specific F&O future (e.g. *"NIFTY future"*, *"BANKNIFTY future"*, *"RELIANCE future"*) or open the **Scanner** / **Strategy Builder** tab for live setups.\n` +
+          `_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
+        structured: {
+          mode: 'general_ai',
+          topic: 'Futures Overview',
+        },
+        riskProfile: effectiveRisk,
+      };
     }
 
-    const grounded = {
-      niftyBias: mv.niftyBias,
-      indiaVix: mv.indiaVix,
-      equityTips: eq.map((x) => ({ symbol: x.symbol, direction: x.direction, ltp: x.ltp, sl: x.stopLoss, t1: x.target1, reason: x.reason })),
-      indexOptions: opt.map((o) => ({ contractName: o.contractName, ltp: o.ltp, pcr: o.pcr, sl: o.stopLoss, t1: o.target1 })),
-      futuresEntries: fut.map((f) => ({ contractSymbol: f.contractSymbol, instrumentType: f.instrumentType, direction: f.direction, ltp: f.ltp, oiBuildup: f.oiBuildup, sl: f.stopLoss, t1: f.target1 })),
-      gann: gann.map((g) => ({ symbol: g.symbol, signal: g.signal, entry: g.entryPrice, sl: g.stopLoss, t1: g.target1 })),
-    };
-
-    const rewritten = await tryGroundedRewrite({
-      userMessage: message,
-      history,
-      groundedContext: grounded,
-      istNowLabel: ist.istLabel,
-      language: parsed.language,
-      deterministicText: lines.join('\n'),
+    const { runNifty50SupertrendScanner } = await import('./scannerService.js');
+    const scannerFile =
+      sheetOptions.scannerFile ||
+      (sheetOptions.dataFile ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50.json') : undefined);
+    const scanRes = await runNifty50SupertrendScanner({
+      accessToken,
       fetchImpl,
+      ...(scannerFile ? { scannerFile } : {}),
+      ...(sheetOptions.scannerSymbols ? { symbols: sheetOptions.scannerSymbols } : {}),
+      ...(sheetOptions.scannerMcxSymbols ? { mcxSymbols: sheetOptions.scannerMcxSymbols } : {}),
     });
+    const finals = scanRes.finalMatches || [];
+    const lines = [
+      `Live **${scanRes.universe || 'NIFTY 50 + MCX'} Supertrend Scanner** (1H → 15m Aligned → 15m Support/Resistance Touch):`,
+      `• **Rule 1 (1H Supertrend)**: ${scanRes.summary?.rule1Count ?? 0} | **Rule 2 (1H+15m Match)**: ${scanRes.summary?.rule2Count ?? 0} | **Rule 3 (Final Touch Matches)**: ${finals.length} (NIFTY ${scanRes.summary?.finalNiftyCount ?? 0} + MCX ${scanRes.summary?.finalMcxCount ?? 0})`,
+      ...(finals.length > 0
+        ? finals.slice(0, 8).map(
+            (s) =>
+              `• **${s.symbol}${s.exchange === 'MCX' ? ' (MCX)' : ''}** (**${s.signal}**) @ ₹${formatInr(s.ltp)} | 1H ST ₹${formatInr(s.supertrend1h)} · 15m ST ₹${formatInr(s.supertrend15m)} (${
+                s.touchingNow ? 'Touching Now' : `Touched ${s.lastTouch?.timeIst || 'in trend'}`
+              } · ${s.priorTouchCount ?? 0} prior touch${(s.priorTouchCount ?? 0) === 1 ? '' : 'es'})`
+          )
+        : ['• No NIFTY 50 or MCX instruments currently satisfy all 3 Supertrend touch conditions right now.']),
+    ];
 
     return {
       timestamp: now.toISOString(),
       intent: parsed,
-      resolvedSymbol: preserveSymbol,
-      assistantEngine: rewritten.engine,
-      replyText: rewritten.text,
+      resolvedSymbol: finals[0]?.symbol || preserveSymbol,
+      assistantEngine: 'ok_jaanu_ai',
+      replyText: `${lines.join('\n')}\n_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
       structured: {
-        mode: 'my_view',
-        myView: mv,
+        mode: 'scanner',
+        scanner: scanRes,
       },
       riskProfile: effectiveRisk,
     };
@@ -1780,36 +1783,57 @@ export async function analyzeChatQuery({
   }
 
   if (parsed.mode === 'suggest_best_option') {
-    const { buildMyViewRecommendations } = await import('./myViewService.js');
-    const mv = await buildMyViewRecommendations({
-      accessToken,
-      indicatorInterval: effectiveInterval,
-      fetchImpl,
-      sheetOptions,
-    });
-    const optItems = (mv.sections?.indexOptions?.items || []).filter(
-      (o) => !parsed.querySymbol || o.symbol === parsed.querySymbol
+    const oi = globalCtx.oiData || (await getIndicesOiPredictions({ accessToken, fetchImpl, ...sheetOptions }).catch(() => null));
+    const biasDom = globalCtx.biasData?.niftyBias?.dominant || 'NEUTRAL';
+    const preferType = biasDom === 'SELL' ? 'PE' : 'CE';
+    const indices = (oi?.indices || []).filter(
+      (idx) => !parsed.querySymbol || idx.symbol === parsed.querySymbol
     );
-    const list = optItems.length > 0 ? optItems : mv.sections?.indexOptions?.items || [];
+    const selectedIndices = indices.length > 0 ? indices : oi?.indices || [];
+    const picked = selectedIndices
+      .map((idx) => {
+        const strikes = idx.allStrikes?.length ? idx.allStrikes : idx.nearStrikes || [];
+        const cap = idx.symbol === 'NIFTY' ? 150 : 400;
+        const candidates = strikes
+          .map((s) => ({
+            strike: s.strike,
+            ltp: preferType === 'PE' ? Number(s.peLtp) : Number(s.ceLtp),
+          }))
+          .filter((x) => x.ltp > 15 && x.ltp < cap);
+        const best = candidates[0] || (strikes[0] ? { strike: strikes[0].strike, ltp: preferType === 'PE' ? strikes[0].peLtp : strikes[0].ceLtp } : null);
+        if (!best) return null;
+        return {
+          symbol: idx.symbol,
+          contractName: `${idx.symbol} ${best.strike} ${preferType}`,
+          expiry: idx.expiry || 'Current Expiry',
+          lotSize: idx.lotSize || 65,
+          ltp: round2(best.ltp),
+          pcr: idx.pcr,
+          support: idx.levels?.support,
+          resistance: idx.levels?.resistance,
+        };
+      })
+      .filter(Boolean);
+
     const lines = [
-      `Top Index Option Suggestions based on **${mv.marketBiasDirection}** NIFTY Bias + Live OI & Levels:`,
-      ...list.map(
-        (o) =>
-          `• **${o.contractName}** (${o.expiry}, Lot ${o.lotSize}) @ **₹${formatInr(o.ltp)}** | Zone **${o.entryZone}**, Invalidation **₹${formatInr(
-            o.stopLoss
-          )}**, Scenario Levels **₹${formatInr(o.target1)} / ₹${formatInr(o.target2)}**\n  Reason: ${o.reason}`
-      ),
+      `Top Index Option Suggestions based on **${biasDom}** NIFTY Bias + Live OI & Levels:`,
+      ...(picked.length > 0
+        ? picked.map(
+            (o) =>
+              `• **${o.contractName}** (${o.expiry}, Lot ${o.lotSize}) @ **₹${formatInr(o.ltp)}** | PCR **${o.pcr ?? '—'}** (OI Support ${o.support ?? '—'} / Resistance ${o.resistance ?? '—'})`
+          )
+        : ['• Live index option chain data is currently unavailable — open **Exclusive Nifty PRO** or **OI & Levels** for live strikes.']),
       `_Educational analysis, not investment advice. Consult a SEBI-registered adviser._`,
     ];
     return {
       timestamp: now.toISOString(),
       intent: parsed,
-      resolvedSymbol: list[0]?.symbol || preserveSymbol,
+      resolvedSymbol: picked[0]?.symbol || preserveSymbol,
       assistantEngine: 'ok_jaanu_ai',
       replyText: lines.join('\n'),
       structured: {
-        mode: 'my_view',
-        myView: mv,
+        mode: 'suggest_best_option',
+        options: picked,
       },
       riskProfile: effectiveRisk,
     };

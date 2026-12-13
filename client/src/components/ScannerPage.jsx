@@ -1,0 +1,1151 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  ArrowUpRight,
+  Bell,
+  BellRing,
+  CandlestickChart,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Info,
+  Layers,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { api } from '../services/api.js';
+import { formatINR, formatNumber, formatPct } from '../utils/formatters.js';
+
+const DEFAULT_PARAMS = {
+  period: 10,
+  multiplier: 3,
+  tolerancePct: 0.1,
+};
+
+const AUTO_SCAN_OPEN_SEC = 15;
+const AUTO_SCAN_CLOSED_SEC = 60;
+
+function getRefreshSeconds(data) {
+  return data?.marketOpen ? AUTO_SCAN_OPEN_SEC : AUTO_SCAN_CLOSED_SEC;
+}
+
+function formatStLevel(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  return formatINR(value);
+}
+
+function playScannerEntryChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [740, 987.77].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+      gain.gain.setValueAtTime(0.05, now + idx * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.08);
+      osc.stop(now + idx * 0.08 + 0.18);
+    });
+    window.setTimeout(() => ctx.close?.().catch(() => {}), 500);
+  } catch {
+    // Ignore autoplay restrictions
+  }
+}
+
+export default function ScannerPage({
+  onSelectSymbol = null,
+  onScanUpdated = null,
+  onOpenNotifications = null,
+}) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const [appliedParams, setAppliedParams] = useState(DEFAULT_PARAMS);
+  const [periodInput, setPeriodInput] = useState(String(DEFAULT_PARAMS.period));
+  const [multiplierInput, setMultiplierInput] = useState(String(DEFAULT_PARAMS.multiplier));
+  const [toleranceInput, setToleranceInput] = useState(DEFAULT_PARAMS.tolerancePct.toFixed(2));
+  const [showSettings, setShowSettings] = useState(false);
+  const [showRulesGuide, setShowRulesGuide] = useState(false);
+  const [showFailed, setShowFailed] = useState(false);
+  const [showBatchFeed, setShowBatchFeed] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [freshEntryIds, setFreshEntryIds] = useState([]);
+
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [countdownSec, setCountdownSec] = useState(AUTO_SCAN_OPEN_SEC);
+
+  const [stageView, setStageView] = useState('final'); // 'final' | 'rule2' | 'rule1'
+  const [touchMode, setTouchMode] = useState('since_flip'); // 'since_flip' | 'touching_now'
+  const [marketFilter, setMarketFilter] = useState('ALL'); // 'ALL' | 'NSE' | 'MCX'
+  const [signalFilter, setSignalFilter] = useState('ALL'); // 'ALL' | 'BUY' | 'SELL'
+  const [sortBy, setSortBy] = useState('live_touch'); // 'live_touch' | 'most_prior' | 'fresh_touch'
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const inFlightRef = useRef(false);
+  const dataRef = useRef(null);
+  const seenNotificationIdsRef = useRef(new Set());
+  const firstScanDoneRef = useRef(false);
+
+  const runScan = useCallback(
+    async ({ force = false, params = appliedParams, silent = false } = {}) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (!silent && !dataRef.current) {
+        setLoading(true);
+      } else {
+        setRefreshing(true);
+      }
+      if (!silent) setErrorMsg('');
+
+      try {
+        const res = await api.getScanner({
+          force,
+          period: params.period,
+          multiplier: params.multiplier,
+          tolerancePct: params.tolerancePct,
+          includeMcx: true,
+        });
+        dataRef.current = res;
+        setData(res);
+        setCountdownSec(getRefreshSeconds(res));
+        setErrorMsg('');
+        onScanUpdated?.(res);
+
+        const batchItems = Array.isArray(res?.notificationBatch) ? res.notificationBatch : [];
+        if (!firstScanDoneRef.current) {
+          firstScanDoneRef.current = true;
+          batchItems.forEach((b) => seenNotificationIdsRef.current.add(b.id));
+        } else {
+          const arrivals = [];
+          for (const b of batchItems) {
+            if (b?.id && !seenNotificationIdsRef.current.has(b.id)) {
+              seenNotificationIdsRef.current.add(b.id);
+              arrivals.push(b.id);
+            }
+          }
+          if (arrivals.length > 0) {
+            setFreshEntryIds((prev) => [...arrivals, ...prev].slice(0, 50));
+            if (soundEnabled) {
+              playScannerEntryChime();
+            }
+          }
+        }
+      } catch (err) {
+        setErrorMsg(err?.message || 'Unable to run NIFTY 50 & MCX Supertrend scanner.');
+      } finally {
+        inFlightRef.current = false;
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [appliedParams, onScanUpdated, soundEnabled]
+  );
+
+  // Run automatically as soon as Scanner page opens
+  useEffect(() => {
+    runScan({ force: false, params: appliedParams });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Live automatic rescan timer with visibility guard
+  useEffect(() => {
+    if (!autoRefresh) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      if (inFlightRef.current) return;
+      setCountdownSec((prev) => {
+        if (prev <= 1) {
+          const currentData = dataRef.current;
+          runScan({
+            force: Boolean(currentData?.marketOpen),
+            params: appliedParams,
+            silent: true,
+          });
+          return getRefreshSeconds(currentData);
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, appliedParams, runScan]);
+
+  const handleApplyParams = (e) => {
+    e.preventDefault();
+    const parsedPeriod = Math.min(50, Math.max(2, Math.round(Number(periodInput) || DEFAULT_PARAMS.period)));
+    const parsedMultiplier = Math.min(10, Math.max(0.5, Number(multiplierInput) || DEFAULT_PARAMS.multiplier));
+    const parsedTolerance = Math.min(3, Math.max(0, Number(toleranceInput) ?? DEFAULT_PARAMS.tolerancePct));
+    const nextParams = {
+      period: parsedPeriod,
+      multiplier: Number(parsedMultiplier.toFixed(2)),
+      tolerancePct: Number(parsedTolerance.toFixed(3)),
+    };
+    setPeriodInput(String(nextParams.period));
+    setMultiplierInput(String(nextParams.multiplier));
+    setToleranceInput(nextParams.tolerancePct.toFixed(2));
+    setAppliedParams(nextParams);
+    runScan({ force: true, params: nextParams });
+  };
+
+  const handleResetParams = () => {
+    setPeriodInput(String(DEFAULT_PARAMS.period));
+    setMultiplierInput(String(DEFAULT_PARAMS.multiplier));
+    setToleranceInput(DEFAULT_PARAMS.tolerancePct.toFixed(2));
+    setAppliedParams(DEFAULT_PARAMS);
+    runScan({ force: true, params: DEFAULT_PARAMS });
+  };
+
+  const summary = data?.summary || {};
+  const activeParams = data?.params || appliedParams;
+  const formattedTolPct = Number(activeParams?.tolerancePct ?? DEFAULT_PARAMS.tolerancePct).toFixed(2);
+
+  const stageItems = useMemo(() => {
+    if (!data) return [];
+    if (stageView === 'rule1') return data.rule1Matches || [];
+    if (stageView === 'rule2') return data.rule2Matches || [];
+    return data.finalMatches || [];
+  }, [data, stageView]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    const list = stageItems.filter((item) => {
+      if (stageView === 'final' && touchMode === 'touching_now' && !item.touchingNow) {
+        return false;
+      }
+      if (marketFilter !== 'ALL' && (item.exchange || 'NSE') !== marketFilter) {
+        return false;
+      }
+      if (signalFilter !== 'ALL' && item.signal !== signalFilter) {
+        return false;
+      }
+      if (q) {
+        const symMatch = String(item.symbol || '').toUpperCase().includes(q);
+        const labelMatch = String(item.label || '').toUpperCase().includes(q);
+        const secMatch = String(item.sector || '').toUpperCase().includes(q);
+        if (!symMatch && !labelMatch && !secMatch) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'most_prior') {
+      return [...list].sort(
+        (a, b) =>
+          (b.priorTouchCount ?? 0) - (a.priorTouchCount ?? 0) ||
+          (b.touchCount ?? 0) - (a.touchCount ?? 0) ||
+          Math.abs(a.liveDistancePct ?? 999) - Math.abs(b.liveDistancePct ?? 999)
+      );
+    }
+    if (sortBy === 'fresh_touch') {
+      return [...list].sort(
+        (a, b) =>
+          (a.priorTouchCount ?? 0) - (b.priorTouchCount ?? 0) ||
+          (a.touchingNow === b.touchingNow ? 0 : a.touchingNow ? -1 : 1) ||
+          Math.abs(a.liveDistancePct ?? 999) - Math.abs(b.liveDistancePct ?? 999)
+      );
+    }
+    return list;
+  }, [stageItems, stageView, touchMode, marketFilter, signalFilter, sortBy, searchQuery]);
+
+  const notificationBatch = useMemo(() => {
+    const raw = Array.isArray(data?.notificationBatch) ? data.notificationBatch : [];
+    if (marketFilter === 'ALL') return raw;
+    return raw.filter((item) => (item.exchange || 'NSE') === marketFilter);
+  }, [data, marketFilter]);
+
+  const latestBatchSummary = data?.latestEntryBatch || null;
+  const freshSet = useMemo(() => new Set(freshEntryIds), [freshEntryIds]);
+
+  const finalCounts = useMemo(() => {
+    const finals = data?.finalMatches || [];
+    return {
+      sinceFlip: finals.length,
+      touchingNow: finals.filter((x) => x.touchingNow).length,
+    };
+  }, [data]);
+
+  const handleSelectStage = (nextStage) => {
+    setStageView(nextStage);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header Banner */}
+      <div className="glass-panel rounded-2xl border border-cyan-400/25 p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide text-cyan-200 uppercase">
+                <Radio className="h-3.5 w-3.5 text-cyan-300" />
+                NIFTY 50 + MCX · Multi-Timeframe Scanner
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  autoRefresh
+                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                    : 'border-slate-500/40 bg-slate-800/70 text-slate-300'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    autoRefresh ? 'animate-pulse bg-emerald-400' : 'bg-slate-400'
+                  }`}
+                />
+                {autoRefresh
+                  ? refreshing
+                    ? 'Scanning NIFTY 50 + MCX...'
+                    : `Auto-Live (${countdownSec}s)`
+                  : 'Auto-Scan Paused'}
+              </span>
+              {data?.marketClosed && (
+                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+                  Markets Closed · Last Session Snapshot
+                </span>
+              )}
+              {!data?.nseMarketOpen && data?.mcxMarketOpen && (
+                <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold text-amber-100">
+                  MCX Evening Session Live
+                </span>
+              )}
+              {data?.cachedSnapshot && (
+                <span className="rounded-full border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                  Saved Snapshot
+                </span>
+              )}
+            </div>
+
+            <h2 className="text-lg font-extrabold tracking-tight text-white sm:text-xl">
+              Live 1H + 15m Supertrend Support / Resistance Pullback Scanner
+            </h2>
+            <p className="max-w-3xl text-xs text-slate-300">
+              Automatically scans <strong className="text-white">50 NIFTY stocks &amp; MCX Commodities</strong> across 3 sequential rules:
+              <span className="text-cyan-200"> Rule 1 (1H Supertrend BUY/SELL)</span> →
+              <span className="text-indigo-200"> Rule 2 (15m Supertrend Match)</span> →
+              <span className="text-emerald-200"> Rule 3 (15m Support / Resistance Touch ±{formattedTolPct}%)</span>.
+            </p>
+          </div>
+
+          {/* Action Toolbar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRulesGuide((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                showRulesGuide
+                  ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
+                  : 'border-white/15 bg-white/5 text-slate-200 hover:border-cyan-400/40'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5 text-cyan-300" />
+              Rules
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSettings((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                showSettings
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+                  : 'border-white/15 bg-white/5 text-slate-200 hover:border-amber-400/40'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-amber-300" />
+              ST ({activeParams.period}, {activeParams.multiplier}) · ±{formattedTolPct}%
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                autoRefresh
+                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25'
+                  : 'border-white/15 bg-white/5 text-slate-200 hover:border-emerald-400/40'
+              }`}
+            >
+              {autoRefresh ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              {autoRefresh ? 'Pause Live' : 'Resume Live'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runScan({ force: true, params: appliedParams })}
+              disabled={refreshing || loading}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-gradient-to-r from-cyan-500/25 to-blue-500/25 px-3.5 py-1.5 text-xs font-extrabold text-white transition hover:border-cyan-300 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing || loading ? 'animate-spin' : ''}`} />
+              {refreshing || loading ? 'Scanning...' : 'Scan Now'}
+            </button>
+          </div>
+        </div>
+
+        {/* Meta Telemetry Strip */}
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/10 pt-2.5 text-[11px] text-slate-400">
+          <span className="inline-flex items-center gap-1">
+            <Clock className="h-3.5 w-3.5 text-cyan-300" />
+            Last Scan: <strong className="text-slate-200">{data?.scannedAtIst || 'Running initial scan...'}</strong>
+          </span>
+          {Number.isFinite(Number(data?.scanDurationMs)) && (
+            <span>
+              Speed: <strong className="text-slate-200">{data.scanDurationMs} ms</strong>
+            </span>
+          )}
+          <span>
+            Evaluated: <strong className="text-slate-200">{summary.evaluated1hCount ?? 0}</strong> /{' '}
+            {summary.universeCount ?? 50} stocks
+          </span>
+          {data?.cached && (
+            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
+              Cached 10s
+            </span>
+          )}
+        </div>
+
+        {/* Collapsible 3-Rule Breakdown Guide */}
+        {showRulesGuide && (
+          <div className="mt-3 grid gap-2.5 rounded-xl border border-cyan-400/20 bg-slate-950/60 p-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="text-[11px] font-extrabold text-cyan-300 uppercase">Rule 1 · 1H Supertrend</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                Scans all NIFTY 50 equities on <strong>1-Hour (60m) candles</strong> using Supertrend ({activeParams.period},{' '}
+                {activeParams.multiplier}) to identify active <strong>BUY</strong> or <strong>SELL</strong> trends.
+              </p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="text-[11px] font-extrabold text-indigo-300 uppercase">Rule 2 · 15m Alignment</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                Re-scans Rule 1 stocks on <strong>15-Minute candles</strong> with Supertrend ({activeParams.period},{' '}
+                {activeParams.multiplier}). Keeps only stocks with the <strong>same BUY/SELL signal</strong> on both 1H &amp; 15m.
+              </p>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="text-[11px] font-extrabold text-emerald-300 uppercase">
+                Rule 3 · 15m Support / Resistance Touch
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                Checks if price pulled back to touch (within <strong>±{formattedTolPct}%</strong>) the active 15m Supertrend{' '}
+                <strong>Support</strong> (for BUY) or <strong>Resistance</strong> (for SELL) after the trend flip without reversing.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Collapsible Supertrend Parameter Form */}
+        {showSettings && (
+          <form
+            onSubmit={handleApplyParams}
+            className="mt-3 flex flex-wrap items-end gap-3 rounded-xl border border-amber-400/25 bg-slate-950/70 p-3"
+          >
+            <div>
+              <label className="block text-[10px] font-bold tracking-wide text-slate-400 uppercase">
+                ATR Period
+              </label>
+              <input
+                type="number"
+                min="2"
+                max="50"
+                step="1"
+                value={periodInput}
+                onChange={(e) => setPeriodInput(e.target.value)}
+                className="mt-1 w-24 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold tracking-wide text-slate-400 uppercase">
+                Multiplier
+              </label>
+              <input
+                type="number"
+                min="0.5"
+                max="10"
+                step="0.5"
+                value={multiplierInput}
+                onChange={(e) => setMultiplierInput(e.target.value)}
+                className="mt-1 w-24 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold tracking-wide text-slate-400 uppercase">
+                Touch Buffer %
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="3"
+                step="0.05"
+                value={toleranceInput}
+                onChange={(e) => setToleranceInput(e.target.value)}
+                className="mt-1 w-28 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-white focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={refreshing || loading}
+              className="rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-3.5 py-1.5 text-xs font-extrabold text-cyan-100 transition hover:bg-cyan-500/30 disabled:opacity-60"
+            >
+              Apply &amp; Rescan
+            </button>
+            <button
+              type="button"
+              onClick={handleResetParams}
+              disabled={refreshing || loading}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-white/30"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Default (10, 3, 0.10%)
+            </button>
+          </form>
+        )}
+      </div>
+
+      {/* Error Alert */}
+      {errorMsg && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => runScan({ force: true, params: appliedParams })}
+            className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-500/30"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* 3-Rule Funnel Cards */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="glass-panel rounded-2xl border border-white/10 p-3.5">
+          <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase">
+            <span>Universe</span>
+            <Layers className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-white">
+            {summary.universeCount ?? 56}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            {summary.niftyCount ?? 50} NIFTY + {summary.mcxCount ?? 6} MCX · {summary.evaluated1hCount ?? 0} fetched
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleSelectStage('rule1')}
+          className={`glass-panel rounded-2xl border p-3.5 text-left transition ${
+            stageView === 'rule1'
+              ? 'border-cyan-400/70 bg-cyan-500/15 shadow-[0_0_20px_-4px_rgba(34,211,238,0.45)]'
+              : 'border-white/10 hover:border-cyan-400/40'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300 uppercase">
+            <span>Rule 1 · 1H Signal</span>
+            <Activity className="h-4 w-4 text-cyan-300" />
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-white">
+            {summary.rule1Count ?? 0}
+          </div>
+          <div className="mt-1 flex items-center gap-2 text-[11px]">
+            <span className="font-bold text-emerald-300">{summary.rule1BuyCount ?? 0} BUY</span>
+            <span className="text-slate-500">·</span>
+            <span className="font-bold text-rose-300">{summary.rule1SellCount ?? 0} SELL</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectStage('rule2')}
+          className={`glass-panel rounded-2xl border p-3.5 text-left transition ${
+            stageView === 'rule2'
+              ? 'border-indigo-400/70 bg-indigo-500/15 shadow-[0_0_20px_-4px_rgba(129,140,248,0.45)]'
+              : 'border-white/10 hover:border-indigo-400/40'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-indigo-300 uppercase">
+            <span>Rule 2 · 1H + 15m Match</span>
+            <CheckCircle2 className="h-4 w-4 text-indigo-300" />
+          </div>
+          <div className="mt-1.5 text-2xl font-black text-white">
+            {summary.rule2Count ?? 0}
+          </div>
+          <div className="mt-1 flex items-center gap-2 text-[11px]">
+            <span className="font-bold text-emerald-300">{summary.rule2BuyCount ?? 0} BUY</span>
+            <span className="text-slate-500">·</span>
+            <span className="font-bold text-rose-300">{summary.rule2SellCount ?? 0} SELL</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectStage('final')}
+          className={`glass-panel rounded-2xl border p-3.5 text-left transition ${
+            stageView === 'final'
+              ? 'border-emerald-400/75 bg-emerald-500/15 shadow-[0_0_22px_-4px_rgba(16,185,129,0.5)]'
+              : 'border-emerald-400/25 hover:border-emerald-400/50'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-emerald-300 uppercase">
+            <span>Rule 3 · Final Matches</span>
+            <Target className="h-4 w-4 text-emerald-300" />
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-black text-white">{summary.finalCount ?? 0}</span>
+            <span className="text-[11px] font-bold text-cyan-200">
+              ({summary.touchingNowCount ?? 0} touching now)
+            </span>
+          </div>
+          <div className="mt-1 flex items-center gap-2 text-[11px]">
+            <span className="font-bold text-emerald-300">{summary.finalBuyCount ?? 0} BUY</span>
+            <span className="text-slate-500">·</span>
+            <span className="font-bold text-rose-300">{summary.finalSellCount ?? 0} SELL</span>
+          </div>
+        </button>
+      </div>
+
+      {/* Filter & Touch-Mode Toolbar */}
+      <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Rule 3 Mode Toggle: Touching Now vs Touched Since Flip */}
+          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/70 p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setStageView('final');
+                setTouchMode('since_flip');
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                stageView === 'final' && touchMode === 'since_flip'
+                  ? 'bg-emerald-500/25 text-emerald-100 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Touched Since Flip ({finalCounts.sinceFlip})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStageView('final');
+                setTouchMode('touching_now');
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                stageView === 'final' && touchMode === 'touching_now'
+                  ? 'bg-cyan-500/30 text-cyan-100 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Touching Now ({finalCounts.touchingNow})
+            </button>
+          </div>
+
+          {/* Market Filter */}
+          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/70 p-0.5">
+            {[
+              { id: 'ALL', label: 'ALL' },
+              { id: 'NSE', label: `NIFTY 50` },
+              { id: 'MCX', label: `MCX (${summary.finalMcxCount ?? 0})` },
+            ].map((mkt) => (
+              <button
+                key={mkt.id}
+                type="button"
+                onClick={() => setMarketFilter(mkt.id)}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition ${
+                  marketFilter === mkt.id
+                    ? mkt.id === 'MCX'
+                      ? 'bg-amber-500/25 text-amber-200'
+                      : 'bg-indigo-500/25 text-indigo-100'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {mkt.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Signal Filter */}
+          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/70 p-0.5">
+            {['ALL', 'BUY', 'SELL'].map((sig) => (
+              <button
+                key={sig}
+                type="button"
+                onClick={() => setSignalFilter(sig)}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition ${
+                  signalFilter === sig
+                    ? sig === 'BUY'
+                      ? 'bg-emerald-500/25 text-emerald-200'
+                      : sig === 'SELL'
+                      ? 'bg-rose-500/25 text-rose-200'
+                      : 'bg-blue-500/25 text-blue-100'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {sig}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Search, Sort & Active Stage Indicator */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Sort scanner results"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="rounded-xl border border-white/15 bg-slate-950/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200 focus:border-cyan-400 focus:outline-none"
+          >
+            <option value="live_touch">Sort: Closest / Live</option>
+            <option value="most_prior">Sort: Most Touched Before</option>
+            <option value="fresh_touch">Sort: Fresh 1st Touch</option>
+          </select>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter symbol or sector..."
+              className="w-44 rounded-xl border border-white/15 bg-slate-950/70 py-1.5 pr-3 pl-8 text-xs text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none sm:w-52"
+            />
+          </div>
+          <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-300">
+            Showing <strong className="text-white">{filteredItems.length}</strong> in{' '}
+            <strong className="text-cyan-200">
+              {stageView === 'final'
+                ? touchMode === 'touching_now'
+                  ? 'Final (Touching Now)'
+                  : 'Final (Touched Since Flip)'
+                : stageView === 'rule2'
+                ? 'Rule 2 (1H + 15m)'
+                : 'Rule 1 (1H Only)'}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      {/* Live Entering Notification Batch Panel */}
+      <div className="glass-panel rounded-2xl border border-amber-400/25 p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-200">
+              <BellRing className="h-3.5 w-3.5 text-amber-300" />
+              Live Entering Notification Batch ({notificationBatch.length})
+            </span>
+            {freshEntryIds.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-300" />
+                +{freshEntryIds.length} New Live
+              </span>
+            )}
+            {latestBatchSummary && (
+              <span className="text-[11px] text-slate-400">
+                Latest Batch #{latestBatchSummary.batchNumber} · {latestBatchSummary.enteredAtIst} (
+                <strong className="text-slate-200">{latestBatchSummary.count}</strong> entered)
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              title="Toggle subtle alert sound when a new stock or MCX enters live"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                soundEnabled
+                  ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                  : 'border-white/15 bg-white/5 text-slate-400'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              {soundEnabled ? 'Sound ON' : 'Muted'}
+            </button>
+
+            {typeof onOpenNotifications === 'function' && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-cyan-400/40"
+              >
+                <Bell className="h-3.5 w-3.5 text-amber-300" />
+                Notifications Hub
+                <ArrowUpRight className="h-3 w-3" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowBatchFeed((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white"
+            >
+              {showBatchFeed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {showBatchFeed ? 'Hide' : 'Show'}
+            </button>
+          </div>
+        </div>
+
+        {showBatchFeed && (
+          <div className="mt-2.5">
+            {notificationBatch.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/10 bg-slate-950/50 px-3 py-2.5 text-xs text-slate-400">
+                Waiting for live entries today — stocks and MCX commodities satisfying all 3 rules will batch here automatically as they enter.
+              </div>
+            ) : (
+              <div className="grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
+                {notificationBatch.slice(0, 24).map((entry) => {
+                  const isBuy = entry.signal === 'BUY';
+                  const isMcx = entry.exchange === 'MCX';
+                  const isFresh = freshSet.has(entry.id);
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`rounded-xl border p-2.5 text-xs transition ${
+                        isFresh
+                          ? 'border-cyan-400/60 bg-cyan-500/15 ring-1 ring-cyan-400/35'
+                          : 'border-white/10 bg-slate-950/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-300">
+                            B#{entry.batchNumber || 1}
+                          </span>
+                          <span className="font-extrabold text-white">{entry.symbol}</span>
+                          {isMcx && (
+                            <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
+                              MCX
+                            </span>
+                          )}
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[9px] font-extrabold ${
+                              isBuy
+                                ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                                : 'border-rose-400/40 bg-rose-500/20 text-rose-200'
+                            }`}
+                          >
+                            {entry.signal}
+                          </span>
+                          {isFresh && (
+                            <span className="rounded bg-cyan-400 px-1 py-0.5 text-[8px] font-black text-slate-950 uppercase">
+                              NEW
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400">{entry.enteredAtIst}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-300">
+                        <span>
+                          LTP {formatINR(entry.ltp)} · 15m ST {formatStLevel(entry.supertrend15m, entry)}
+                        </span>
+                        <span className="font-semibold text-indigo-200">
+                          {entry.priorTouchCount ?? 0} before ({entry.touchCount ?? 1}x)
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Loading Skeleton */}
+      {loading && !data && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {[1, 2, 3, 4].map((idx) => (
+            <div
+              key={idx}
+              className="glass-panel h-44 animate-pulse rounded-2xl border border-white/10 p-4"
+            >
+              <div className="h-4 w-32 rounded bg-white/10" />
+              <div className="mt-3 h-3 w-48 rounded bg-white/10" />
+              <div className="mt-6 grid grid-cols-2 gap-3">
+                <div className="h-14 rounded-xl bg-white/5" />
+                <div className="h-14 rounded-xl bg-white/5" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Results Grid */}
+      {!loading && filteredItems.length === 0 && (
+        <div className="glass-panel rounded-2xl border border-white/10 p-8 text-center">
+          <Target className="mx-auto h-9 w-9 text-cyan-300/70" />
+          <h3 className="mt-2.5 text-sm font-extrabold text-white">
+            {stageView === 'final'
+              ? touchMode === 'touching_now'
+                ? 'No NIFTY 50 stock is actively touching 15m Supertrend Support/Resistance right now'
+                : 'No NIFTY 50 stock passed all 3 Supertrend touch rules yet'
+              : `No stocks matched this ${stageView.toUpperCase()} filter`}
+          </h3>
+          <p className="mx-auto mt-1.5 max-w-xl text-xs text-slate-400">
+            {stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0
+              ? `${finalCounts.sinceFlip} stocks already touched 15m Supertrend S/R earlier in this trend. Switch to "Touched Since Flip" above to review them.`
+              : (summary.rule2Count ?? 0) > 0 && stageView === 'final'
+              ? `${summary.rule2Count} stocks satisfy Rule 1 (1H) + Rule 2 (15m alignment) and are waiting for a ±${formattedTolPct}% pullback to 15m Supertrend. Click "Rule 2 · 1H + 15m Match" above to view them or adjust Tolerance %.`
+              : 'Live scanner automatically re-evaluates all 50 NIFTY stocks on each cycle.'}
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0 && (
+              <button
+                type="button"
+                onClick={() => setTouchMode('since_flip')}
+                className="rounded-xl border border-emerald-400/45 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-bold text-emerald-100 hover:bg-emerald-500/30"
+              >
+                Show Touched Since Flip ({finalCounts.sinceFlip})
+              </button>
+            )}
+            {stageView === 'final' && (summary.rule2Count ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => setStageView('rule2')}
+                className="rounded-xl border border-indigo-400/45 bg-indigo-500/20 px-3.5 py-1.5 text-xs font-bold text-indigo-100 hover:bg-indigo-500/30"
+              >
+                Inspect Rule 2 Candidates ({summary.rule2Count})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {filteredItems.length > 0 && (
+        <div className="grid gap-3 md:grid-cols-2">
+          {filteredItems.map((item) => {
+            const isBuy = item.signal === 'BUY';
+            const dayChangeNum = Number(item.dayChangePct);
+            const changePositive = Number.isFinite(dayChangeNum) && dayChangeNum >= 0;
+
+            return (
+              <article
+                key={`${stageView}-${item.symbol}`}
+                className={`glass-panel rounded-2xl border p-4 transition ${
+                  isBuy
+                    ? 'border-emerald-400/30 hover:border-emerald-400/60'
+                    : 'border-rose-400/30 hover:border-rose-400/60'
+                }`}
+              >
+                {/* Card Top Header */}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-black tracking-tight text-white">
+                        {item.symbol}
+                      </h3>
+                      {item.exchange === 'MCX' && (
+                        <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-200">
+                          MCX
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-extrabold ${
+                          isBuy
+                            ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+                            : 'border-rose-400/45 bg-rose-500/20 text-rose-200'
+                        }`}
+                      >
+                        {isBuy ? (
+                          <TrendingUp className="h-3 w-3" />
+                        ) : (
+                          <TrendingDown className="h-3 w-3" />
+                        )}
+                        {item.signal} · {isBuy ? 'Support' : 'Resistance'}
+                      </span>
+
+                      {item.touchingNow && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-extrabold text-cyan-100">
+                          <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-300" />
+                          Touching Now
+                        </span>
+                      )}
+
+                      {item.rule3Passed && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            (item.priorTouchCount ?? 0) > 0
+                              ? 'border-indigo-400/45 bg-indigo-500/20 text-indigo-100'
+                              : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                          }`}
+                        >
+                          {(item.priorTouchCount ?? 0) > 0
+                            ? `${item.priorTouchCount} Touched Before · ${item.touchCount || item.priorTouchCount}x Total`
+                            : 'Fresh 1st Touch (0 before)'}
+                        </span>
+                      )}
+
+                      {item.exactTouch && (
+                        <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                          Exact Touch
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                      <span>{item.sector || 'NIFTY 50'}</span>
+                      <span>·</span>
+                      <span>LTP {formatINR(item.ltp)}</span>
+                      {Number.isFinite(dayChangeNum) && (
+                        <span
+                          className={`font-bold ${
+                            changePositive ? 'text-emerald-300' : 'text-rose-300'
+                          }`}
+                        >
+                          ({formatPct(dayChangeNum)})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {typeof onSelectSymbol === 'function' && item.exchange !== 'MCX' && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSymbol(item.symbol)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-100 transition hover:border-cyan-300 hover:bg-cyan-500/25"
+                    >
+                      <CandlestickChart className="h-3.5 w-3.5" />
+                      <span>Chart</span>
+                      <ArrowUpRight className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Rule 1 (1H) & Rule 2 (15m) Boxes */}
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-cyan-300 uppercase">
+                      <span>Rule 1 · 1H Supertrend</span>
+                      <span className={item.signal1h === 'BUY' ? 'text-emerald-300' : 'text-rose-300'}>
+                        {item.signal1h}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs font-extrabold text-white">
+                      Level: {formatStLevel(item.supertrend1h, item)}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      Flip: {item.flipTime1hIst || '—'} · {item.barsInTrend1h ?? '—'} bars ago
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
+                    <div className="flex items-center justify-between text-[10px] font-bold text-indigo-300 uppercase">
+                      <span>Rule 2 · 15m {item.supportOrResistanceLabel || 'S/R'}</span>
+                      <span
+                        className={
+                          item.signal15m === 'BUY'
+                            ? 'text-emerald-300'
+                            : item.signal15m === 'SELL'
+                            ? 'text-rose-300'
+                            : 'text-slate-400'
+                        }
+                      >
+                        {item.signal15m || '—'}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs font-extrabold text-white">
+                      {item.supportOrResistanceType?.includes('RESISTANCE') || item.signal === 'SELL'
+                        ? 'Resistance'
+                        : 'Support'}
+                      : {formatStLevel(item.supertrend15m, item)}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-slate-400">
+                      Flip: {item.flipTime15mIst || '—'} · {item.barsInTrend15m ?? '—'} bars ago
+                    </div>
+                  </div>
+                </div>
+
+                {/* Rule 3 Touch Telemetry Footer */}
+                <div className="mt-2.5 space-y-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {item.lastTouch ? (
+                      <div className="text-slate-300">
+                        <span className="font-bold text-emerald-300">Last Touch:</span>{' '}
+                        {item.lastTouch.timeIst || '—'} @ {formatStLevel(item.lastTouch.touchPrice, item)} vs ST{' '}
+                        {formatStLevel(item.lastTouch.supertrendAtTouch, item)}{' '}
+                        <span className="text-slate-400">
+                          ({formatNumber(item.lastTouch.distancePct, 2)}% gap)
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="text-slate-400">
+                        Rule 3 pending pullback to 15m Supertrend {isBuy ? 'Support' : 'Resistance'}
+                      </div>
+                    )}
+
+                    {Number.isFinite(Number(item.liveDistancePct)) && (
+                      <div
+                        className={`font-bold ${
+                          item.touchingNow ? 'text-cyan-300' : 'text-slate-300'
+                        }`}
+                      >
+                        Live Gap: {formatNumber(item.liveDistancePct, 2)}%
+                      </div>
+                    )}
+                  </div>
+
+                  {item.rule2Passed && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-1 text-[10px] text-slate-400">
+                      <span>
+                        {isBuy ? 'Support' : 'Resistance'} touched before:{' '}
+                        <strong className="text-slate-200">{item.priorTouchCount ?? 0}x</strong>
+                        <span className="text-slate-500"> · </span>
+                        Total in trend:{' '}
+                        <strong className="text-slate-200">{item.touchCount ?? 0}x</strong>
+                      </span>
+                      {Array.isArray(item.priorTouches) && item.priorTouches.length > 0 && (
+                        <span className="truncate text-slate-400">
+                          Earlier: {item.priorTouches.map((t) => `${t.timeIst.replace(' IST', '')} (${formatStLevel(t.touchPrice, item)})`).join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Optional Failed Symbols Diagnostic */}
+      {Array.isArray(data?.failedSymbols) && data.failedSymbols.length > 0 && (
+        <div className="glass-panel rounded-xl border border-white/10 px-4 py-2.5 text-[11px] text-slate-400">
+          <button
+            type="button"
+            onClick={() => setShowFailed((v) => !v)}
+            className="font-semibold text-amber-300 hover:text-amber-200"
+          >
+            {showFailed ? 'Hide' : 'Show'} skipped symbols ({data.failedSymbols.length})
+          </button>
+          {showFailed && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {data.failedSymbols.map((f) => (
+                <span
+                  key={f.symbol}
+                  className="rounded-lg border border-white/10 bg-slate-950/60 px-2 py-0.5 text-[10px] text-slate-300"
+                >
+                  {f.symbol}: {f.reason}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

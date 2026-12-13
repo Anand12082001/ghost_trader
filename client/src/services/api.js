@@ -313,11 +313,24 @@ export const api = {
     apiFetch('/api/gann/reset-state', {
       method: 'POST',
     }),
-  getMyView: (force = false, indicatorInterval = 15) =>
-    apiFetch(
-      `/api/my-view?force=${force ? 'true' : 'false'}&indicatorInterval=${indicatorInterval}&_=${Date.now()}`
-    ),
-  getMyViewAudit: () => apiFetch(`/api/my-view/audit?_=${Date.now()}`),
+  getScanner: ({
+    force = false,
+    period = 10,
+    multiplier = 3,
+    tolerancePct = 0.1,
+    includeMcx = true,
+  } = {}) => {
+    const params = new URLSearchParams({
+      force: force ? 'true' : 'false',
+      period: String(period),
+      multiplier: String(multiplier),
+      tolerancePct: String(tolerancePct),
+      includeMcx: includeMcx ? 'true' : 'false',
+      _: String(Date.now()),
+    });
+    return apiFetch(`/api/scanner?${params.toString()}`);
+  },
+  getMyViewAudit: () => apiFetch(`/api/tips/audit?_=${Date.now()}`),
   getExclusiveNifty: ({
     force = false,
     bandMode = 'ATR',
@@ -351,14 +364,14 @@ export const api = {
       _: String(Date.now()),
     });
     if (date) params.set('date', date);
-    return apiFetch(`/api/my-view/report?${params.toString()}`);
+    return apiFetch(`/api/tips/report?${params.toString()}`);
   },
   deleteTipsReportByDate: (date) =>
-    apiFetch(`/api/my-view/report/${encodeURIComponent(date)}`, {
+    apiFetch(`/api/tips/report/${encodeURIComponent(date)}`, {
       method: 'DELETE',
     }),
   deleteAllTipsReports: () =>
-    apiFetch('/api/my-view/report', {
+    apiFetch('/api/tips/report', {
       method: 'DELETE',
     }),
   askAnalyst: ({ message, contextSymbol = '', indicatorInterval = 15, history = [], riskProfile = null }) =>

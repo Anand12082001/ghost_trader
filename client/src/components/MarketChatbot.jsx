@@ -28,7 +28,7 @@ const SUGGESTED_PROMPTS = [
   'gold mcx',
   'crude oil future',
   'analyse VOLTAS, BLUESTAR, HAVELLS',
-  'Show My View top tips today',
+  'Run live Supertrend scanner on Nifty 50 & MCX',
   'What are MCX market hours?',
 ];
 
@@ -202,7 +202,7 @@ export default function MarketChatbot({
       role: 'assistant',
       timestamp: new Date().toISOString(),
       replyText:
-        'Hi, I am **OK JAANU**, your conversational NSE/BSE & MCX AI analyst. Ask naturally in English or Hinglish (*"sbi smc setup"*, *"how about voltas stock?"*, *"voltas kaisa hai"*, *"gold mcx"*, *"analyse VOLTAS, BLUESTAR, HAVELLS"*) or ask about any indicator, fundamentals, My View tips & EOD stats.',
+        'Hi, I am **OK JAANU**, your conversational NSE/BSE & MCX AI analyst. Ask naturally in English or Hinglish (*"sbi smc setup"*, *"how about voltas stock?"*, *"voltas kaisa hai"*, *"gold mcx"*, *"analyse VOLTAS, BLUESTAR, HAVELLS"*) or ask about any indicator, fundamentals, NIFTY 50 & MCX Supertrend Scanner & EOD stats.',
       structured: null,
     },
   ]);
@@ -342,7 +342,7 @@ export default function MarketChatbot({
         role: 'assistant',
         timestamp: new Date().toISOString(),
         replyText:
-          'Chat cleared. Ask me anything — live time & market hours, My View tips, EOD report stats, trading concepts, risk calculations, or any Stock / Index / Option contract!',
+          'Chat cleared. Ask me anything — live time & market hours, NIFTY 50 & MCX Supertrend Scanner, EOD report stats, trading concepts, risk calculations, or any Stock / Index / Option contract!',
         structured: null,
       },
     ]);

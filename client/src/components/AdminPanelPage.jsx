@@ -1769,8 +1769,8 @@ export default function AdminPanelPage({
                   <option value="market" className="bg-slate-900 text-white">
                     Watchlist
                   </option>
-                  <option value="myview" className="bg-slate-900 text-white">
-                    My View
+                  <option value="scanner" className="bg-slate-900 text-white">
+                    Scanner
                   </option>
                 </select>
               </div>

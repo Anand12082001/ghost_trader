@@ -103,12 +103,12 @@ export default function LandingShowcase({
     },
     {
       num: '07',
-      tabId: 'myview',
-      icon: Compass,
-      badge: '4 Origin Tips',
-      title: 'My View',
-      summary: 'Daily picks split cleanly into Top 4 Equity tips, Index Options, 2 Futures contracts & Gann filtered stocks.',
-      highlight: 'Every call shows clear entry reason, SL, T1 & T2.',
+      tabId: 'scanner',
+      icon: Radio,
+      badge: 'NIFTY 50 + MCX',
+      title: 'Scanner',
+      summary: 'Automatic live 3-rule NIFTY 50 & MCX Supertrend scanner (1H signal, 15m confirmation & 15m Support/Resistance touch).',
+      highlight: 'Auto-runs live with Touching Now vs Touched Since Flip modes.',
     },
     {
       num: '08',
@@ -154,7 +154,7 @@ export default function LandingShowcase({
             </h2>
 
             <p className="max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
-              Real-time NIFTY Buy/Sell Bias, Gann Square of 9 screener, OI walls, F&amp;O/MCX Strategy Builder, My View calls, OK JAANU AI, and Live Momentum Radar — structured clearly in 8 easy client sections.
+              Real-time NIFTY Buy/Sell Bias, Gann Square of 9 screener, OI walls, F&amp;O/MCX Strategy Builder, NIFTY 50 &amp; MCX Supertrend Scanner, OK JAANU AI, and Live Momentum Radar — structured clearly in 8 easy client sections.
             </p>
 
             {/* Properly Aligned Access Card on First Screen */}
@@ -577,7 +577,7 @@ export default function LandingShowcase({
             },
             {
               num: '03',
-              title: 'Pick Setups From My View, Gann 9 & Strategy Builder',
+              title: 'Pick Setups From Scanner, Gann 9 & Strategy Builder',
               desc: 'Select bias-aligned Equities, Index Options, Futures, Gann Sq 9 levels, or hedged F&O/MCX spreads.',
               side: 'left',
             },

@@ -28,7 +28,7 @@ const PRO_BENEFITS = [
   'Gann Sq 9 NIFTY 500 Scanner',
   'OI Walls & Max Pain',
   'F&O / MCX Strategy Builder',
-  'My View Calls & OK JAANU AI',
+  'NIFTY 50 + MCX Supertrend Scanner & OK JAANU AI',
   'Live Pop-Up Momentum Radar',
 ];
 

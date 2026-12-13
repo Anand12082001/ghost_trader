@@ -82,3 +82,36 @@ export function useNseMarketOpen(checkEveryMs = 30_000) {
   return isOpen;
 }
 
+/**
+ * Evaluates live MCX Commodity Exchange hours in Asia/Kolkata (Mon–Fri, 09:00–23:55 IST).
+ */
+export function getMcxMarketState(date = new Date()) {
+  const nse = getNseMarketState(date);
+  const isOpen = Boolean(nse.isWeekday && nse.mins >= 9 * 60 && nse.mins <= 23 * 60 + 55);
+  return {
+    ...nse,
+    isOpen,
+    label: isOpen ? 'MCX LIVE' : 'MCX CLOSED',
+  };
+}
+
+export function useMcxMarketOpen(checkEveryMs = 30_000) {
+  const [isOpen, setIsOpen] = useState(() => getMcxMarketState().isOpen);
+
+  useEffect(() => {
+    const syncState = () => {
+      const next = getMcxMarketState().isOpen;
+      setIsOpen((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(syncState, checkEveryMs);
+    document.addEventListener('visibilitychange', syncState);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncState);
+    };
+  }, [checkEveryMs]);
+
+  return isOpen;
+}
+
+

@@ -17,6 +17,7 @@ import {
   LogOut,
   Palette,
   PhoneCall,
+  Radio,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -46,8 +47,8 @@ import MarketBackground3D, {
 } from './components/MarketBackground3D.jsx';
 import MarketChatbot from './components/MarketChatbot.jsx';
 import MarketExplorer from './components/MarketExplorer.jsx';
-import MyViewPage from './components/MyViewPage.jsx';
 import NotificationsPage, { buildAllNotifications } from './components/NotificationsPage.jsx';
+import ScannerPage from './components/ScannerPage.jsx';
 import OiPredictionSection from './components/OiPredictionSection.jsx';
 import RawJsonInspector from './components/RawJsonInspector.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
@@ -56,7 +57,7 @@ import SummaryCards from './components/SummaryCards.jsx';
 import TipsReportPage from './components/TipsReportPage.jsx';
 import { api, setClientToken } from './services/api.js';
 import { formatDateTime } from './utils/formatters.js';
-import { useNseMarketOpen } from './utils/marketHours.js';
+import { useMcxMarketOpen, useNseMarketOpen } from './utils/marketHours.js';
 
 export default function App() {
   const [bgTheme, setBgTheme] = useState(() => {
@@ -100,6 +101,7 @@ export default function App() {
   const [gannNifty500Data, setGannNifty500Data] = useState(null);
   const [gannIndexData, setGannIndexData] = useState(null);
   const [momentumSnapshot, setMomentumSnapshot] = useState(null);
+  const [scannerData, setScannerData] = useState(null);
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [notificationsRefreshing, setNotificationsRefreshing] = useState(false);
   const [notificationsSyncedAt, setNotificationsSyncedAt] = useState(null);
@@ -172,6 +174,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const marketOpen = useNseMarketOpen();
+  const mcxMarketOpen = useMcxMarketOpen();
 
   const openClientAuth = useCallback((mode = 'login', { nextTab = null, reason = '' } = {}) => {
     setClientAuthModal({
@@ -206,6 +209,7 @@ export default function App() {
         setGannNifty500Data(null);
         setGannIndexData(null);
         setMomentumSnapshot(null);
+        setScannerData(null);
         setAdminNotifications([]);
         setActiveTab('overview');
       } else {
@@ -214,12 +218,14 @@ export default function App() {
           api.getGannIndexOptions(false).catch(() => null),
           api.getLiveMomentumMonitor(false).catch(() => null),
           api.getUserNotifications().catch(() => null),
+          api.getScanner({ force: false }).catch(() => null),
         ])
-          .then(([gannRes, idxRes, momRes, admNotifRes]) => {
+          .then(([gannRes, idxRes, momRes, admNotifRes, scanRes]) => {
             if (gannRes) setGannNifty500Data(gannRes);
             if (idxRes) setGannIndexData(idxRes);
             if (momRes) setMomentumSnapshot(momRes);
             if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
+            if (scanRes) setScannerData(scanRes);
             setNotificationsSyncedAt(new Date().toISOString());
           })
           .catch(() => {
@@ -299,7 +305,7 @@ export default function App() {
     };
   }, [marketOpen, isSamplePreview, activeTab, clientUser]);
 
-  // Refresh Admin notifications (and Gann snapshots while market is open) every 30s
+  // Refresh Admin notifications (plus Gann & Scanner batches while markets are open) every 30s
   useEffect(() => {
     if (!clientUser) return undefined;
     let cancelled = false;
@@ -307,16 +313,19 @@ export default function App() {
       if (document.visibilityState === 'hidden') return;
       try {
         const shouldPollMarketGann = marketOpen && activeTab !== 'gann';
-        const [admNotifRes, gannRes, idxRes] = await Promise.all([
+        const shouldPollScanner = (marketOpen || mcxMarketOpen) && activeTab !== 'scanner';
+        const [admNotifRes, gannRes, idxRes, scanRes] = await Promise.all([
           api.getUserNotifications().catch(() => null),
           shouldPollMarketGann ? api.getGannNifty500(false).catch(() => null) : Promise.resolve(null),
           shouldPollMarketGann ? api.getGannIndexOptions(false).catch(() => null) : Promise.resolve(null),
+          shouldPollScanner ? api.getScanner({ force: false }).catch(() => null) : Promise.resolve(null),
         ]);
         if (!cancelled && Array.isArray(admNotifRes?.items)) {
           setAdminNotifications(admNotifRes.items);
         }
         if (!cancelled && gannRes) setGannNifty500Data(gannRes);
         if (!cancelled && idxRes) setGannIndexData(idxRes);
+        if (!cancelled && scanRes) setScannerData(scanRes);
         if (!cancelled) setNotificationsSyncedAt(new Date().toISOString());
       } catch {
         // Non-blocking notification refresh
@@ -327,7 +336,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [marketOpen, clientUser, activeTab]);
+  }, [marketOpen, mcxMarketOpen, clientUser, activeTab]);
 
   const notificationFeed = useMemo(
     () =>
@@ -335,9 +344,10 @@ export default function App() {
         gannNifty500Data,
         gannIndexData,
         momentumSnapshot,
+        scannerData,
         adminNotifications,
       }),
-    [gannNifty500Data, gannIndexData, momentumSnapshot, adminNotifications]
+    [gannNifty500Data, gannIndexData, momentumSnapshot, scannerData, adminNotifications]
   );
 
   const unreadNotificationCount = useMemo(() => {
@@ -376,21 +386,23 @@ export default function App() {
     if (!clientUser) return;
     setNotificationsRefreshing(true);
     try {
-      const [gannRes, idxRes, momRes, admNotifRes] = await Promise.all([
+      const [gannRes, idxRes, momRes, admNotifRes, scanRes] = await Promise.all([
         api.getGannNifty500(marketOpen).catch(() => null),
         api.getGannIndexOptions(marketOpen).catch(() => null),
         api.getLiveMomentumMonitor(marketOpen).catch(() => null),
         api.getUserNotifications().catch(() => null),
+        api.getScanner({ force: Boolean(marketOpen || mcxMarketOpen) }).catch(() => null),
       ]);
       if (gannRes) setGannNifty500Data(gannRes);
       if (idxRes) setGannIndexData(idxRes);
       if (momRes) setMomentumSnapshot(momRes);
       if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
+      if (scanRes) setScannerData(scanRes);
       setNotificationsSyncedAt(new Date().toISOString());
     } finally {
       setNotificationsRefreshing(false);
     }
-  }, [clientUser, marketOpen]);
+  }, [clientUser, marketOpen, mcxMarketOpen]);
 
   const requireClientAccess = (targetTab, reason) => {
     if (!clientUser) {
@@ -765,7 +777,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Row 2: Dedicated Aligned Horizontal Navigation Strip (Home, Products, Watchlist, My View) */}
+        {/* Row 2: Dedicated Aligned Horizontal Navigation Strip (Home, Products, Watchlist, Scanner) */}
         <div className="border-t border-white/10 bg-black/30">
           <nav
             aria-label="Main Navigation"
@@ -872,7 +884,7 @@ export default function App() {
                   </div>
 
                   {renderNavTab({ id: 'market', label: 'Watchlist', icon: CandlestickChart })}
-                  {renderNavTab({ id: 'myview', label: 'My View', icon: Compass })}
+                  {renderNavTab({ id: 'scanner', label: 'Scanner', icon: Radio })}
                   {renderNavTab({
                     id: 'notifications',
                     label: 'Notifications',
@@ -1097,14 +1109,20 @@ export default function App() {
 
         {clientUser && activeTab === 'builder' && <StrategyBuilderPage />}
 
-        {clientUser && activeTab === 'myview' && (
-          <MyViewPage onSelectSymbol={handleSelectSymbol} />
+        {clientUser && activeTab === 'scanner' && (
+          <ScannerPage
+            onSelectSymbol={handleSelectSymbol}
+            onScanUpdated={setScannerData}
+            onOpenNotifications={() => handleTabSelect('notifications')}
+          />
         )}
 
         {clientUser && activeTab === 'exclusive-nifty' && <ExclusiveNiftyPage />}
 
         {clientUser && activeTab === 'notifications' && (
           <NotificationsPage
+            scannerItems={notificationFeed.scannerItems}
+            scannerBatches={scannerData?.liveEntryBatches || []}
             gannItems={notificationFeed.gannItems}
             otherItems={notificationFeed.otherItems}
             readIds={readNotificationIds}
@@ -1113,6 +1131,7 @@ export default function App() {
             niftyBias={niftyBias}
             authStatus={authStatus}
             marketOpen={marketOpen}
+            mcxMarketOpen={mcxMarketOpen}
             isAdmin={isAdmin}
             onRefresh={refreshAllNotifications}
             onMarkRead={markNotificationRead}

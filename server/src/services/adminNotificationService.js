@@ -105,7 +105,7 @@ export function createAdminNotificationService({
       .toUpperCase()
       .replace(/[^A-Z0-9:&._-]/g, '')
       .slice(0, 24);
-    const allowedTabs = ['bias', 'gann', 'oi', 'builder', 'market', 'myview', 'overview'];
+    const allowedTabs = ['bias', 'gann', 'oi', 'builder', 'market', 'scanner', 'overview'];
     const rawTab = String(input.targetTab || '').trim().toLowerCase();
     const targetTab = allowedTabs.includes(rawTab) ? rawTab : '';
 

@@ -25,7 +25,6 @@ import {
 import { evaluateNifty10Indicators } from '../src/services/technicalIndicators.js';
 import { analyzeOptionChain, getIndicesOiPredictions, resolveMcxCommodityConfig } from '../src/services/optionChainService.js';
 import { getIstClock, isNseMarketOpen } from '../src/services/historyService.js';
-import { buildMyViewRecommendations } from '../src/services/myViewService.js';
 import {
   analyzeSwingStructure,
   buildTradeEntryPlan,
@@ -1599,308 +1598,7 @@ test('GET /api/gann/calc and GET /api/gann/nifty100 enforce Res-High SELL, Sup-L
   }
 });
 
-test('GET /api/my-view separates 4 origins with reasons: top 4 equity tips, index options, 2 futures contracts, and Gann filtered stocks', async () => {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-myview-test-'));
-  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
-  const dataFile = path.join(tmpDir, 'sheet-data.json');
-  const manualFile = path.join(tmpDir, 'manual-bias.json');
-  const oiFile = path.join(tmpDir, 'oi-predictions.json');
-  const gannFile = path.join(tmpDir, 'gann-nifty100.json');
-  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
-  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
-
-  await fs.writeFile(
-    dataFile,
-    JSON.stringify({
-      source: 'test_fixture',
-      data: { stocks: [] },
-    }),
-    'utf8'
-  );
-  await fs.writeFile(
-    manualFile,
-    JSON.stringify({ manualSellPct: 0, manualBuyPct: 0 }),
-    'utf8'
-  );
-  await fs.writeFile(
-    liveFile,
-    JSON.stringify({
-      source: 'public_nse_live',
-      syncedAt: new Date().toISOString(),
-      niftyBias: { sellPct: 62, buyPct: 14, dominant: 'SELL', leadPct: 48 },
-      weights: {
-        excel: { rawSellPct: 48, rawBuyPct: 24, sellPct: 12, buyPct: 6 },
-        indicators: { timeframe: '15m', buyCount: 1, sellCount: 9, neutralCount: 0, sellPct: 45, buyPct: 5, livePrice: 25610 },
-        manual: { sellPct: 0, buyPct: 0 },
-      },
-      stocks: [
-        { symbol: 'RELIANCE', ltp: 1280, open: 1300, high: 1304, low: 1275, prevClose: 1298 },
-        { symbol: 'TCS', ltp: 3420, open: 3480, high: 3485, low: 3415, prevClose: 3470 },
-        { symbol: 'INFY', ltp: 1510, open: 1542, high: 1545, low: 1505, prevClose: 1538 },
-        { symbol: 'HDFCBANK', ltp: 1685, open: 1712, high: 1715, low: 1680, prevClose: 1708 },
-        { symbol: 'SBIN', ltp: 822, open: 805, high: 826, low: 802, prevClose: 810 },
-      ],
-    }),
-    'utf8'
-  );
-
-  const buildBearishChart = (basePrice, step = 1.4) => {
-    const timestamps = [];
-    const open = [];
-    const high = [];
-    const low = [];
-    const close = [];
-    const volume = [];
-    for (let i = 0; i < 60; i++) {
-      timestamps.push(1763900000 + i * 900);
-      const px = basePrice - i * step;
-      open.push(px + 2);
-      high.push(px + 5);
-      low.push(px - 5);
-      close.push(px);
-      volume.push(15000);
-    }
-    return {
-      chart: {
-        result: [
-          {
-            meta: { regularMarketPrice: close[close.length - 1], previousClose: basePrice, currency: 'INR', exchangeName: 'NSE' },
-            timestamp: timestamps,
-            indicators: { quote: [{ open, high, low, close, volume }] },
-          },
-        ],
-      },
-    };
-  };
-
-  const fakeFetch = async (url) => {
-    const s = String(url);
-    const makeJson = (body) =>
-      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-
-    if (s.includes('INDIAVIX')) {
-      return makeJson({
-        chart: {
-          result: [
-            {
-              meta: { regularMarketPrice: 17.2, chartPreviousClose: 16.5, symbol: '^INDIAVIX' },
-              timestamp: [1764215100],
-              indicators: { quote: [{ open: [16.8], high: [17.5], low: [16.5], close: [17.2], volume: [0] }] },
-            },
-          ],
-        },
-      });
-    }
-    if (s.includes('query=NIFTY%20FUT')) {
-      return makeJson({
-        data: {
-          content: [
-            { id: 'NIFTY26DECFUT', title: 'NIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future' },
-          ],
-        },
-      });
-    }
-    if (s.includes('query=BANKNIFTY%20FUT')) {
-      return makeJson({
-        data: {
-          content: [
-            { id: 'BANKNIFTY26DECFUT', title: 'BANKNIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future' },
-          ],
-        },
-      });
-    }
-    if (s.includes('/NIFTY26DECFUT/latest')) {
-      return makeJson({
-        ltp: 25699.3,
-        open: 25952,
-        high: 26000,
-        low: 25681,
-        close: 26029.4,
-        dayChange: -330.1,
-        dayChangePerc: -1.27,
-        openInterest: 189153,
-        prevOpenInterest: 192312,
-        oiDayChangePerc: -1.64,
-        totalBuyQty: 129285,
-        totalSellQty: 293605,
-        volume: 761,
-      });
-    }
-    if (s.includes('/BANKNIFTY26DECFUT/latest')) {
-      return makeJson({
-        ltp: 63281.2,
-        open: 63695.2,
-        high: 64099,
-        low: 63222,
-        close: 63858.2,
-        dayChange: -577,
-        dayChangePerc: -0.9,
-        openInterest: 50269,
-        prevOpenInterest: 48567,
-        oiDayChangePerc: 3.5,
-        totalBuyQty: 35610,
-        totalSellQty: 59850,
-        volume: 604,
-      });
-    }
-    if (s.includes('/option_chain/nifty-bank')) {
-      return makeJson({
-        optionChain: {
-          expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 30 },
-          optionChains: [
-            { strikePrice: 6300000, callOption: { openInterest: 8000, prevOpenInterest: 7000, ltp: 580 }, putOption: { openInterest: 12000, prevOpenInterest: 10500, ltp: 290 } },
-            { strikePrice: 6320000, callOption: { openInterest: 19000, prevOpenInterest: 14000, ltp: 410 }, putOption: { openInterest: 11000, prevOpenInterest: 10000, ltp: 390 } },
-            { strikePrice: 6350000, callOption: { openInterest: 24000, prevOpenInterest: 18000, ltp: 240 }, putOption: { openInterest: 5000, prevOpenInterest: 4800, ltp: 570 } },
-          ],
-        },
-      });
-    }
-    if (s.includes('/option_chain/nifty')) {
-      return makeJson({
-        optionChain: {
-          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
-          optionChains: [
-            { strikePrice: 2540000, callOption: { openInterest: 5000, prevOpenInterest: 4500, ltp: 295 }, putOption: { openInterest: 16000, prevOpenInterest: 14000, ltp: 64 } },
-            { strikePrice: 2560000, callOption: { openInterest: 22000, prevOpenInterest: 16000, ltp: 148 }, putOption: { openInterest: 13000, prevOpenInterest: 11500, ltp: 132 } },
-            { strikePrice: 2580000, callOption: { openInterest: 28000, prevOpenInterest: 21000, ltp: 54 }, putOption: { openInterest: 6000, prevOpenInterest: 5800, ltp: 245 } },
-          ],
-        },
-      });
-    }
-    if (s.includes('/option_chain/sp-bse-sensex')) {
-      return makeJson({
-        optionChain: {
-          expiryDetailsDto: { currentExpiry: '2026-12-03', expiryLotSize: 20 },
-          optionChains: [
-            { strikePrice: 8380000, callOption: { openInterest: 7000, prevOpenInterest: 6500, ltp: 520 }, putOption: { openInterest: 14000, prevOpenInterest: 12000, ltp: 190 } },
-            { strikePrice: 8400000, callOption: { openInterest: 20000, prevOpenInterest: 15000, ltp: 340 }, putOption: { openInterest: 15000, prevOpenInterest: 13000, ltp: 325 } },
-            { strikePrice: 8420000, callOption: { openInterest: 25000, prevOpenInterest: 20000, ltp: 195 }, putOption: { openInterest: 6000, prevOpenInterest: 5500, ltp: 500 } },
-          ],
-        },
-      });
-    }
-    if (s.includes('M%26M.NS') || s.includes('M&M.NS')) {
-      return makeJson({
-        chart: {
-          result: [
-            {
-              meta: { regularMarketPrice: 2452, previousClose: 2445, currency: 'INR', exchangeName: 'NSE' },
-              timestamp: [1764215100],
-              indicators: { quote: [{ open: [2450], high: [2461.45], low: [2444], close: [2452], volume: [1000] }] },
-            },
-          ],
-        },
-      });
-    }
-    if (s.includes('DMART.NS')) {
-      return makeJson({
-        chart: {
-          result: [
-            {
-              meta: { regularMarketPrice: 98.8, previousClose: 100, currency: 'INR', exchangeName: 'NSE' },
-              timestamp: [1764215100],
-              indicators: { quote: [{ open: [99], high: [99.8], low: [97.56], close: [98.8], volume: [1000] }] },
-            },
-          ],
-        },
-      });
-    }
-    if (s.includes('%5ENSEBANK')) return makeJson(buildBearishChart(63600, 5.5));
-    if (s.includes('%5EBSESN')) return makeJson(buildBearishChart(84200, 4.0));
-    if (s.includes('TCS.NS')) return makeJson(buildBearishChart(3480, 1.0));
-    if (s.includes('INFY.NS')) return makeJson(buildBearishChart(1545, 0.5));
-    if (s.includes('HDFCBANK.NS')) return makeJson(buildBearishChart(1715, 0.5));
-    if (s.includes('RELIANCE.NS')) return makeJson(buildBearishChart(1305, 0.4));
-    if (s.includes('SBIN.NS')) return makeJson(buildBearishChart(805, -0.3));
-    return makeJson(buildBearishChart(25680, 1.2));
-  };
-
-  const store = createSessionStore();
-  const app = createApp({
-    store,
-    fetchImpl: fakeFetch,
-    sheetOptions: {
-      dataFile,
-      liveFile,
-      manualFile,
-      oiFile,
-      gannFile,
-      gannStateFile,
-      myViewFile,
-      tipsReportFile: path.join(tmpDir, 'tips-eod-report.json'),
-      gannSymbols: ['M&M', 'DMART', 'TCS'],
-    },
-  });
-  const server = http.createServer(app);
-  await new Promise((resolve) => server.listen(0, resolve));
-  const { port } = server.address();
-
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/my-view?force=true&indicatorInterval=15`).then((r) =>
-      r.json()
-    );
-
-    assert.equal(res.marketBiasDirection, 'BEARISH');
-    assert.equal(res.indiaVix.value, 17.2);
-
-    // Origin 1: Top 4 equity tips with explicit origin + reason
-    const eq = res.sections.equityTips;
-    assert.equal(eq.origin, 'NIFTY_BIAS_INDICATORS');
-    assert.equal(eq.items.length, 4);
-    for (const item of eq.items) {
-      assert.equal(item.origin, 'NIFTY_BIAS_INDICATORS');
-      assert.ok(item.reason && item.reason.length > 30);
-      assert.ok(item.stopLoss > 0 && item.target1 > 0);
-    }
-
-    // Origin 2: Index options based on Market Bias + OI & Levels
-    const opt = res.sections.indexOptions;
-    assert.equal(opt.origin, 'MARKET_BIAS_OI_LEVELS');
-    assert.ok(opt.items.length >= 2);
-    for (const item of opt.items) {
-      assert.equal(item.origin, 'MARKET_BIAS_OI_LEVELS');
-      assert.ok(item.contractName && item.optionType);
-      assert.ok(item.reason && item.reason.includes('PCR'));
-    }
-
-    // Origin 3: 2 Live Futures contracts (ranked by conviction across Index + F&O Stocks)
-    const fut = res.sections.futuresEntries;
-    assert.equal(fut.origin, 'LIVE_FUTURES_ANALYSIS');
-    assert.equal(fut.items.length, 2);
-    const futSymbols = fut.items.map((x) => x.contractSymbol);
-    assert.ok(futSymbols.includes('NIFTY26DECFUT'));
-    assert.ok(futSymbols.includes('BANKNIFTY26DECFUT'));
-    const bnfFut = fut.items.find((x) => x.contractSymbol === 'BANKNIFTY26DECFUT');
-    assert.equal(bnfFut.oiBuildup, 'SHORT BUILDUP');
-    for (const item of fut.items) {
-      assert.equal(item.origin, 'LIVE_FUTURES_ANALYSIS');
-      assert.ok(item.generatedAt && item.generatedTimeIst.includes('IST'));
-      assert.ok(item.reason && item.reason.includes('Basis'));
-    }
-
-    // Origin 4: Gann filtered stock recommendations directly passed through with reasons
-    const gann = res.sections.gannRecommendations;
-    assert.equal(gann.origin, 'GANN_SQ9_FILTER');
-    assert.equal(gann.items.length, 2);
-    for (const item of gann.items) {
-      assert.equal(item.origin, 'GANN_SQ9_FILTER');
-      assert.ok(item.generatedAt && item.generatedTimeIst.includes('IST'));
-      assert.ok(item.reason && item.reason.includes('0.002%'));
-      assert.ok(!item.reason.includes('undefined%'));
-    }
-
-    // EOD Report captures all generated tips with generated time & status
-    const eodReport = await fetch(`http://127.0.0.1:${port}/api/my-view/report`).then((r) => r.json());
-    assert.equal(eodReport.summary.totalTips, res.reportSummary.totalTips);
-    assert.equal(eodReport.byOrigin.length, 4);
-    assert.ok(eodReport.items.every((row) => row.generatedTimeIst && row.status));
-  } finally {
-    server.close();
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test('Origin 3 supports F&O Stock Futures & tips tracker follows Target/Stoploss outcomes through EOD report', async () => {
+test('Tips tracker follows Target/Stoploss outcomes through EOD report', async () => {
   // Unit test pure lifecycle state machine: Target 1 -> Target 2 lock, and Stoploss lock
   const sellCall = {
     callKey: 'TEST:SELL:1',
@@ -1941,195 +1639,40 @@ test('Origin 3 supports F&O Stock Futures & tips tracker follows Target/Stoploss
   assert.equal(buyStopCall.completed, true);
   assert.ok(buyStopCall.pnlPct < 0);
 
-  // Full route integration: F&O Stock Future wins Origin 3 slot & live follow updates EOD report
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-stockfut-eod-'));
-  const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
-  const dataFile = path.join(tmpDir, 'sheet-data.json');
-  const manualFile = path.join(tmpDir, 'manual-bias.json');
-  const oiFile = path.join(tmpDir, 'oi-predictions.json');
-  const gannFile = path.join(tmpDir, 'gann-nifty100.json');
-  const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
-  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
+  // Verify /api/tips/report serves persisted EOD reports over HTTP
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghost-tips-eod-'));
   const tipsReportFile = path.join(tmpDir, 'tips-eod-report.json');
-
-  await fs.writeFile(dataFile, JSON.stringify({ source: 'test', data: { stocks: [] } }), 'utf8');
-  await fs.writeFile(manualFile, JSON.stringify({ manualSellPct: 0, manualBuyPct: 0 }), 'utf8');
+  const oiFile = path.join(tmpDir, 'oi-predictions.json');
   await fs.writeFile(
-    liveFile,
+    tipsReportFile,
     JSON.stringify({
-      source: 'public_nse_live',
-      syncedAt: new Date().toISOString(),
-      niftyBias: { sellPct: 68, buyPct: 10, dominant: 'SELL', leadPct: 58 },
-      weights: {
-        excel: { rawSellPct: 55, rawBuyPct: 15, sellPct: 13.75, buyPct: 3.75 },
-        indicators: { timeframe: '15m', buyCount: 0, sellCount: 10, neutralCount: 0, sellPct: 50, buyPct: 0, livePrice: 25610 },
-        manual: { sellPct: 0, buyPct: 0 },
+      days: {
+        '2026-11-28': {
+          date: '2026-11-28',
+          updatedAt: '2026-11-28T09:15:00Z',
+          items: [sellCall, buyStopCall],
+        },
       },
-      stocks: [
-        { symbol: 'RELIANCE', ltp: 1360, open: 1412, high: 1415, low: 1356, prevClose: 1410 },
-        { symbol: 'TCS', ltp: 3420, open: 3440, high: 3445, low: 3415, prevClose: 3435 },
-        { symbol: 'INFY', ltp: 1510, open: 1520, high: 1525, low: 1505, prevClose: 1518 },
-        { symbol: 'HDFCBANK', ltp: 1685, open: 1695, high: 1699, low: 1682, prevClose: 1692 },
-      ],
     }),
     'utf8'
   );
 
-  let relianceFutLtp = 1362;
-  let relianceCashLtp = 1360;
-
-  const buildBearishChart = (basePrice, step = 1.1) => {
-    const timestamps = [];
-    const open = [];
-    const high = [];
-    const low = [];
-    const close = [];
-    const volume = [];
-    for (let i = 0; i < 55; i++) {
-      timestamps.push(1763900000 + i * 900);
-      const px = basePrice - i * step;
-      open.push(px + 1.5);
-      high.push(px + 3);
-      low.push(px - 3);
-      close.push(px);
-      volume.push(12000);
-    }
-    return {
-      chart: {
-        result: [
-          {
-            meta: { regularMarketPrice: close[close.length - 1], previousClose: basePrice, currency: 'INR', exchangeName: 'NSE' },
-            timestamp: timestamps,
-            indicators: { quote: [{ open, high, low, close, volume }] },
-          },
-        ],
-      },
-    };
-  };
-
-  const fakeFetch = async (url) => {
-    const s = String(url);
-    const makeJson = (b) =>
-      new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
-
-    if (s.includes('INDIAVIX')) {
-      return makeJson({
-        chart: {
-          result: [{ meta: { regularMarketPrice: 17.5, chartPreviousClose: 16.5 }, timestamp: [1764215100], indicators: { quote: [{ open: [16.8], high: [17.8], low: [16.5], close: [17.5], volume: [0] }] } }],
-        },
-      });
-    }
-    if (s.includes('query=NIFTY%20FUT')) {
-      return makeJson({ data: { content: [{ id: 'NIFTY26DECFUT', title: 'NIFTY 29 Dec Fut', expiry: '2026-12-29', entity_type: 'Future' }] } });
-    }
-    if (s.includes('query=RELIANCE%20FUT')) {
-      return makeJson({
-        data: {
-          content: [
-            {
-              id: 'RELIANCE26DECFUT',
-              title: 'RELIANCE 29 Dec Fut',
-              expiry: '2026-12-29',
-              underlying_search_id: 'reliance-industries-ltd',
-              entity_type: 'Future',
-            },
-          ],
-        },
-      });
-    }
-    if (s.includes('/RELIANCE26DECFUT/latest')) {
-      return makeJson({
-        ltp: relianceFutLtp,
-        open: 1412,
-        high: 1416,
-        low: 1320,
-        close: 1410,
-        dayChange: relianceFutLtp - 1410,
-        dayChangePerc: -3.4,
-        openInterest: 320000,
-        prevOpenInterest: 295000,
-        oiDayChangePerc: 8.47,
-        totalBuyQty: 40000,
-        totalSellQty: 185000,
-      });
-    }
-    if (s.includes('/NIFTY26DECFUT/latest')) {
-      return makeJson({
-        ltp: 25620,
-        open: 25660,
-        high: 25670,
-        low: 25600,
-        close: 25650,
-        dayChange: -30,
-        dayChangePerc: -0.12,
-        openInterest: 185000,
-        prevOpenInterest: 186000,
-        oiDayChangePerc: -0.5,
-        totalBuyQty: 100000,
-        totalSellQty: 110000,
-      });
-    }
-    if (s.includes('/option_chain/reliance-industries-ltd')) {
-      return makeJson({ optionChain: { expiryDetailsDto: { currentExpiry: '2026-12-29', expiryLotSize: 500 }, optionChains: [] } });
-    }
-    if (s.includes('/option_chain/nifty')) {
-      return makeJson({
-        optionChain: {
-          expiryDetailsDto: { currentExpiry: '2026-12-01', expiryLotSize: 65 },
-          optionChains: [{ strikePrice: 2560000, callOption: { openInterest: 25000, prevOpenInterest: 19000, ltp: 140 }, putOption: { openInterest: 12000, prevOpenInterest: 12000, ltp: 135 } }],
-        },
-      });
-    }
-    if (s.includes('RELIANCE.NS')) {
-      return makeJson(buildBearishChart(relianceCashLtp + 25, 0.45));
-    }
-    if (s.includes('%5ENSEBANK')) return makeJson(buildBearishChart(63400, 0.2));
-    return makeJson(buildBearishChart(25650, 0.3));
-  };
-
   const store = createSessionStore();
   const app = createApp({
     store,
-    fetchImpl: fakeFetch,
-    sheetOptions: {
-      dataFile,
-      liveFile,
-      manualFile,
-      oiFile,
-      gannFile,
-      gannStateFile,
-      myViewFile,
-      tipsReportFile,
-      gannSymbols: ['TCS'],
-    },
+    sheetOptions: { tipsReportFile, oiFile },
   });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, resolve));
   const { port } = server.address();
 
   try {
-    const mv = await fetch(`http://127.0.0.1:${port}/api/my-view?force=true`).then((r) => r.json());
-    const futItems = mv.sections.futuresEntries.items;
-    assert.equal(futItems.length, 2);
-    const relFut = futItems.find((f) => f.contractSymbol === 'RELIANCE26DECFUT');
-    assert.ok(relFut, 'RELIANCE26DECFUT stock future should win one of top 2 Futures entries');
-    assert.equal(relFut.instrumentType, 'STOCK_FUTURE');
-    assert.equal(relFut.lotSize, 500);
-    assert.equal(relFut.oiBuildup, 'SHORT BUILDUP');
-    assert.ok(relFut.generatedTimeIst.includes('IST'));
-
-    // Now simulate live price hitting RELIANCE26DECFUT Target 2 cleanly, then verify EOD report follow-up!
-    relianceFutLtp = Math.max(100, Number((relFut.target2 - 5).toFixed(2)));
-    const reportAfterMove = await fetch(`http://127.0.0.1:${port}/api/my-view/report?refresh=true`).then((r) =>
-      r.json()
+    const eod = await fetch(`http://127.0.0.1:${port}/api/tips/report?date=2026-11-28&refresh=false`).then(
+      (r) => r.json()
     );
-    const trackedFut = reportAfterMove.items.find((i) => i.symbol === 'RELIANCE26DECFUT');
-    assert.ok(trackedFut);
-    assert.equal(trackedFut.status, 'TARGET 2 HIT');
-    assert.equal(trackedFut.outcome, 'TARGET');
-    assert.equal(trackedFut.generatedTimeIst, relFut.generatedTimeIst);
-    assert.ok(trackedFut.completedTimeIst && trackedFut.completedTimeIst.includes('IST'));
-    assert.ok(reportAfterMove.summary.targetsCompletedCount >= 1);
+    assert.equal(eod.selectedDate, '2026-11-28');
+    assert.equal(eod.items.length, 2);
+    assert.ok(eod.summary.targetsCompletedCount >= 1);
   } finally {
     server.close();
     await fs.rm(tmpDir, { recursive: true, force: true });
@@ -2301,7 +1844,7 @@ test('OK JAANU handles time/clock, greetings, math/risk sizing, concepts, focuse
     assert.equal(cmpRes.structured.items.length, 2);
 
     const optAdvice = await ask('which option should I buy CE or PE?');
-    assert.equal(optAdvice.structured.mode, 'my_view');
+    assert.equal(optAdvice.structured.mode, 'suggest_best_option');
     assert.ok(optAdvice.replyText.includes('Index Option Suggestions'));
 
     const summaryRes = await ask('in short please', '', [
@@ -3829,7 +3372,6 @@ test('39. market-closed guard serves saved snapshots with 0 network calls unless
   const manualFile = path.join(tmpDir, 'manual-bias.json');
   const gannFile = path.join(tmpDir, 'gann-nifty500.json');
   const oiFile = path.join(tmpDir, 'oi-predictions.json');
-  const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
 
   try {
     await fs.writeFile(
@@ -3854,11 +3396,6 @@ test('39. market-closed guard serves saved snapshots with 0 network calls unless
     await fs.writeFile(
       oiFile,
       JSON.stringify({ indices: [{ symbol: 'NIFTY', pcr: 1.1 }] }),
-      'utf8'
-    );
-    await fs.writeFile(
-      myViewFile,
-      JSON.stringify({ generatedAt: '2026-12-01T10:00:00Z', sections: { equityTips: { items: [] } } }),
       'utf8'
     );
 
@@ -3922,15 +3459,6 @@ test('39. market-closed guard serves saved snapshots with 0 network calls unless
     assert.equal(netCalls, 0);
     assert.equal(closedOi.marketClosed, true);
     assert.equal(closedOi.indices[0].symbol, 'NIFTY');
-
-    const closedMyView = await buildMyViewRecommendations({
-      force: false,
-      fetchImpl: trackingFetch,
-      sheetOptions: { myViewFile, gannFile, oiFile, dataFile },
-      isMarketOpenFn: () => false,
-    });
-    assert.equal(netCalls, 0);
-    assert.equal(closedMyView.marketClosed, true);
 
     const closedMonitor = createLiveMomentumMonitor({
       fetchImpl: trackingFetch,
@@ -5411,7 +4939,7 @@ test('49. Admin can delete History and EOD Reports by single date or delete all,
     assert.equal(clientDelHist.status, 403);
     assert.equal((await clientDelHist.json()).code, 'ADMIN_REQUIRED');
 
-    const clientDelEod = await fetch(`${baseUrl}/api/my-view/report`, {
+    const clientDelEod = await fetch(`${baseUrl}/api/tips/report`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${clientVerify.token}` },
     });
@@ -5437,7 +4965,7 @@ test('49. Admin can delete History and EOD Reports by single date or delete all,
     assert.equal(delAllHist.records.length, 0);
 
     // 3. Admin deletes single EOD Report date then deletes all remaining EOD Reports
-    const delOneEod = await fetch(`${baseUrl}/api/my-view/report/2026-12-03`, {
+    const delOneEod = await fetch(`${baseUrl}/api/tips/report/2026-12-03`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     }).then((r) => r.json());
@@ -5446,7 +4974,7 @@ test('49. Admin can delete History and EOD Reports by single date or delete all,
     assert.deepEqual(delOneEod.report.availableDates, ['2026-12-04']);
     assert.equal(delOneEod.report.summary.totalTips, 1);
 
-    const delAllEod = await fetch(`${baseUrl}/api/my-view/report`, {
+    const delAllEod = await fetch(`${baseUrl}/api/tips/report`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     }).then((r) => r.json());
@@ -5886,7 +5414,7 @@ test('52. NIFTY Bias prioritizes official NSE Open/PrevClose from TradingView & 
   }
 });
 
-test('53. Exclusive Nifty & My View accuracy filters enforce wick rejection, Dual-Lock, OI wall buffer, session/expiry theta gates, RelVol/VWAP extension & Origin 5 trailing ledger', async () => {
+test('53. Exclusive Nifty accuracy filters enforce wick rejection, Dual-Lock, OI wall buffer, session/expiry theta gates & Origin 5 trailing ledger', async () => {
   const {
     buildExclusiveNiftyAnalysis,
     evaluateSessionWindowFilter,
@@ -6069,164 +5597,12 @@ test('53. Exclusive Nifty & My View accuracy filters enforce wick rejection, Dua
     assert.equal(proItems[0].trailedToCost, true);
     assert.equal(proItems[0].trailingStopLoss, 96);
     assert.equal(report.byOrigin.length, 5);
-
-    // 4) My View Equity RelVol surge + VWAP extension WAIT_VWAP_PULLBACK guard
-    const myViewLiveFile = path.join(tmpDir, 'live-bias-snapshot.json');
-    const myViewDataFile = path.join(tmpDir, 'sheet-data.json');
-    const mvOiFile = path.join(tmpDir, 'oi-predictions.json');
-    const mvGannFile = path.join(tmpDir, 'gann-nifty500.json');
-    const mvGannState = path.join(tmpDir, 'gann-session-state.json');
-    const mvFile = path.join(tmpDir, 'my-view-recommendations.json');
-    const mvReport = path.join(tmpDir, 'tips-eod-report.json');
-    await fs.writeFile(myViewDataFile, JSON.stringify({ data: { stocks: [] } }), 'utf8');
-    await fs.writeFile(
-      mvOiFile,
-      JSON.stringify({
-        indices: [
-          {
-            symbol: 'NIFTY',
-            label: 'NIFTY 50',
-            expiry: '2026-12-10',
-            lotSize: 65,
-            spotPrice: 25900,
-            pcr: 1.2,
-            oiSentiment: 'BULLISH',
-            levels: { support: 25750, resistance: 26100, maxPain: 25900, atmStrike: 25900 },
-            nearStrikes: [
-              { strike: 25900, ceLtp: 195, ceOi: 220000, peLtp: 185, peOi: 210000 },
-              { strike: 25950, ceLtp: 122, ceOi: 190000, peLtp: 240, peOi: 180000 },
-            ],
-          },
-          {
-            symbol: 'BANKNIFTY',
-            label: 'BANKNIFTY',
-            expiry: '2026-12-29',
-            lotSize: 30,
-            spotPrice: 63200,
-            pcr: 1.18,
-            oiSentiment: 'BULLISH',
-            levels: { support: 62700, resistance: 64000, maxPain: 63200, atmStrike: 63200 },
-            nearStrikes: [{ strike: 63200, ceLtp: 520, ceOi: 95000, peLtp: 495, peOi: 92000 }],
-            allStrikes: [
-              { strike: 63200, ceLtp: 520, ceOi: 95000, peLtp: 495, peOi: 92000 },
-              { strike: 63600, ceLtp: 355, ceOi: 84000, peLtp: 690, peOi: 60000 },
-            ],
-          },
-          {
-            symbol: 'SENSEX',
-            label: 'SENSEX',
-            expiry: '2026-12-11',
-            lotSize: 20,
-            spotPrice: 84100,
-            pcr: 1.22,
-            oiSentiment: 'BULLISH',
-            levels: { support: 83600, resistance: 84900, maxPain: 84100, atmStrike: 84100 },
-            nearStrikes: [{ strike: 84100, ceLtp: 490, ceOi: 75000, peLtp: 470, peOi: 70000 }],
-            allStrikes: [
-              { strike: 84100, ceLtp: 490, ceOi: 75000, peLtp: 470, peOi: 70000 },
-              { strike: 84400, ceLtp: 340, ceOi: 68000, peLtp: 650, peOi: 45000 },
-            ],
-          },
-        ],
-      }),
-      'utf8'
-    );
-    await fs.writeFile(
-      myViewLiveFile,
-      JSON.stringify({
-        source: 'public_nse_live',
-        syncedAt: new Date().toISOString(),
-        niftyBias: { sellPct: 42, buyPct: 46, dominant: 'BUY', leadPct: 4 }, // Narrow <10% lead
-        weights: { excel: { rawSellPct: 24, rawBuyPct: 32, sellPct: 12, buyPct: 16 }, indicators: { timeframe: '15m', buyCount: 6, sellCount: 6, neutralCount: 0, buyPct: 30, sellPct: 30, livePrice: 25900 } },
-        stocks: [
-          { symbol: 'RELIANCE', ltp: 1412, open: 1398, high: 1415, low: 1397, prevClose: 1400, relativeVolume: 2.1 },
-          { symbol: 'TCS', ltp: 3615, open: 3495, high: 3620, low: 3490, prevClose: 3500, relativeVolume: 1.4 }, // +3.29% extended -> WAIT_VWAP_PULLBACK
-        ],
-      }),
-      'utf8'
-    );
-    const mvFetch = async (url) => {
-      const s = String(url);
-      if (s.includes('scanner.tradingview.com')) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              { s: 'NSE:RELIANCE', d: ['RELIANCE', 1409, 1398, 1411, 1397, 1400, 15000000, 2.1] },
-              { s: 'NSE:TCS', d: ['TCS', 3615, 3495, 3620, 3490, 3500, 3000000, 1.4] },
-              { s: 'NSE:INFY', d: ['INFY', 1488, 1515, 1516, 1485, 1500, 5000000, 1.6] },
-              { s: 'NSE:SBIN', d: ['SBIN', 792, 810, 811, 790, 800, 9000000, 1.3] },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      if (s.includes('INDIAVIX')) {
-        return new Response(JSON.stringify({ chart: { result: [{ meta: { regularMarketPrice: 14.5, previousClose: 14.5 }, timestamp: [tBase], indicators: { quote: [{ open: [14.5], high: [14.6], low: [14.4], close: [14.5], volume: [0] }] } }] } }), { status: 200 });
-      }
-      if (s.includes('%5ENSEI') || s.includes('^NSEI')) {
-        const flatBars = Array.from({ length: 40 }, (_, idx) => [tBase - (40 - idx) * 900, 25900, 25910, 25890, 25900, 10000]);
-        return new Response(
-          JSON.stringify({
-            chart: {
-              result: [{
-                meta: { regularMarketPrice: 25900, previousClose: 25900 },
-                timestamp: flatBars.map((b) => b[0]),
-                indicators: { quote: [{ open: flatBars.map((b) => b[1]), high: flatBars.map((b) => b[2]), low: flatBars.map((b) => b[3]), close: flatBars.map((b) => b[4]), volume: flatBars.map((b) => b[5]) }] },
-              }],
-            },
-          }),
-          { status: 200 }
-        );
-      }
-      const isTcs = s.includes('TCS');
-      const isRel = !isTcs && !s.includes('INFY') && !s.includes('SBIN');
-      const base = isTcs ? 3500 : s.includes('INFY') ? 1500 : s.includes('SBIN') ? 800 : 1406;
-      const step = isTcs ? 3.5 : s.includes('INFY') ? -0.4 : s.includes('SBIN') ? -0.25 : 0.1;
-      const bars = Array.from({ length: 30 }, (_, idx) => [tBase - (30 - idx) * 900, base + idx * step - 1, base + idx * step + 2, base + idx * step - 2, base + idx * step, 10000]);
-      return new Response(
-        JSON.stringify({
-          chart: {
-            result: [{
-              meta: { regularMarketPrice: isTcs ? 3615 : isRel ? 1409 : base - 10, previousClose: base },
-              timestamp: bars.map((b) => b[0]),
-              indicators: { quote: [{ open: bars.map((b) => b[1]), high: bars.map((b) => b[2]), low: bars.map((b) => b[3]), close: bars.map((b) => b[4]), volume: bars.map((b) => b[5]) }] },
-            }],
-          },
-        }),
-        { status: 200 }
-      );
-    };
-    const mvRes = await buildMyViewRecommendations({
-      force: true,
-      fetchImpl: mvFetch,
-      sheetOptions: { symbols: ['RELIANCE', 'TCS', 'INFY', 'SBIN'], dataFile: myViewDataFile, liveFile: myViewLiveFile, oiFile: mvOiFile, gannFile: mvGannFile, gannStateFile: mvGannState, myViewFile: mvFile, tipsReportFile: mvReport, gannSymbols: ['RELIANCE'] },
-    });
-    assert.equal(mvRes.biasRegime, 'NARROW_RANGE_CHOP');
-    const relTip = mvRes.sections.equityTips.items.find((x) => x.symbol === 'RELIANCE');
-    const tcsTip = mvRes.sections.equityTips.items.find((x) => x.symbol === 'TCS');
-    assert.equal(relTip.relativeVolume, 2.1);
-    assert.equal(relTip.entryTimingStatus, 'IMMEDIATE_ENTRY');
-    assert.equal(tcsTip.entryTimingStatus, 'WAIT_VWAP_PULLBACK');
-
-    // Origin 2 price caps: NIFTY < ₹150, BANKNIFTY & SENSEX < ₹400 (picked from allStrikes when ATM is above cap)
-    const origin2Nifty = mvRes.sections.indexOptions.items.find((x) => x.symbol === 'NIFTY');
-    const origin2Bnf = mvRes.sections.indexOptions.items.find((x) => x.symbol === 'BANKNIFTY');
-    const origin2Sensex = mvRes.sections.indexOptions.items.find((x) => x.symbol === 'SENSEX');
-    assert.equal(origin2Nifty.maxPremiumCap, 150);
-    assert.ok(origin2Nifty.ltp < 150);
-    assert.equal(origin2Nifty.strike, 25950);
-    assert.equal(origin2Bnf.maxPremiumCap, 400);
-    assert.ok(origin2Bnf.ltp < 400);
-    assert.equal(origin2Bnf.strike, 63600);
-    assert.equal(origin2Sensex.maxPremiumCap, 400);
-    assert.ok(origin2Sensex.ltp < 400);
-    assert.equal(origin2Sensex.strike, 84400);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
 
-test('54. SMC Indicator engine detects BOS/CHoCH, Order Blocks, FVG & Liquidity Sweeps for Gann filtered stocks and all 4 My View origins', async () => {
+test('54. SMC Indicator engine detects BOS/CHoCH, Order Blocks, FVG & Liquidity Sweeps', async () => {
   const { analyzeSmartMoneyConcepts } = await import('../src/services/smcIndicatorService.js');
 
   // 1) Pure SMC unit check: Bearish-to-Bullish CHoCH + SSL Sweep + Bullish OB + Bullish FVG in Discount zone
@@ -6258,114 +5634,6 @@ test('54. SMC Indicator engine detects BOS/CHoCH, Order Blocks, FVG & Liquidity 
   assert.ok(pureSmc.orderBlock.bullish && pureSmc.orderBlock.bullish.low <= 1410);
   assert.ok(pureSmc.fvg.bullish && pureSmc.fvg.bullish.top >= 1424);
   assert.equal(pureSmc.zone, 'DISCOUNT');
-
-  // 2) Full integration: Gann filtered stock & all 4 Origins in My View carry SMC indicators
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-smc-integration-'));
-  try {
-    const dataFile = path.join(tmpDir, 'sheet-data.json');
-    const liveFile = path.join(tmpDir, 'live-bias-snapshot.json');
-    const oiFile = path.join(tmpDir, 'oi-predictions.json');
-    const gannFile = path.join(tmpDir, 'gann-nifty500.json');
-    const gannStateFile = path.join(tmpDir, 'gann-session-state.json');
-    const myViewFile = path.join(tmpDir, 'my-view-recommendations.json');
-    const reportFile = path.join(tmpDir, 'tips-eod-report.json');
-
-    await fs.writeFile(dataFile, JSON.stringify({ data: { stocks: [] } }), 'utf8');
-    await fs.writeFile(liveFile, JSON.stringify({}), 'utf8');
-    await fs.writeFile(
-      oiFile,
-      JSON.stringify({
-        indices: [
-          {
-            symbol: 'NIFTY',
-            label: 'NIFTY 50',
-            exchange: 'NSE',
-            expiry: '2026-12-10',
-            lotSize: 65,
-            spotPrice: 25910,
-            pcr: 1.25,
-            oiSentiment: 'BULLISH',
-            levels: { support: 25750, resistance: 26100, maxPain: 25900, atmStrike: 25900 },
-            nearStrikes: [{ strike: 25900, ceLtp: 118, ceOi: 220000, peLtp: 105, peOi: 190000 }],
-            allStrikes: [{ strike: 25900, ceLtp: 118, ceOi: 220000, peLtp: 105, peOi: 190000 }],
-          },
-        ],
-      }),
-      'utf8'
-    );
-
-    // Build M&M Gann BUY entry matching calculateGannSquareOf9(2445).sellEntry = 2437.89
-    const fakeFetch = async (url) => {
-      const s = String(url);
-      if (s.includes('scanner.tradingview.com')) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              { s: 'NSE:M_M', d: ['M&M', 2454, 2442, 2462, 2437.9, 2445, 4200000, 1.9] },
-              { s: 'NSE:RELIANCE', d: ['RELIANCE', 1428, 1412, 1436, 1410, 1410, 9500000, 1.8] },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      if (s.includes('search/v3/query/global')) {
-        return new Response(
-          JSON.stringify({
-            data: { content: [{ id: 'NIFTY26DECFUT', title: 'NIFTY Near Fut', expiry: '2026-12-29', entity_type: 'Future', exchange: 'NSE' }] },
-          }),
-          { status: 200 }
-        );
-      }
-      if (s.includes('tr_live_prices/exchange/NSE/segment/FNO/NIFTY26DECFUT')) {
-        return new Response(
-          JSON.stringify({ ltp: 25940, close: 25820, open: 25830, high: 25960, low: 25820, openInterest: 190000, prevOpenInterest: 165000, dayChange: 120, dayChangePerc: 0.46, totalBuyQty: 180000, totalSellQty: 110000 }),
-          { status: 200 }
-        );
-      }
-      if (s.includes('INDIAVIX')) {
-        return new Response(JSON.stringify({ chart: { result: [{ meta: { regularMarketPrice: 13.8, previousClose: 14.3 }, timestamp: [t0], indicators: { quote: [{ open: [14.3], high: [14.4], low: [13.7], close: [13.8], volume: [0] }] } }] } }), { status: 200 });
-      }
-      if (s.includes('%5ENSEI') || s.includes('^NSEI')) {
-        const idxBars = smcCandles.map((c) => [c[0], c[1] * 18, c[2] * 18, c[3] * 18, c[4] * 18, c[5]]);
-        return new Response(JSON.stringify({ chart: { result: [{ meta: { regularMarketPrice: 25910, previousClose: 25810 }, timestamp: idxBars.map((b) => b[0]), indicators: { quote: [{ open: idxBars.map((b) => b[1]), high: idxBars.map((b) => b[2]), low: idxBars.map((b) => b[3]), close: idxBars.map((b) => b[4]), volume: idxBars.map((b) => b[5]) }] } }] } }), { status: 200 });
-      }
-      if (s.includes('M%26M.NS') || s.includes('M&M.NS')) {
-        const mmBars = smcCandles.map((c) => [c[0], c[1] + 1030, c[2] + 1030, Math.max(2438.5, c[3] + 1030), c[4] + 1030, c[5]]);
-        mmBars[6][3] = 2437.9;
-        return new Response(
-          JSON.stringify({
-            chart: {
-              result: [{
-                meta: { regularMarketPrice: 2454, previousClose: 2445, regularMarketDayLow: 2437.9, regularMarketDayHigh: 2485, regularMarketOpen: 2442 },
-                timestamp: mmBars.map((b) => b[0]),
-                indicators: { quote: [{ open: mmBars.map((b) => b[1]), high: mmBars.map((b) => b[2]), low: mmBars.map((b) => b[3]), close: mmBars.map((b) => b[4]), volume: mmBars.map((b) => b[5]) }] },
-              }],
-            },
-          }),
-          { status: 200 }
-        );
-      }
-      return new Response(JSON.stringify({ chart: { result: [{ meta: { regularMarketPrice: 1428, previousClose: 1410 }, timestamp: smcCandles.map((b) => b[0]), indicators: { quote: [{ open: smcCandles.map((b) => b[1]), high: smcCandles.map((b) => b[2]), low: smcCandles.map((b) => b[3]), close: smcCandles.map((b) => b[4]), volume: smcCandles.map((b) => b[5]) }] } }] } }), { status: 200 });
-    };
-
-    const mv = await buildMyViewRecommendations({
-      force: true,
-      fetchImpl: fakeFetch,
-      sheetOptions: { symbols: ['M&M', 'RELIANCE'], gannSymbols: ['M&M', 'RELIANCE'], dataFile, liveFile, oiFile, gannFile, gannStateFile, myViewFile, tipsReportFile: reportFile },
-    });
-
-    assert.ok(mv.sections.equityTips.items.length >= 1);
-    assert.ok(mv.sections.equityTips.items.every((item) => item.smc?.available === true));
-    assert.ok(mv.sections.indexOptions.items.length >= 1);
-    assert.ok(mv.sections.indexOptions.items.every((opt) => opt.smc?.available === true && opt.ltp < 150));
-    assert.ok(mv.sections.futuresEntries.items.length >= 1);
-    assert.ok(mv.sections.futuresEntries.items.every((fut) => fut.smc?.available === true));
-    assert.ok(mv.sections.gannRecommendations.items.length >= 1);
-    assert.ok(mv.sections.gannRecommendations.items.every((g) => g.smc?.available === true));
-    assert.ok(mv.sections.gannRecommendations.items[0].reason.includes('SMC:'));
-  } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
-  }
 });
 
 test('55. Exclusive Nifty strictly projects NO tips without an unbroken today Gann hit, excludes broken hits, maps Low->CE / High->PE, and attaches Generated Time & 1H Batch', async () => {

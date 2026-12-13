@@ -24,7 +24,7 @@ export default function SiteFooter({
     { id: 'oi', label: 'OI & Levels' },
     { id: 'market', label: 'Watchlist' },
     { id: 'builder', label: 'Strategy Builder' },
-    { id: 'myview', label: 'My View' },
+    { id: 'scanner', label: 'Scanner' },
     { id: 'exclusive-nifty', label: 'Exclusive Nifty (PRO)' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'ai', label: 'OK JAANU' },
@@ -217,7 +217,7 @@ export default function SiteFooter({
                 SEBI Advisory &amp; Market Risk Disclaimer
               </div>
               <p>
-                Ghost Trader is solely an educational, quantitative research, and market analytics platform. Neither <strong>Ghost Trader</strong> nor its founder (<strong>Muruganandham</strong>) or co-founder/developer (<strong>Anand</strong>) is a <strong>SEBI-registered Investment Adviser (IA)</strong> or <strong>Research Analyst (RA)</strong>. All automated insights, including <strong>NIFTY Bias</strong>, <strong>My View</strong> calls, <strong>Gann Square of 9</strong> levels, <strong>OI &amp; Levels</strong>, <strong>Strategy Builder</strong> payoffs, <strong>OK JAANU</strong> AI analyses, and <strong>Live Radar</strong> pop-ups, are strictly for informational and educational study — not guaranteed return tips or personalized investment advice. Trading in Equity, Futures &amp; Options (F&amp;O), and MCX Commodities carries substantial market risk. Please consult a SEBI-registered financial advisor before placing real trades.
+                Ghost Trader is solely an educational, quantitative research, and market analytics platform. Neither <strong>Ghost Trader</strong> nor its founder (<strong>Muruganandham</strong>) or co-founder/developer (<strong>Anand</strong>) is a <strong>SEBI-registered Investment Adviser (IA)</strong> or <strong>Research Analyst (RA)</strong>. All automated insights, including <strong>NIFTY Bias</strong>, <strong>Scanner</strong> signals, <strong>Gann Square of 9</strong> levels, <strong>OI &amp; Levels</strong>, <strong>Strategy Builder</strong> payoffs, <strong>OK JAANU</strong> AI analyses, and <strong>Live Radar</strong> pop-ups, are strictly for informational and educational study — not guaranteed return tips or personalized investment advice. Trading in Equity, Futures &amp; Options (F&amp;O), and MCX Commodities carries substantial market risk. Please consult a SEBI-registered financial advisor before placing real trades.
               </p>
             </div>
           </div>

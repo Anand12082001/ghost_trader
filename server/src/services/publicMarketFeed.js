@@ -29,7 +29,7 @@ export function toYahooSymbol(tradingSymbol, exchange = 'NSE') {
     .replace(/-EQ$/, '');
   if (!clean) return 'RELIANCE.NS';
   if (YAHOO_SYMBOL_ALIASES[clean]) return YAHOO_SYMBOL_ALIASES[clean];
-  if (clean.startsWith('^') || clean.endsWith('.NS') || clean.endsWith('.BO')) {
+  if (clean.startsWith('^') || clean.includes('=') || clean.endsWith('.NS') || clean.endsWith('.BO')) {
     return clean;
   }
   const suffix = String(exchange).toUpperCase() === 'BSE' ? '.BO' : '.NS';

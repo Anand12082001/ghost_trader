@@ -88,6 +88,33 @@ export function checkMajorMacroEventDay(dateKeyIst = '', extraCsv = '') {
 const STOCK_CORPORATE_EVENT_RE =
   /\b(Q[1-4]\s*RESULTS?|QUARTERLY\s*RESULTS?|EARNINGS\s*(?:TODAY|CALL|RELEASE)|EX-DATE|EX-DIVIDEND|RECORD\s*DATE|STOCK\s*SPLIT|BONUS\s*ISSUE|AGM|BOARD\s*MEETING\s*TO\s*CONSIDER\s*(?:DIVIDEND|RESULTS))\b/i;
 
+export const INDEX_EXPIRY_SCHEDULE = {
+  NIFTY: {
+    exchange: 'NSE',
+    hasWeekly: true,
+    expiryWeekday: 'Tuesday',
+    scheduleNote: 'Weekly & Monthly (Tuesday)',
+    targetDeltaBand: [0.28, 0.65],
+    expiryRollDte: 0.35,
+  },
+  BANKNIFTY: {
+    exchange: 'NSE',
+    hasWeekly: false,
+    expiryWeekday: 'Tuesday',
+    scheduleNote: 'Monthly Only (Weekly Discontinued · Tuesday)',
+    targetDeltaBand: [0.30, 0.68],
+    expiryRollDte: 0.5,
+  },
+  SENSEX: {
+    exchange: 'BSE',
+    hasWeekly: true,
+    expiryWeekday: 'Thursday',
+    scheduleNote: 'Weekly & Monthly (Thursday)',
+    targetDeltaBand: [0.28, 0.65],
+    expiryRollDte: 0.35,
+  },
+};
+
 export function detectCorporateEventRisk(headlines = []) {
   for (const h of Array.isArray(headlines) ? headlines : []) {
     const title = String(h?.title || h || '');

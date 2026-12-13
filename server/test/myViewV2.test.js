@@ -12,7 +12,7 @@ import {
   replay1mCandlesOnTip,
   selectWithHysteresis,
 } from '../src/services/myViewLedgerEngine.js';
-import { INDEX_EXPIRY_SCHEDULE } from '../src/services/myViewService.js';
+import { INDEX_EXPIRY_SCHEDULE } from '../src/config/niftySectorMap.js';
 import {
   calculateClientPositionSize,
   queueAndDispatchTipAlerts,

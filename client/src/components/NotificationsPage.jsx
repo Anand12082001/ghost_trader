@@ -15,7 +15,7 @@ import {
   Scale,
   ShieldCheck,
 } from 'lucide-react';
-import { formatINR, formatTimeOnly } from '../utils/formatters.js';
+import { formatINR, formatNumber, formatTimeOnly } from '../utils/formatters.js';
 
 function toEpochMs(raw) {
   if (raw == null || raw === '') return 0;
@@ -43,10 +43,43 @@ export function buildAllNotifications({
   gannNifty500Data = null,
   gannIndexData = null,
   momentumSnapshot = null,
+  scannerData = null,
   adminNotifications = [],
 }) {
+  const scannerItems = [];
   const gannItems = [];
   const otherItems = [];
+
+  const scannerBatch = Array.isArray(scannerData?.notificationBatch)
+    ? scannerData.notificationBatch
+    : [];
+  for (const entry of scannerBatch) {
+    const isBuy = entry.signal === 'BUY';
+    const isMcx = entry.exchange === 'MCX';
+    const tsMs = toEpochMs(entry.enteredAt || scannerData?.scannedAt);
+    scannerItems.push({
+      id: entry.id || `SCAN-${entry.symbol}-${entry.signal}-${entry.batchNumber || 1}`,
+      category: 'scanner',
+      subType: isMcx
+        ? `Scanner · MCX${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`
+        : `Scanner · NIFTY 50${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`,
+      symbol: entry.symbol,
+      badge: entry.touchingNow
+        ? `${entry.signal} · LIVE TOUCH`
+        : `${entry.signal} · ENTERED`,
+      tone: isBuy ? 'emerald' : 'rose',
+      title: `${entry.symbol}${isMcx ? ' (MCX)' : ''} — Entered Live (${entry.signal} · ${entry.priorTouchCount ?? 0} before)`,
+      message: `1H ${entry.signal} + 15m ${entry.signal} aligned · ${entry.supportOrResistanceLabel || '15m Supertrend'} (${entry.priorTouchCount ?? 0} already before / ${entry.touchCount ?? 1}x total).`,
+      receivedAtMs: tsMs,
+      receivedAtLabel: formatReceivedIst(tsMs, entry.enteredAtIst || '—'),
+      meta: `LTP ${formatINR(entry.ltp)} · 1H ST ${formatINR(entry.supertrend1h)} · 15m ST ${formatINR(entry.supertrend15m)}`,
+      targetTab: 'scanner',
+      canOpenChart: !isMcx,
+      chartSymbol: entry.symbol,
+      batchNumber: entry.batchNumber || 1,
+      exchange: entry.exchange || 'NSE',
+    });
+  }
 
   for (const item of Array.isArray(adminNotifications) ? adminNotifications : []) {
     const tsMs = toEpochMs(item.createdAt);
@@ -187,14 +220,16 @@ export function buildAllNotifications({
     });
   }
 
+  scannerItems.sort((a, b) => (b.receivedAtMs || 0) - (a.receivedAtMs || 0));
   gannItems.sort((a, b) => (b.receivedAtMs || 0) - (a.receivedAtMs || 0));
   otherItems.sort((a, b) => (b.receivedAtMs || 0) - (a.receivedAtMs || 0));
 
-  const actionableItems = [...gannItems, ...otherItems].sort(
+  const actionableItems = [...scannerItems, ...gannItems, ...otherItems].sort(
     (a, b) => (b.receivedAtMs || 0) - (a.receivedAtMs || 0)
   );
 
   return {
+    scannerItems,
     gannItems,
     otherItems,
     actionableItems,
@@ -227,6 +262,8 @@ function toneClasses(tone) {
 }
 
 export default function NotificationsPage({
+  scannerItems = [],
+  scannerBatches = [],
   gannItems = [],
   otherItems = [],
   readIds = [],
@@ -235,6 +272,7 @@ export default function NotificationsPage({
   niftyBias = null,
   authStatus = null,
   marketOpen = false,
+  mcxMarketOpen = false,
   isAdmin = false,
   onRefresh,
   onMarkRead,
@@ -247,11 +285,24 @@ export default function NotificationsPage({
   const feedContainerRef = useRef(null);
   const readSet = useMemo(() => new Set(readIds), [readIds]);
 
-  const allActionable = useMemo(() => [...gannItems, ...otherItems], [gannItems, otherItems]);
+  const allActionable = useMemo(
+    () => [...scannerItems, ...gannItems, ...otherItems],
+    [scannerItems, gannItems, otherItems]
+  );
   const unreadCount = useMemo(
     () => allActionable.filter((n) => !readSet.has(n.id)).length,
     [allActionable, readSet]
   );
+
+  const visibleScannerItems = useMemo(() => {
+    const base =
+      filterMode === 'UNREAD' ? scannerItems.filter((n) => !readSet.has(n.id)) : scannerItems;
+    return [...base].sort((a, b) =>
+      sortOrder === 'OLDEST'
+        ? (a.receivedAtMs || 0) - (b.receivedAtMs || 0)
+        : (b.receivedAtMs || 0) - (a.receivedAtMs || 0)
+    );
+  }, [scannerItems, readSet, filterMode, sortOrder]);
 
   const visibleGannItems = useMemo(() => {
     const base = filterMode === 'UNREAD' ? gannItems.filter((n) => !readSet.has(n.id)) : gannItems;
@@ -272,6 +323,10 @@ export default function NotificationsPage({
     );
   }, [otherItems, readSet, filterMode, sortOrder]);
 
+  const showScannerCol =
+    filterMode === 'ALL' ||
+    filterMode === 'SCANNER' ||
+    (filterMode === 'UNREAD' && visibleScannerItems.length > 0);
   const showGannCol =
     filterMode === 'ALL' ||
     filterMode === 'GANN' ||
@@ -280,6 +335,7 @@ export default function NotificationsPage({
     filterMode === 'ALL' ||
     filterMode === 'OTHER' ||
     (filterMode === 'UNREAD' && visibleOtherItems.length > 0);
+  const visibleColCount = [showScannerCol, showGannCol, showOtherCol].filter(Boolean).length;
 
   const handleOpenUnreadFilter = () => {
     setFilterMode((prev) => (prev === 'UNREAD' ? 'ALL' : 'UNREAD'));
@@ -405,11 +461,11 @@ export default function NotificationsPage({
                   {unreadCount > 0 && <ArrowUpRight className="h-3 w-3" />}
                 </button>
                 <span className="rounded-full border border-blue-400/25 bg-blue-500/15 px-2.5 py-0.5 text-[11px] font-bold text-cyan-200 tabular-nums">
-                  {gannItems.length} Gann · {otherItems.length} Admin &amp; Radar Alerts
+                  {scannerItems.length} Scanner · {gannItems.length} Gann · {otherItems.length} Admin &amp; Radar Alerts
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-400">
-                Gann Sq 9 triggers (NIFTY 500 &amp; Index Options), Admin announcements, momentum radar alerts, and market updates
+                Live Scanner entering batches (NIFTY 50 &amp; MCX), Gann Sq 9 triggers, Admin announcements, and momentum radar alerts
                 {lastSyncedAt
                   ? ` · Synced ${new Date(lastSyncedAt).toLocaleTimeString('en-IN', {
                       hour12: false,
@@ -425,6 +481,7 @@ export default function NotificationsPage({
               {[
                 { id: 'ALL', label: `All (${allActionable.length})` },
                 { id: 'UNREAD', label: `Unread (${unreadCount})` },
+                { id: 'SCANNER', label: `Scanner (${scannerItems.length})` },
                 { id: 'GANN', label: `Gann (${gannItems.length})` },
                 { id: 'OTHER', label: `Admin & Radar (${otherItems.length})` },
               ].map((tab) => (
@@ -488,11 +545,15 @@ export default function NotificationsPage({
         </div>
       </div>
 
-      {/* Two-Column Notification Feed: Left = Gann Notifications | Right = Other Notifications */}
+      {/* Notification Feed Columns */}
       <div
         ref={feedContainerRef}
         className={`grid gap-5 scroll-mt-24 ${
-          showGannCol && showOtherCol ? 'lg:grid-cols-2' : 'grid-cols-1'
+          visibleColCount >= 3
+            ? 'xl:grid-cols-3 lg:grid-cols-2'
+            : visibleColCount === 2
+              ? 'lg:grid-cols-2'
+              : 'grid-cols-1'
         }`}
       >
         {filterMode === 'UNREAD' && unreadCount === 0 ? (
@@ -509,6 +570,51 @@ export default function NotificationsPage({
             </button>
           </div>
         ) : null}
+
+        {showScannerCol && (
+          <section className="glass-panel rounded-2xl p-5">
+            <div className="mb-4 flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Radio className="h-4 w-4 text-cyan-300" />
+                <h3 className="text-sm font-extrabold text-white">Scanner Live Entries Batch</h3>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-200 tabular-nums">
+                  {visibleScannerItems.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenTab?.('scanner')}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-300 hover:text-cyan-200"
+              >
+                Open Scanner
+                <ArrowUpRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            {Array.isArray(scannerBatches) && scannerBatches.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-cyan-400/20 bg-cyan-500/[0.06] px-3 py-2 text-[10px] text-cyan-100">
+                <span className="font-extrabold">Latest Batch #{scannerBatches[0].batchNumber}:</span>
+                <span>{scannerBatches[0].enteredAtIst}</span>
+                <span>·</span>
+                <span>
+                  {scannerBatches[0].count} entered (NIFTY {scannerBatches[0].niftyCount ?? 0} / MCX{' '}
+                  {scannerBatches[0].mcxCount ?? 0})
+                </span>
+              </div>
+            )}
+
+            {visibleScannerItems.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-blue-400/20 bg-[#050a1c]/60 p-6 text-center text-xs text-slate-400">
+                No stocks or MCX commodities entered the Scanner today yet. Open <strong>Scanner</strong> or click{' '}
+                <strong>Refresh</strong> to sync live 1H + 15m Supertrend entries.
+              </div>
+            ) : (
+              <div className="max-h-[580px] space-y-2.5 overflow-y-auto pr-1">
+                {visibleScannerItems.map(renderItemCard)}
+              </div>
+            )}
+          </section>
+        )}
 
         {showGannCol && (
           <section className="glass-panel rounded-2xl p-5">
@@ -581,11 +687,15 @@ export default function NotificationsPage({
                     />
                     <div>
                       <div className="font-bold text-white">
-                        {marketOpen ? 'NSE / BSE Live Market Open' : 'NSE / BSE Market Closed'}
+                        {marketOpen
+                          ? 'NSE / BSE Live Market Open'
+                          : mcxMarketOpen
+                            ? 'NSE Closed · MCX Live Session Open'
+                            : 'NSE / BSE & MCX Markets Closed'}
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        {marketOpen
-                          ? 'Real-time polling active across Gann, Radar, and Watchlist.'
+                        {marketOpen || mcxMarketOpen
+                          ? 'Real-time polling active across Scanner, Gann, Radar, and Watchlist.'
                           : 'Serving latest saved EOD snapshots cleanly without unnecessary traffic.'}
                       </div>
                     </div>
@@ -642,11 +752,11 @@ export default function NotificationsPage({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onOpenTab?.('myview')}
+                    onClick={() => onOpenTab?.('scanner')}
                     className="inline-flex items-center gap-0.5 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-slate-200 hover:border-cyan-400/40"
                   >
-                    <Compass className="h-3 w-3 text-cyan-300" />
-                    My View
+                    <Radio className="h-3 w-3 text-cyan-300" />
+                    Scanner
                   </button>
                 </div>
 

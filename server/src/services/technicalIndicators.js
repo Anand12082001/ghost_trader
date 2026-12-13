@@ -88,24 +88,26 @@ export function calcAtrSeries(candles, period = 14) {
   return out;
 }
 
-export function calcSupertrend(candles, period = 10, multiplier = 3) {
-  const atr = calcAtrSeries(candles, period);
-  if (candles.length <= period) return null;
+export function calcSupertrendSeries(candles, period = 10, multiplier = 3) {
+  const safePeriod = Math.max(1, Math.floor(Number(period) || 10));
+  const safeMultiplier = Math.max(0.1, Number(multiplier) || 3);
+  if (!Array.isArray(candles) || candles.length <= safePeriod) return null;
 
+  const atr = calcAtrSeries(candles, safePeriod);
   const upperBand = new Array(candles.length).fill(0);
   const lowerBand = new Array(candles.length).fill(0);
   const trend = new Array(candles.length).fill(1);
   const supertrend = new Array(candles.length).fill(null);
 
-  for (let i = period; i < candles.length; i++) {
+  for (let i = safePeriod; i < candles.length; i++) {
     const h = Number(candles[i][2]);
     const l = Number(candles[i][3]);
     const c = Number(candles[i][4]);
     const hl2 = (h + l) / 2;
-    const basicUpper = hl2 + multiplier * atr[i];
-    const basicLower = hl2 - multiplier * atr[i];
+    const basicUpper = hl2 + safeMultiplier * atr[i];
+    const basicLower = hl2 - safeMultiplier * atr[i];
 
-    if (i === period) {
+    if (i === safePeriod) {
       upperBand[i] = basicUpper;
       lowerBand[i] = basicLower;
       trend[i] = c >= basicUpper ? 1 : -1;
@@ -132,9 +134,40 @@ export function calcSupertrend(candles, period = 10, multiplier = 3) {
   }
 
   const last = candles.length - 1;
+  const activeTrend = trend[last];
+  let flipIndex = last;
+  while (flipIndex > safePeriod && trend[flipIndex - 1] === activeTrend) {
+    flipIndex -= 1;
+  }
+
+  const series = candles.map((c, idx) => ({
+    time: Number(c[0]),
+    open: Number(c[1]),
+    high: Number(c[2]),
+    low: Number(c[3]),
+    close: Number(c[4]),
+    supertrend: supertrend[idx],
+    trend: idx >= safePeriod ? trend[idx] : null,
+    upperBand: idx >= safePeriod ? upperBand[idx] : null,
+    lowerBand: idx >= safePeriod ? lowerBand[idx] : null,
+  }));
+
   return {
     value: supertrend[last],
-    trend: trend[last],
+    trend: activeTrend,
+    flipIndex,
+    flipTimeSec: Number(candles[flipIndex]?.[0] || 0),
+    barsInTrend: last - flipIndex + 1,
+    series,
+  };
+}
+
+export function calcSupertrend(candles, period = 10, multiplier = 3) {
+  const res = calcSupertrendSeries(candles, period, multiplier);
+  if (!res) return null;
+  return {
+    value: res.value,
+    trend: res.trend,
   };
 }
 

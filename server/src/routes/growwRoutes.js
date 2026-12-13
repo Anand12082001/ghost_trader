@@ -33,7 +33,10 @@ import {
   getIndicesOiPredictions,
 } from '../services/optionChainService.js';
 import { analyzeChatQuery } from '../services/marketChatbotService.js';
-import { buildMyViewRecommendations } from '../services/myViewService.js';
+import {
+  DEFAULT_SCANNER_FILE,
+  runNifty50SupertrendScanner,
+} from '../services/scannerService.js';
 import {
   DEFAULT_TIPS_REPORT_FILE,
   deleteAllTipsReports,
@@ -1370,17 +1373,31 @@ export function createGrowwRouter({
     }
   });
 
-  router.get('/my-view', async (req, res, next) => {
+  const resolveScannerFile = () =>
+    sheetOptions.scannerFile ||
+    (sheetOptions.dataFile
+      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50.json')
+      : DEFAULT_SCANNER_FILE);
+
+  router.get('/scanner', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const force = req.query.force === 'true' || req.query.refresh === 'true';
-      const indicatorInterval = Number(req.query.indicatorInterval || 15);
-      const data = await buildMyViewRecommendations({
-        accessToken: store.getAccessToken(),
+      const period = Number(req.query.period || 10);
+      const multiplier = Number(req.query.multiplier || 3);
+      const tolerancePct = Number(req.query.tolerancePct ?? 0.1);
+      const includeMcx = req.query.includeMcx !== 'false';
+      const data = await runNifty50SupertrendScanner({
+        period,
+        multiplier,
+        tolerancePct,
         force,
-        indicatorInterval,
+        accessToken: store.getAccessToken(),
         fetchImpl,
-        sheetOptions,
+        symbols: sheetOptions.scannerSymbols,
+        mcxSymbols: sheetOptions.scannerMcxSymbols,
+        includeMcx,
+        scannerFile: resolveScannerFile(),
       });
       res.json(data);
     } catch (err) {
@@ -1409,7 +1426,7 @@ export function createGrowwRouter({
       ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'oi-predictions.json')
       : DEFAULT_OI_FILE);
 
-  router.get('/my-view/report', async (req, res, next) => {
+  router.get('/tips/report', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const refresh = req.query.refresh === 'true' || req.query.force === 'true';
@@ -1428,7 +1445,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.delete('/my-view/report', guardAdminDelete, async (_req, res, next) => {
+  router.delete('/tips/report', guardAdminDelete, async (_req, res, next) => {
     try {
       const result = await deleteAllTipsReports({
         reportFile: resolveReportFile(),
@@ -1440,7 +1457,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.delete('/my-view/report/:date', guardAdminDelete, async (req, res, next) => {
+  router.delete('/tips/report/:date', guardAdminDelete, async (req, res, next) => {
     try {
       const result = await deleteTipsReportByDate(req.params.date, {
         reportFile: resolveReportFile(),
@@ -1452,7 +1469,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.get('/my-view/audit', async (_req, res, next) => {
+  router.get('/tips/audit', async (_req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const data = await getMyViewAuditAndCalibration({
@@ -1467,7 +1484,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.post('/my-view/position-size', (req, res) => {
+  router.post('/tips/position-size', (req, res) => {
     const capitalInr = Number(req.body?.capitalInr ?? 100000);
     const riskPct = Number(req.body?.riskPct ?? 1);
     const riskPerUnitInr = Number(req.body?.riskPerUnitInr ?? 0);
@@ -1478,7 +1495,7 @@ export function createGrowwRouter({
     });
   });
 
-  router.post('/my-view/telegram/test', guardAdminDelete, async (req, res, next) => {
+  router.post('/tips/telegram/test', guardAdminDelete, async (req, res, next) => {
     try {
       const customText = String(req.body?.message || '').trim();
       const text =
