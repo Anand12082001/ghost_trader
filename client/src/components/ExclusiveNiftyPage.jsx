@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
+  Trash2,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -231,12 +232,15 @@ function Underlying1HGannCard({ title, subtitle, instrumentData, accent = 'amber
   );
 }
 
-export default function ExclusiveNiftyPage() {
+export default function ExclusiveNiftyPage({ isAdmin = false }) {
   const marketOpen = useNseMarketOpen();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [deletingLog, setDeletingLog] = useState(false);
+  const [deletingRowId, setDeletingRowId] = useState('');
+  const [confirmDeleteLog, setConfirmDeleteLog] = useState(false);
   const [error, setError] = useState('');
   const [tolerancePct, setTolerancePct] = useState(0.002);
   const [bandMode, setBandMode] = useState('ATR');
@@ -321,6 +325,7 @@ export default function ExclusiveNiftyPage() {
   };
 
   const handleResetLedger = async () => {
+    if (!isAdmin) return;
     setResetting(true);
     setError('');
     try {
@@ -335,6 +340,78 @@ export default function ExclusiveNiftyPage() {
       setError(err?.message || 'Failed to archive view cursor.');
     } finally {
       setResetting(false);
+    }
+  };
+
+  const handleDeleteAllLogs = async () => {
+    if (!isAdmin) return;
+    setDeletingLog(true);
+    setError('');
+    try {
+      const res = await api.deleteExclusiveLogs('all');
+      setAuditEvents([]);
+      setConfirmDeleteLog(false);
+      if (res?.snapshot) {
+        setData(res.snapshot);
+      } else {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                notedHits: [],
+                allNotedCount: 0,
+                todayNotedCount: 0,
+                activeHoldingHitsCount: 0,
+                tips: [],
+                exitedTips: [],
+                viewCursorIso: null,
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setError(err?.message || 'Failed to delete Exclusive Nifty logs.');
+    } finally {
+      setDeletingLog(false);
+    }
+  };
+
+  const handleDeleteNotedHit = async (hitId) => {
+    if (!isAdmin || !hitId) return;
+    setDeletingRowId(String(hitId));
+    setError('');
+    try {
+      const res = await api.deleteExclusiveNotedHit(hitId);
+      if (res?.snapshot) {
+        setData(res.snapshot);
+      } else {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                notedHits: (prev.notedHits || []).filter((h) => String(h?.id) !== String(hitId)),
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setError(err?.message || 'Failed to delete noted log entry.');
+    } finally {
+      setDeletingRowId('');
+    }
+  };
+
+  const handleDeleteAuditEvent = async (seqId) => {
+    if (!isAdmin || !seqId) return;
+    setDeletingRowId(String(seqId));
+    setError('');
+    try {
+      await api.deleteExclusiveAuditEvent(seqId);
+      setAuditEvents((prev) => prev.filter((ev) => String(ev?.seqId) !== String(seqId)));
+    } catch (err) {
+      setError(err?.message || 'Failed to delete audit log entry.');
+    } finally {
+      setDeletingRowId('');
     }
   };
 
@@ -444,16 +521,18 @@ export default function ExclusiveNiftyPage() {
               {autoRefresh ? 'Auto 60s ON' : 'Auto Paused'}
             </button>
 
-            <button
-              type="button"
-              onClick={handleResetLedger}
-              disabled={resetting}
-              title="Advances UI archive cursor cleanly without deleting historical OOS DB or audit events"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/12 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
-            >
-              <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} />
-              Archive View
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleResetLedger}
+                disabled={resetting}
+                title="Advances UI archive cursor cleanly without deleting historical OOS DB or audit events"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/12 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${resetting ? 'animate-spin' : ''}`} />
+                Archive View
+              </button>
+            )}
 
             <button
               type="button"
@@ -1062,26 +1141,62 @@ export default function ExclusiveNiftyPage() {
                 </h3>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 text-xs">
-                {[
-                  { id: 'noted', label: `Noted Hits (${notedHits.length})` },
-                  { id: 'spot-audit', label: `NIFTY Spot 1H (${spotTransitions.length})` },
-                  { id: 'fut-audit', label: `NIFTY Future 1H (${futTransitions.length})` },
-                  { id: 'audit-events', label: `OOS & Immutable Audit Log` },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setAuditTab(tab.id)}
-                    className={`rounded-lg px-3 py-1.5 font-bold transition ${
-                      auditTab === tab.id
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1 text-xs">
+                  {[
+                    { id: 'noted', label: `Noted Hits (${notedHits.length})` },
+                    { id: 'spot-audit', label: `NIFTY Spot 1H (${spotTransitions.length})` },
+                    { id: 'fut-audit', label: `NIFTY Future 1H (${futTransitions.length})` },
+                    { id: 'audit-events', label: `OOS & Immutable Audit Log` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setAuditTab(tab.id)}
+                      className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                        auditTab === tab.id
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                {isAdmin &&
+                  (confirmDeleteLog ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleDeleteAllLogs}
+                        disabled={deletingLog}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-600 px-3 py-2 text-xs font-black text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {deletingLog ? 'Deleting Logs...' : 'Confirm Delete Log'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteLog(false)}
+                        disabled={deletingLog}
+                        className="rounded-xl border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/10"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteLog(true)}
+                      disabled={deletingLog}
+                      title="Admin only: delete Exclusive Nifty noted hits & audit log entries"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Log
+                    </button>
+                  ))}
               </div>
             </div>
 
@@ -1102,7 +1217,8 @@ export default function ExclusiveNiftyPage() {
                         <th className="py-2 pr-3">Generated Time &amp; Batch</th>
                         <th className="py-2 pr-3">Accuracy</th>
                         <th className="py-2 pr-3">Option Side</th>
-                        <th className="py-2">Status</th>
+                        <th className={isAdmin ? 'py-2 pr-3' : 'py-2'}>Status</th>
+                        {isAdmin && <th className="py-2 text-right">Action</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/10 tabular-nums">
@@ -1147,11 +1263,24 @@ export default function ExclusiveNiftyPage() {
                                 {hit.signalLabel}
                               </span>
                             </td>
-                            <td className="py-2.5">
+                            <td className={isAdmin ? 'py-2.5 pr-3' : 'py-2.5'}>
                               <span className={`rounded border px-2 py-0.5 text-[10px] font-black ${st.cls}`}>
                                 {st.label}
                               </span>
                             </td>
+                            {isAdmin && (
+                              <td className="py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteNotedHit(hit.id)}
+                                  disabled={deletingRowId === String(hit.id)}
+                                  title="Admin only: delete this noted log entry"
+                                  className="inline-flex items-center justify-center rounded-lg border border-rose-400/35 bg-rose-500/12 p-1.5 text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-40"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -1303,12 +1432,13 @@ export default function ExclusiveNiftyPage() {
                         <th className="px-3 py-2">Event</th>
                         <th className="px-3 py-2">Actor</th>
                         <th className="px-3 py-2">Details</th>
+                        {isAdmin && <th className="px-3 py-2 text-right">Action</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/10">
                       {auditEvents.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-3 py-4 text-center text-slate-400">
+                          <td colSpan={isAdmin ? 5 : 4} className="px-3 py-4 text-center text-slate-400">
                             Append-only audit stream ready — events log automatically on signal emit, T1 partial book, exit, and view archive.
                           </td>
                         </tr>
@@ -1323,6 +1453,19 @@ export default function ExclusiveNiftyPage() {
                             <td className="px-3 py-2 font-mono text-[11px] text-slate-400">
                               {ev.payload?.symbol || ev.payload?.reason || JSON.stringify(ev.payload || {}).slice(0, 110)}
                             </td>
+                            {isAdmin && (
+                              <td className="px-3 py-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAuditEvent(ev.seqId)}
+                                  disabled={deletingRowId === String(ev.seqId)}
+                                  title="Admin only: delete this audit log entry"
+                                  className="inline-flex items-center justify-center rounded-lg border border-rose-400/35 bg-rose-500/12 p-1.5 text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-40"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}

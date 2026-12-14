@@ -122,6 +122,53 @@ export async function appendExclusiveAuditEvent({
   return entry;
 }
 
+/**
+ * Deletes either a single audit event (when `seqId` is given) or clears all Exclusive Nifty
+ * audit log entries for explicit admin log cleanup.
+ */
+export async function deleteExclusiveAuditLog({
+  seqId = null,
+  auditFile = DEFAULT_EXCLUSIVE_AUDIT_FILE,
+  storeImpl = mongoStore,
+} = {}) {
+  const doc = await readExclusiveAuditStore(auditFile, storeImpl);
+  const beforeCount = doc.events.length;
+  const nowIso = new Date().toISOString();
+
+  if (seqId) {
+    const cleanSeq = String(seqId);
+    const nextEvents = doc.events.filter((ev) => String(ev?.seqId || '') !== cleanSeq);
+    const deletedCount = beforeCount - nextEvents.length;
+    const nextDoc = {
+      viewCursorIso: doc.viewCursorIso || null,
+      updatedAt: nowIso,
+      events: nextEvents,
+    };
+    await storeImpl.writeJsonAndSync(auditFile, nextDoc, docKeyFromFile(auditFile));
+    return {
+      ok: true,
+      deletedCount,
+      remainingCount: nextEvents.length,
+      viewCursorIso: nextDoc.viewCursorIso,
+      updatedAt: nextDoc.updatedAt,
+    };
+  }
+
+  const nextDoc = {
+    viewCursorIso: null,
+    updatedAt: nowIso,
+    events: [],
+  };
+  await storeImpl.writeJsonAndSync(auditFile, nextDoc, docKeyFromFile(auditFile));
+  return {
+    ok: true,
+    deletedCount: beforeCount,
+    remainingCount: 0,
+    viewCursorIso: null,
+    updatedAt: nextDoc.updatedAt,
+  };
+}
+
 export async function advanceExclusiveViewCursor({
   actor = 'admin',
   reason = 'UI view archived cleanly (append-only audit preserved)',

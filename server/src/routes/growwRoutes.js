@@ -96,6 +96,7 @@ import {
 } from '../services/adminNotificationService.js';
 import {
   DEFAULT_EXCLUSIVE_NIFTY_FILE,
+  deleteExclusiveNiftyLogs,
   getExclusiveNiftySnapshot,
   resetExclusiveNiftyLedger,
 } from '../services/exclusiveNiftyService.js';
@@ -1283,6 +1284,84 @@ export function createGrowwRouter({
         totalEvents: auditStore.events.length,
         events: [...auditStore.events].reverse().slice(0, limit),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const resolveExclusiveAuditFile = (dataFile) =>
+    dataFile === DEFAULT_EXCLUSIVE_NIFTY_FILE
+      ? DEFAULT_EXCLUSIVE_AUDIT_FILE
+      : dataFile.replace(/[^\\/]+$/, 'exclusive-nifty-audit.json');
+
+  router.delete('/exclusive-nifty/logs', guardAdminExclusive, async (req, res, next) => {
+    try {
+      const dataFile = resolveExclusiveNiftyFile();
+      const scope = String(req.query.scope || req.body?.scope || 'all');
+      const result = await deleteExclusiveNiftyLogs({
+        scope,
+        dataFile,
+        auditFile: resolveExclusiveAuditFile(dataFile),
+      });
+      const updated = await mongoStore
+        .readJsonWithFallback(dataFile, docKeyFromFile(dataFile))
+        .catch(() => null);
+      res.json({
+        ...result,
+        snapshot: updated?.lastPayload || null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/exclusive-nifty/logs/noted/:id', guardAdminExclusive, async (req, res, next) => {
+    try {
+      const dataFile = resolveExclusiveNiftyFile();
+      const hitId = decodeURIComponent(String(req.params.id || ''));
+      const result = await deleteExclusiveNiftyLogs({
+        scope: 'noted',
+        hitId,
+        dataFile,
+        auditFile: resolveExclusiveAuditFile(dataFile),
+      });
+      const updated = await mongoStore
+        .readJsonWithFallback(dataFile, docKeyFromFile(dataFile))
+        .catch(() => null);
+      res.json({
+        ...result,
+        snapshot: updated?.lastPayload || null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/exclusive-nifty/audit-log', guardAdminExclusive, async (_req, res, next) => {
+    try {
+      const dataFile = resolveExclusiveNiftyFile();
+      const result = await deleteExclusiveNiftyLogs({
+        scope: 'audit',
+        dataFile,
+        auditFile: resolveExclusiveAuditFile(dataFile),
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/exclusive-nifty/audit-log/:seqId', guardAdminExclusive, async (req, res, next) => {
+    try {
+      const dataFile = resolveExclusiveNiftyFile();
+      const seqId = decodeURIComponent(String(req.params.seqId || ''));
+      const result = await deleteExclusiveNiftyLogs({
+        scope: 'audit',
+        seqId,
+        dataFile,
+        auditFile: resolveExclusiveAuditFile(dataFile),
+      });
+      res.json(result);
     } catch (err) {
       next(err);
     }

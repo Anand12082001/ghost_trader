@@ -358,6 +358,18 @@ export const api = {
   getExclusiveOosReport: () => apiFetch(`/api/exclusive-nifty/oos-report?_=${Date.now()}`),
   getExclusiveAuditLog: (limit = 50) =>
     apiFetch(`/api/exclusive-nifty/audit-log?limit=${limit}&_=${Date.now()}`),
+  deleteExclusiveLogs: (scope = 'all') =>
+    apiFetch(`/api/exclusive-nifty/logs?scope=${encodeURIComponent(scope)}`, {
+      method: 'DELETE',
+    }),
+  deleteExclusiveNotedHit: (id) =>
+    apiFetch(`/api/exclusive-nifty/logs/noted/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  deleteExclusiveAuditEvent: (seqId) =>
+    apiFetch(`/api/exclusive-nifty/audit-log/${encodeURIComponent(seqId)}`, {
+      method: 'DELETE',
+    }),
   getTipsReport: ({ date = '', refresh = false } = {}) => {
     const params = new URLSearchParams({
       refresh: refresh ? 'true' : 'false',

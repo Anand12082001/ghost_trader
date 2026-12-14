@@ -1117,7 +1117,7 @@ export default function App() {
           />
         )}
 
-        {clientUser && activeTab === 'exclusive-nifty' && <ExclusiveNiftyPage />}
+        {clientUser && activeTab === 'exclusive-nifty' && <ExclusiveNiftyPage isAdmin={isAdmin} />}
 
         {clientUser && activeTab === 'notifications' && (
           <NotificationsPage
