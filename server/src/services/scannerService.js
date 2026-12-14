@@ -10,6 +10,7 @@ import {
   dedupeAndSortCandles,
   fetchPublicMarketChart,
 } from './publicMarketFeed.js';
+import { analyzeSmartMoneyConcepts } from './smcIndicatorService.js';
 import { calcSupertrendSeries } from './technicalIndicators.js';
 
 export const DEFAULT_SCANNER_FILE = path.join(config.dataDir, 'scanner-nifty50.json');
@@ -72,7 +73,156 @@ export const MCX_SCANNER_UNIVERSE = [
 ];
 
 const SCANNER_CACHE_TTL_MS = 10_000;
+const SCANNER_SCHEMA_VERSION = 'mcx-inr-v3';
+const SCANNER_SL_PCT = 0.5;
+const SCANNER_TARGET_PCT = 1.0;
 let lastScannerCache = { key: '', timestamp: 0, payload: null };
+
+export function computeScannerTradeLevels(
+  entryPrice,
+  signal = 'BUY',
+  slPct = SCANNER_SL_PCT,
+  targetPct = SCANNER_TARGET_PCT
+) {
+  const entry = Number(entryPrice);
+  if (!Number.isFinite(entry) || entry <= 0) return null;
+  const isBuy = String(signal).toUpperCase() === 'BUY';
+  const slFrac = Number(slPct) / 100;
+  const tgtFrac = Number(targetPct) / 100;
+  return {
+    entryPrice: round2(entry),
+    stopLoss: round2(isBuy ? entry * (1 - slFrac) : entry * (1 + slFrac)),
+    target: round2(isBuy ? entry * (1 + tgtFrac) : entry * (1 - tgtFrac)),
+    slPct: Number(slPct),
+    targetPct: Number(targetPct),
+    riskRewardRatio: round2(Number(targetPct) / Math.max(0.01, Number(slPct))),
+  };
+}
+
+function evaluateBarsBarrierOutcome(candles = [], startIdx = 0, isBuy = true, slPx = 0, tgtPx = 0) {
+  for (let j = startIdx + 1; j < candles.length; j += 1) {
+    const high = Number(candles[j][2]);
+    const low = Number(candles[j][3]);
+    if (isBuy) {
+      if (low <= slPx) return { outcome: 'LOSS', exitIndex: j };
+      if (high >= tgtPx) return { outcome: 'WIN', exitIndex: j };
+    } else {
+      if (high >= slPx) return { outcome: 'LOSS', exitIndex: j };
+      if (low <= tgtPx) return { outcome: 'WIN', exitIndex: j };
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes walk-forward historical Probability of Profit (POP %) strictly for
+ * Rule 3 setups using fixed 0.5% Stop Loss & 1.0% Target on the stock's own bars.
+ */
+export function computeRule3PopStats({
+  candles1h = [],
+  candles15m = [],
+  st1h = null,
+  st15 = null,
+  tolerancePct = 0.1,
+  slPct = SCANNER_SL_PCT,
+  targetPct = SCANNER_TARGET_PCT,
+}) {
+  const tolFrac = Math.max(0, Number(tolerancePct) || 0) / 100;
+  const slFrac = Number(slPct) / 100;
+  const tgtFrac = Number(targetPct) / 100;
+
+  let wins = 0;
+  let losses = 0;
+  let timeframe = '15m+1H';
+
+  // Primary walk-forward backtest on aligned 15m + 1H series
+  if (st15?.series?.length >= 15 && st1h?.series?.length >= 12 && candles15m.length === st15.series.length) {
+    const hSeries = st1h.series;
+    const mSeries = st15.series;
+    let hPtr = 0;
+
+    for (let i = 12; i < mSeries.length - 2; i += 1) {
+      const bar = mSeries[i];
+      const prevBar = mSeries[i - 1];
+      if (!bar || (bar.trend !== 1 && bar.trend !== -1) || bar.supertrend == null) continue;
+      if (prevBar?.trend !== bar.trend) continue; // strictly after flip bar
+
+      while (hPtr + 1 < hSeries.length && hSeries[hPtr + 1].time <= bar.time) {
+        hPtr += 1;
+      }
+      const hTrend = hSeries[hPtr]?.trend;
+      if (hTrend !== bar.trend) continue; // Rule 1 == Rule 2 alignment
+
+      const isBuy = bar.trend === 1;
+      const st = Number(bar.supertrend);
+      const touched = isBuy
+        ? bar.low <= st * (1 + tolFrac) && bar.close > st
+        : bar.high >= st * (1 - tolFrac) && bar.close < st;
+      if (!touched) continue;
+
+      const entryPx = Number(bar.close);
+      if (!(entryPx > 0)) continue;
+      const slPx = isBuy ? entryPx * (1 - slFrac) : entryPx * (1 + slFrac);
+      const tgtPx = isBuy ? entryPx * (1 + tgtFrac) : entryPx * (1 - tgtFrac);
+
+      const res = evaluateBarsBarrierOutcome(candles15m, i, isBuy, slPx, tgtPx);
+      if (res) {
+        if (res.outcome === 'WIN') wins += 1;
+        else losses += 1;
+        i = res.exitIndex; // non-overlapping forward tracking
+      }
+    }
+  }
+
+  // Fallback to 3-month 1H Supertrend pullback walk-forward when 15m sample < 2
+  if (wins + losses < 2 && st1h?.series?.length >= 15 && candles1h.length === st1h.series.length) {
+    const hSeries = st1h.series;
+    let hWins = 0;
+    let hLosses = 0;
+    for (let i = 12; i < hSeries.length - 2; i += 1) {
+      const bar = hSeries[i];
+      const prevBar = hSeries[i - 1];
+      if (!bar || (bar.trend !== 1 && bar.trend !== -1) || bar.supertrend == null) continue;
+      if (prevBar?.trend !== bar.trend) continue;
+
+      const isBuy = bar.trend === 1;
+      const st = Number(bar.supertrend);
+      const touched = isBuy
+        ? bar.low <= st * (1 + tolFrac) && bar.close > st
+        : bar.high >= st * (1 - tolFrac) && bar.close < st;
+      if (!touched) continue;
+
+      const entryPx = Number(bar.close);
+      if (!(entryPx > 0)) continue;
+      const slPx = isBuy ? entryPx * (1 - slFrac) : entryPx * (1 + slFrac);
+      const tgtPx = isBuy ? entryPx * (1 + tgtFrac) : entryPx * (1 - tgtFrac);
+
+      const res = evaluateBarsBarrierOutcome(candles1h, i, isBuy, slPx, tgtPx);
+      if (res) {
+        if (res.outcome === 'WIN') hWins += 1;
+        else hLosses += 1;
+        i = res.exitIndex;
+      }
+    }
+    if (hWins + hLosses > wins + losses) {
+      wins = hWins;
+      losses = hLosses;
+      timeframe = '1H (3M)';
+    }
+  }
+
+  const sampleSize = wins + losses;
+  return {
+    popPct: sampleSize > 0 ? round2((wins / sampleSize) * 100) : null,
+    sampleSize,
+    wins,
+    losses,
+    expectancyPct: sampleSize > 0 ? round2((wins * Number(targetPct) - losses * Number(slPct)) / sampleSize) : null,
+    timeframe,
+    slPct: Number(slPct),
+    targetPct: Number(targetPct),
+  };
+}
 
 const MCX_USD_UNIT_MULT = {
   GOLD: 10 / 31.1034768,
@@ -254,14 +404,17 @@ async function fetchInstrumentCandles({
         } else {
           // Last-resort INR FX conversion if Groww SSR is unreachable (never output USD)
           try {
-            const fxRes = await fetchPublicMarketChart(
-              { tradingSymbol: 'INR=X', exchange: 'NSE', intervalInMinutes: 1440 },
-              fetchImpl
-            );
-            const fxRate = Number(fxRes?.quote?.last_price || fxRes?.candles?.at(-1)?.[4] || 0);
-            if (fxRate > 0) {
-              scale = fxRate * (MCX_USD_UNIT_MULT[symbol] || 1);
-              mcxInrLtp = round2(benchPx * scale);
+            for (const fxSym of ['INR=X', 'USDINR=X']) {
+              const fxRes = await fetchPublicMarketChart(
+                { tradingSymbol: fxSym, exchange: 'NSE', intervalInMinutes: 1440 },
+                fetchImpl
+              ).catch(() => null);
+              const fxRate = Number(fxRes?.quote?.last_price || fxRes?.candles?.at(-1)?.[4] || 0);
+              if (fxRate > 0) {
+                scale = fxRate * (MCX_USD_UNIT_MULT[symbol] || 1);
+                mcxInrLtp = round2(benchPx * scale);
+                break;
+              }
             }
           } catch {
             scale = 0;
@@ -272,13 +425,11 @@ async function fetchInstrumentCandles({
       if (scale > 0 && rawBenchCandles.length > 0) {
         inrScaleFactor = scale;
         candles = scaleCandlesToInr(rawBenchCandles, scale);
-        quote = rawBenchQuote
-          ? {
-              ...rawBenchQuote,
-              last_price: mcxInrLtp && !item.inrScaleFactor ? mcxInrLtp : round2(benchPx * scale),
-              currency: 'INR',
-            }
-          : null;
+        quote = {
+          ...(rawBenchQuote || {}),
+          last_price: mcxInrLtp && !item.inrScaleFactor ? mcxInrLtp : round2(benchPx * scale),
+          currency: 'INR',
+        };
         priceCurrency = 'INR';
         feedSource = 'mcx_inr_parity';
       } else {
@@ -469,36 +620,182 @@ export function evaluateSupertrendTouchRule3({
 }
 
 /**
- * Maintains today's live-entering Scanner notification batch ledger (`NEW_ENTRY`,
- * `SIGNAL_FLIP_ENTRY`, and `RETOUCH_LIVE_ENTRY`) across scan ticks without flooding duplicates.
+ * Maintains today's live-entering Scanner notification batch ledger (`LIVE_ENTERED`,
+ * `SIGNAL_FLIP_ENTRY`, `RETOUCH_LIVE_ENTRY`) AND continuously monitors `0.5% SL` /
+ * `1.0% Target` hits (`TARGET_HIT`, `SL_HIT`) for every entered Rule 3 setup.
  */
 export function updateScannerEntryLedger({
   prevDoc = null,
   finalMatches = [],
+  latestByKey = {},
   dateKey,
   now = new Date(),
 }) {
-  const prevLedger =
-    prevDoc?.entryLedger?.dateKey === dateKey
-      ? prevDoc.entryLedger
-      : {
-          dateKey,
-          seenByKey: {},
-          notificationBatch: [],
-          liveEntryBatches: [],
-        };
+  const validPrevLedger =
+    prevDoc?.schemaVersion === SCANNER_SCHEMA_VERSION &&
+    prevDoc?.entryLedger?.dateKey === dateKey;
+  const prevLedger = validPrevLedger
+    ? prevDoc.entryLedger
+    : {
+        dateKey,
+        seenByKey: {},
+        tradeMonitors: {},
+        notificationBatch: [],
+        liveEntryBatches: [],
+      };
 
   const seenByKey = { ...(prevLedger.seenByKey || {}) };
+  const tradeMonitors = { ...(prevLedger.tradeMonitors || {}) };
   const prevBatchList = Array.isArray(prevLedger.notificationBatch) ? prevLedger.notificationBatch : [];
   const prevBatches = Array.isArray(prevLedger.liveEntryBatches) ? prevLedger.liveEntryBatches : [];
   const nextBatchNum = prevBatches.length + 1;
   const nowIso = now.toISOString();
   const nowIst = `${IST_DT_FMT.format(now)} IST`;
+  const nowSec = Math.floor(now.getTime() / 1000);
   const newEvents = [];
 
+  // 1) Ensure every currently qualified Rule 3 match has a frozen Entry / 0.5% SL / 1.0% Target monitor
   for (const item of finalMatches) {
-    const key = `${item.exchange || 'NSE'}:${item.symbol}`;
-    const prev = seenByKey[key];
+    const symKey = `${item.exchange || 'NSE'}:${item.symbol}`;
+    const tradeKey = `${symKey}:${item.signal}`;
+    if (!tradeMonitors[tradeKey]) {
+      const levels = computeScannerTradeLevels(item.ltp, item.signal, SCANNER_SL_PCT, SCANNER_TARGET_PCT);
+      if (levels) {
+        tradeMonitors[tradeKey] = {
+          tradeKey,
+          symbol: item.symbol,
+          label: item.label || item.symbol,
+          exchange: item.exchange || 'NSE',
+          assetClass: item.assetClass || (item.exchange === 'MCX' ? 'MCX_COMMODITY' : 'NIFTY_50'),
+          sector: item.sector || (item.exchange === 'MCX' ? 'MCX Commodities' : 'NIFTY 50'),
+          signal: item.signal,
+          ...levels,
+          enteredAt: nowIso,
+          enteredAtIst: nowIst,
+          enteredSec: nowSec,
+          status: 'ACTIVE',
+          completed: false,
+          exitPrice: null,
+          exitTime: null,
+          exitTimeIst: null,
+          pnlPct: 0,
+          currentLtp: round2(item.ltp),
+          popPct: item.pop?.popPct ?? null,
+          smcSignal: item.smc?.available ? item.smc.signal : null,
+        };
+      }
+    }
+  }
+
+  // 2) Monitor ALL active trades today (even if later bars moved away from Supertrend or flipped it!)
+  for (const [tradeKey, rawMon] of Object.entries(tradeMonitors)) {
+    const mon = { ...rawMon };
+    if (mon.status === 'ACTIVE') {
+      const liveQuoteInfo = latestByKey[`${mon.exchange || 'NSE'}:${mon.symbol}`];
+      const livePx = Number(liveQuoteInfo?.ltp || mon.currentLtp || mon.entryPrice);
+      const barsSinceEntry = (liveQuoteInfo?.candles15m || []).filter(
+        (b) => Number(b?.[0] || 0) > Number(mon.enteredSec || 0)
+      );
+      const isBuy = mon.signal === 'BUY';
+
+      let resolvedHit = null;
+      // Check post-entry bars first (conservative SL-first ordering)
+      for (const bar of barsSinceEntry) {
+        const hi = Number(bar[2]);
+        const lo = Number(bar[3]);
+        if (isBuy) {
+          if (lo <= mon.stopLoss) {
+            resolvedHit = { status: 'SL_HIT', exitPrice: mon.stopLoss, pnlPct: -SCANNER_SL_PCT };
+            break;
+          }
+          if (hi >= mon.target) {
+            resolvedHit = { status: 'TARGET_HIT', exitPrice: mon.target, pnlPct: SCANNER_TARGET_PCT };
+            break;
+          }
+        } else {
+          if (hi >= mon.stopLoss) {
+            resolvedHit = { status: 'SL_HIT', exitPrice: mon.stopLoss, pnlPct: -SCANNER_SL_PCT };
+            break;
+          }
+          if (lo <= mon.target) {
+            resolvedHit = { status: 'TARGET_HIT', exitPrice: mon.target, pnlPct: SCANNER_TARGET_PCT };
+            break;
+          }
+        }
+      }
+
+      // Also check live quote directly when intraday tick breached SL/Target before bar close
+      if (!resolvedHit && livePx > 0) {
+        if (isBuy) {
+          if (livePx <= mon.stopLoss) {
+            resolvedHit = { status: 'SL_HIT', exitPrice: round2(livePx), pnlPct: round2(((livePx - mon.entryPrice) / mon.entryPrice) * 100) };
+          } else if (livePx >= mon.target) {
+            resolvedHit = { status: 'TARGET_HIT', exitPrice: round2(livePx), pnlPct: round2(((livePx - mon.entryPrice) / mon.entryPrice) * 100) };
+          }
+        } else {
+          if (livePx >= mon.stopLoss) {
+            resolvedHit = { status: 'SL_HIT', exitPrice: round2(livePx), pnlPct: round2(((mon.entryPrice - livePx) / mon.entryPrice) * 100) };
+          } else if (livePx <= mon.target) {
+            resolvedHit = { status: 'TARGET_HIT', exitPrice: round2(livePx), pnlPct: round2(((mon.entryPrice - livePx) / mon.entryPrice) * 100) };
+          }
+        }
+      }
+
+      if (resolvedHit) {
+        mon.status = resolvedHit.status;
+        mon.completed = true;
+        mon.exitPrice = resolvedHit.exitPrice;
+        mon.exitTime = nowIso;
+        mon.exitTimeIst = nowIst;
+        mon.pnlPct = resolvedHit.pnlPct;
+        mon.currentLtp = round2(livePx || resolvedHit.exitPrice);
+
+        newEvents.push({
+          id: `SCAN-${resolvedHit.status}-${dateKey}-${mon.exchange || 'NSE'}-${mon.symbol}-${mon.signal}-B${nextBatchNum}`,
+          batchId: `SCAN-BATCH-${dateKey}-${nextBatchNum}`,
+          batchNumber: nextBatchNum,
+          eventType: resolvedHit.status,
+          symbol: mon.symbol,
+          label: mon.label || mon.symbol,
+          exchange: mon.exchange || 'NSE',
+          assetClass: mon.assetClass,
+          sector: mon.sector,
+          signal: mon.signal,
+          ltp: mon.currentLtp,
+          entryPrice: mon.entryPrice,
+          stopLoss: mon.stopLoss,
+          target: mon.target,
+          exitPrice: mon.exitPrice,
+          pnlPct: mon.pnlPct,
+          tradeStatus: mon.status,
+          priceCurrency: 'INR',
+          popPct: mon.popPct ?? null,
+          smcSignal: mon.smcSignal ?? null,
+          enteredAt: nowIso,
+          enteredAtIst: nowIst,
+        });
+      } else if (livePx > 0 && mon.entryPrice > 0) {
+        mon.currentLtp = round2(livePx);
+        mon.pnlPct = round2(
+          isBuy
+            ? ((livePx - mon.entryPrice) / mon.entryPrice) * 100
+            : ((mon.entryPrice - livePx) / mon.entryPrice) * 100
+        );
+      }
+    }
+    tradeMonitors[tradeKey] = mon;
+  }
+
+  // 3) Emit entry / retouch events and bind `tradePlan` directly onto Rule 3 cards
+  for (const item of finalMatches) {
+    const symKey = `${item.exchange || 'NSE'}:${item.symbol}`;
+    const tradeKey = `${symKey}:${item.signal}`;
+    const mon = tradeMonitors[tradeKey];
+    if (mon) {
+      item.tradePlan = { ...mon };
+    }
+
+    const prev = seenByKey[symKey];
     let eventType = null;
     if (!prev) {
       eventType = 'LIVE_ENTERED';
@@ -509,7 +806,7 @@ export function updateScannerEntryLedger({
     }
 
     if (eventType) {
-      const ev = {
+      newEvents.push({
         id: `SCAN-ENT-${dateKey}-${item.exchange || 'NSE'}-${item.symbol}-${item.signal}-B${nextBatchNum}`,
         batchId: `SCAN-BATCH-${dateKey}-${nextBatchNum}`,
         batchNumber: nextBatchNum,
@@ -521,9 +818,13 @@ export function updateScannerEntryLedger({
         sector: item.sector || (item.exchange === 'MCX' ? 'MCX Commodities' : 'NIFTY 50'),
         signal: item.signal,
         ltp: item.ltp,
+        entryPrice: mon?.entryPrice ?? round2(item.ltp),
+        stopLoss: mon?.stopLoss ?? null,
+        target: mon?.target ?? null,
+        tradeStatus: mon?.status ?? 'ACTIVE',
+        pnlPct: mon?.pnlPct ?? 0,
         benchmarkSymbol: item.benchmarkSymbol || null,
-        benchmarkLtp: item.benchmarkLtp ?? null,
-        priceCurrency: item.priceCurrency || 'INR',
+        priceCurrency: 'INR',
         dayChangePct: item.dayChangePct ?? null,
         supertrend1h: item.supertrend1h,
         supertrend15m: item.supertrend15m,
@@ -533,13 +834,14 @@ export function updateScannerEntryLedger({
         touchCount: item.touchCount ?? 0,
         liveDistancePct: item.liveDistancePct ?? null,
         supportOrResistanceLabel: item.supportOrResistanceLabel || '15m Supertrend',
+        popPct: item.pop?.popPct ?? null,
+        smcSignal: item.smc?.available ? item.smc.signal : null,
         enteredAt: nowIso,
         enteredAtIst: nowIst,
-      };
-      newEvents.push(ev);
+      });
     }
 
-    seenByKey[key] = {
+    seenByKey[symKey] = {
       signal: item.signal,
       touchingNow: Boolean(item.touchingNow),
       touchCount: item.touchCount ?? 0,
@@ -565,16 +867,35 @@ export function updateScannerEntryLedger({
       sellCount: newEvents.filter((x) => x.signal === 'SELL').length,
       niftyCount: newEvents.filter((x) => x.exchange !== 'MCX').length,
       mcxCount: newEvents.filter((x) => x.exchange === 'MCX').length,
+      targetHitCount: newEvents.filter((x) => x.eventType === 'TARGET_HIT').length,
+      slHitCount: newEvents.filter((x) => x.eventType === 'SL_HIT').length,
       symbols: newEvents.map((x) => x.symbol),
       items: newEvents,
     };
     liveEntryBatches = [batchSummary, ...prevBatches].slice(0, 30);
   }
 
+  const monitoredTrades = Object.values(tradeMonitors).sort(
+    (a, b) => (b.enteredSec || 0) - (a.enteredSec || 0)
+  );
+  const targetHitCount = monitoredTrades.filter((m) => m.status === 'TARGET_HIT').length;
+  const slHitCount = monitoredTrades.filter((m) => m.status === 'SL_HIT').length;
+  const activeCount = monitoredTrades.filter((m) => m.status === 'ACTIVE').length;
+  const resolvedCount = targetHitCount + slHitCount;
+  const tradeSummary = {
+    totalMonitored: monitoredTrades.length,
+    activeCount,
+    targetHitCount,
+    slHitCount,
+    resolvedCount,
+    winRatePct: resolvedCount > 0 ? round2((targetHitCount / resolvedCount) * 100) : null,
+  };
+
   return {
     entryLedger: {
       dateKey,
       seenByKey,
+      tradeMonitors,
       notificationBatch,
       liveEntryBatches,
     },
@@ -582,6 +903,8 @@ export function updateScannerEntryLedger({
     notificationBatch,
     liveEntryBatches,
     latestEntryBatch: liveEntryBatches[0] || null,
+    monitoredTrades,
+    tradeSummary,
   };
 }
 
@@ -702,15 +1025,26 @@ export async function runNifty50SupertrendScanner({
     prevDoc = null;
   }
 
-  if (
-    !force &&
-    !marketOpen &&
-    (!symbols || scannerFile !== DEFAULT_SCANNER_FILE) &&
+  const isSavedSnapshotValid =
+    prevDoc?.schemaVersion === SCANNER_SCHEMA_VERSION &&
     prevDoc?.params?.period === safePeriod &&
     prevDoc?.params?.multiplier === safeMultiplier &&
     prevDoc?.params?.tolerancePct === safeTolerancePct &&
     Array.isArray(prevDoc?.rule1Matches) &&
-    (!symbols || prevDoc?.summary?.universeCount === universeItems.length)
+    (!symbols || prevDoc?.summary?.universeCount === universeItems.length) &&
+    (!hasMcx ||
+      (prevDoc.rule1Matches.some((m) => m.exchange === 'MCX') &&
+        prevDoc.rule1Matches.every(
+          (m) =>
+            m.exchange !== 'MCX' ||
+            (m.priceCurrency === 'INR' && m.feedSource !== 'mcx_benchmark_chart')
+        )));
+
+  if (
+    !force &&
+    !marketOpen &&
+    (!symbols || scannerFile !== DEFAULT_SCANNER_FILE) &&
+    isSavedSnapshotValid
   ) {
     return {
       ...prevDoc,
@@ -777,6 +1111,8 @@ export async function runNifty50SupertrendScanner({
       flipTime1hIst: formatIstSec(st1h.flipTimeSec),
       barsInTrend1h: st1h.barsInTrend,
       close1h: round2(lastBar1h?.[4] || evalPrice1h),
+      _candles1h: candles,
+      _st1h: st1h,
     };
   });
 
@@ -880,12 +1216,15 @@ export async function runNifty50SupertrendScanner({
       lastTouch: touch.lastTouch,
       liveDistancePct: touch.liveDistancePct,
       flipStartLevel15m: touch.flipStartLevel,
+      _candles15m: candles15m,
+      _st15: st15,
     };
   });
 
   const enrichedRule1 = [];
   const rule2Matches = [];
   const finalMatches = [];
+  const latestByKey = {};
 
   for (let i = 0; i < stage2Results.length; i += 1) {
     const res = stage2Results[i];
@@ -893,6 +1232,10 @@ export async function runNifty50SupertrendScanner({
       res.status === 'fulfilled'
         ? res.value
         : { ...rule1Matches[i], rule2Passed: false, rule3Passed: false };
+    latestByKey[`${row.exchange || 'NSE'}:${row.symbol}`] = {
+      ltp: row.ltp,
+      candles15m: row._candles15m || [],
+    };
     enrichedRule1.push(row);
     if (row.rule2Passed) {
       rule2Matches.push(row);
@@ -900,6 +1243,38 @@ export async function runNifty50SupertrendScanner({
         finalMatches.push(row);
       }
     }
+  }
+
+  // Enrich Rule 3 filtered matches ONLY with 1-hour SMC indicator + historical walk-forward POP %
+  for (const item of finalMatches) {
+    if (item._candles1h?.length >= 8) {
+      const smc1h = analyzeSmartMoneyConcepts({
+        intradayCandles: item._candles1h,
+        livePrice: item.ltp,
+        tradeDirection: item.signal,
+      });
+      item.smc = { ...smc1h, timeframe: '1H' };
+    } else {
+      item.smc = null;
+    }
+
+    item.pop = computeRule3PopStats({
+      candles1h: item._candles1h || [],
+      candles15m: item._candles15m || [],
+      st1h: item._st1h || null,
+      st15: item._st15 || null,
+      tolerancePct: safeTolerancePct,
+      slPct: SCANNER_SL_PCT,
+      targetPct: SCANNER_TARGET_PCT,
+    });
+  }
+
+  // Strip heavy transient candle/series arrays before caching & returning JSON
+  for (const row of enrichedRule1) {
+    delete row._candles1h;
+    delete row._candles15m;
+    delete row._st1h;
+    delete row._st15;
   }
 
   finalMatches.sort((a, b) => {
@@ -916,11 +1291,13 @@ export async function runNifty50SupertrendScanner({
   const ledgerUpdate = updateScannerEntryLedger({
     prevDoc,
     finalMatches,
+    latestByKey,
     dateKey: clock.dateKey,
     now,
   });
 
   const payload = {
+    schemaVersion: SCANNER_SCHEMA_VERSION,
     universe: hasMcx ? 'NIFTY 50 + MCX' : 'NIFTY 50',
     exchange: hasMcx ? 'NSE+MCX' : 'NSE',
     nseMarketOpen,
@@ -935,6 +1312,8 @@ export async function runNifty50SupertrendScanner({
       period: safePeriod,
       multiplier: safeMultiplier,
       tolerancePct: safeTolerancePct,
+      slPct: SCANNER_SL_PCT,
+      targetPct: SCANNER_TARGET_PCT,
       includeMcx: hasMcx,
     },
     summary: {
@@ -959,6 +1338,7 @@ export async function runNifty50SupertrendScanner({
       liveNotificationCount: ledgerUpdate.notificationBatch.length,
       newEntriesCount: ledgerUpdate.newEntries.length,
       liveBatchCount: ledgerUpdate.liveEntryBatches.length,
+      ...ledgerUpdate.tradeSummary,
     },
     finalMatches,
     rule2Matches,
@@ -968,6 +1348,8 @@ export async function runNifty50SupertrendScanner({
     notificationBatch: ledgerUpdate.notificationBatch,
     liveEntryBatches: ledgerUpdate.liveEntryBatches,
     latestEntryBatch: ledgerUpdate.latestEntryBatch,
+    monitoredTrades: ledgerUpdate.monitoredTrades,
+    tradeSummary: ledgerUpdate.tradeSummary,
     entryLedger: ledgerUpdate.entryLedger,
   };
 

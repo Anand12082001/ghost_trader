@@ -1629,8 +1629,10 @@ export async function analyzeChatQuery({
       ...(finals.length > 0
         ? finals.slice(0, 8).map(
             (s) =>
-              `• **${s.symbol}${s.exchange === 'MCX' ? ' (MCX)' : ''}** (**${s.signal}**) @ ₹${formatInr(s.ltp)} | 1H ST ₹${formatInr(s.supertrend1h)} · 15m ST ₹${formatInr(s.supertrend15m)} (${
-                s.touchingNow ? 'Touching Now' : `Touched ${s.lastTouch?.timeIst || 'in trend'}`
+              `• **${s.symbol}${s.exchange === 'MCX' ? ' (MCX)' : ''}** (**${s.signal}**) @ ₹${formatInr(s.ltp)} | SL ₹${formatInr(s.tradePlan?.stopLoss)} · Tgt ₹${formatInr(s.tradePlan?.target)} (${
+                s.tradePlan?.status || 'ACTIVE'
+              }${s.pop?.popPct != null ? ` · POP ${s.pop.popPct}%` : ''}${
+                s.smc?.available ? ` · 1H ${s.smc.signal}` : ''
               } · ${s.priorTouchCount ?? 0} prior touch${(s.priorTouchCount ?? 0) === 1 ? '' : 'es'})`
           )
         : ['• No NIFTY 50 or MCX instruments currently satisfy all 3 Supertrend touch conditions right now.']),

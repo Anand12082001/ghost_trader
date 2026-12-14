@@ -8,6 +8,8 @@ import { createApp } from '../src/app.js';
 import { analyzeChatQuery, parseUserPrompt } from '../src/services/marketChatbotService.js';
 import { toYahooSymbol } from '../src/services/publicMarketFeed.js';
 import {
+  computeRule3PopStats,
+  computeScannerTradeLevels,
   evaluateSupertrendTouchRule3,
   runNifty50SupertrendScanner,
   updateScannerEntryLedger,
@@ -346,6 +348,18 @@ test('runNifty50SupertrendScanner enforces Rules 1 -> 2 -> 3 sequentially and su
     assert.ok(res.rule2Matches.some((x) => x.symbol === 'SCANNOR3'));
     assert.ok(!res.rule2Matches.some((x) => x.symbol === 'SCANMIS1'));
 
+    // Verify Rule 3 filtered stocks ONLY receive 0.5% SL, 1.0% Target, POP %, and 1H SMC
+    assert.ok(buyRow.tradePlan && buyRow.tradePlan.slPct === 0.5 && buyRow.tradePlan.targetPct === 1.0);
+    assert.equal(buyRow.tradePlan.stopLoss, Number((buyRow.ltp * 0.995).toFixed(2)));
+    assert.equal(buyRow.tradePlan.target, Number((buyRow.ltp * 1.01).toFixed(2)));
+    assert.ok(buyRow.smc && buyRow.smc.available === true && buyRow.smc.timeframe === '1H');
+    assert.ok(buyRow.pop && buyRow.pop.slPct === 0.5 && buyRow.pop.targetPct === 1.0);
+
+    const noRule3Row = res.rule2Matches.find((x) => x.symbol === 'SCANNOR3');
+    assert.equal(noRule3Row.smc, undefined);
+    assert.equal(noRule3Row.pop, undefined);
+    assert.equal(noRule3Row.tradePlan, undefined);
+
     // When market is closed & force=false, saved snapshot is returned with 0 upstream fetches
     const prevCalls = fetchCalls;
     const closedRes = await runNifty50SupertrendScanner({
@@ -472,12 +486,12 @@ test('Scanner includes MCX commodities (benchmark + Groww INR LTP) and emits ded
 
   // Repeat scan with identical states creates 0 duplicate entries
   const b2 = updateScannerEntryLedger({
-    prevDoc: { entryLedger: b1.entryLedger },
+    prevDoc: { schemaVersion: 'mcx-inr-v3', entryLedger: b1.entryLedger },
     dateKey: '2026-12-10',
     now: new Date('2026-12-10T05:01:00Z'),
     finalMatches: [
-      { symbol: 'RELIANCE', exchange: 'NSE', signal: 'BUY', touchingNow: true, priorTouchCount: 1, touchCount: 2 },
-      { symbol: 'CRUDEOIL', exchange: 'MCX', signal: 'SELL', touchingNow: false, priorTouchCount: 1, touchCount: 1 },
+      { symbol: 'RELIANCE', exchange: 'NSE', signal: 'BUY', ltp: 1412, touchingNow: true, priorTouchCount: 1, touchCount: 2 },
+      { symbol: 'CRUDEOIL', exchange: 'MCX', signal: 'SELL', ltp: 7138, touchingNow: false, priorTouchCount: 1, touchCount: 1 },
     ],
   });
   assert.equal(b2.newEntries.length, 0);
@@ -486,7 +500,7 @@ test('Scanner includes MCX commodities (benchmark + Groww INR LTP) and emits ded
 
   // New arrival + MCX CRUDEOIL transitioning touchingNow: false -> true emits Batch #2
   const b3 = updateScannerEntryLedger({
-    prevDoc: { entryLedger: b2.entryLedger },
+    prevDoc: { schemaVersion: 'mcx-inr-v3', entryLedger: b2.entryLedger },
     dateKey: '2026-12-10',
     now: new Date('2026-12-10T05:05:00Z'),
     finalMatches: [
@@ -556,6 +570,7 @@ test('Scanner includes MCX commodities (benchmark + Groww INR LTP) and emits ded
     });
 
     assert.equal(scanRes.universe, 'NIFTY 50 + MCX');
+    assert.equal(scanRes.schemaVersion, 'mcx-inr-v3');
     assert.equal(scanRes.nseMarketOpen, false);
     assert.equal(scanRes.mcxMarketOpen, true);
     assert.equal(scanRes.marketOpen, true);
@@ -577,7 +592,142 @@ test('Scanner includes MCX commodities (benchmark + Groww INR LTP) and emits ded
     assert.equal(mcxRow.signal, 'SELL');
     assert.equal(mcxRow.priorTouchCount, 1);
     assert.equal(mcxRow.touchCount, 2);
+
+    // Stale pre-v2 USD snapshot is rejected even when force=false & both markets closed
+    await fs.writeFile(
+      scannerFile,
+      JSON.stringify({
+        params: { period: 10, multiplier: 3, tolerancePct: 0.1 },
+        summary: { universeCount: 2 },
+        rule1Matches: [{ symbol: 'TESTCRUDE', exchange: 'MCX', priceCurrency: 'USD', ltp: 77 }],
+        finalMatches: [{ symbol: 'TESTCRUDE', exchange: 'MCX', priceCurrency: 'USD', ltp: 77 }],
+      }),
+      'utf8'
+    );
+    const refreshed = await runNifty50SupertrendScanner({
+      symbols: ['SCANMIXEQ'],
+      mcxSymbols: [
+        {
+          symbol: 'TESTCRUDE',
+          label: 'Crude Oil Test (MCX)',
+          sector: 'MCX · Energy',
+          benchmarkSymbol: 'XCRUDE=F',
+          searchId: 'mcx_testcrude',
+        },
+      ],
+      force: false,
+      scannerFile,
+      fetchImpl: fakeMcxFetch,
+      isMarketOpenFn: () => false,
+      isMcxOpenFn: () => false,
+      concurrency: 2,
+    });
+    assert.equal(refreshed.schemaVersion, 'mcx-inr-v3');
+    assert.ok(!refreshed.cachedSnapshot);
+    const refreshedMcx = refreshed.finalMatches.find((x) => x.symbol === 'TESTCRUDE');
+    assert.equal(refreshedMcx.priceCurrency, 'INR');
+    assert.equal(refreshedMcx.ltp, 7138);
+    assert.ok(refreshedMcx.supertrend15m > 5000);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Scanner computes 0.5% SL / 1.0% Target, Rule 3 POP %, and monitors & locks TARGET_HIT and SL_HIT alerts', () => {
+  const buyLvls = computeScannerTradeLevels(1000, 'BUY', 0.5, 1.0);
+  assert.deepEqual(buyLvls, {
+    entryPrice: 1000,
+    stopLoss: 995,
+    target: 1010,
+    slPct: 0.5,
+    targetPct: 1.0,
+    riskRewardRatio: 2,
+  });
+
+  const sellLvls = computeScannerTradeLevels(1000, 'SELL', 0.5, 1.0);
+  assert.deepEqual(sellLvls, {
+    entryPrice: 1000,
+    stopLoss: 1005,
+    target: 990,
+    slPct: 0.5,
+    targetPct: 1.0,
+    riskRewardRatio: 2,
+  });
+
+  // Walk-forward POP % over aligned 1H + 15m data with 0.5% SL / 1.0% Target
+  // Start 1H fixture earlier so 1H is already in BUY regime across the entire 15m window
+  const h1 = buildBullishTrendCandles({ startSec: 1764000000 - 20 * 3600, stepSec: 3600 });
+  const m15 = buildBullishTrendCandles({ startSec: 1764000000, stepSec: 900, touchEarlier: true, touchLatest: false });
+  // Extend m15 by 2 bars clearly reaching > +1.0% after the earlier touch bar
+  const touchIdx = m15.candles.length - 3;
+  const simEntry = m15.candles[touchIdx][4];
+  m15.candles[m15.candles.length - 2][2] = Number((simEntry * 1.015).toFixed(2));
+  const m15UpdatedSt = calcSupertrendSeries(m15.candles, 10, 3);
+  const pop = computeRule3PopStats({
+    candles1h: h1.candles,
+    candles15m: m15.candles,
+    st1h: h1.st,
+    st15: m15UpdatedSt,
+    tolerancePct: 0.1,
+    slPct: 0.5,
+    targetPct: 1.0,
+  });
+  assert.ok(pop.sampleSize >= 1);
+  assert.equal(pop.wins, 1);
+  assert.equal(pop.losses, 0);
+  assert.equal(pop.popPct, 100);
+
+  // Hit monitor lifecycle: Entry -> Target Hit (locked) & Sell Entry -> SL Hit (locked) even after leaving finalMatches
+  const tStart = new Date('2026-12-14T04:00:00Z');
+  const s1 = updateScannerEntryLedger({
+    prevDoc: null,
+    dateKey: '2026-12-14',
+    now: tStart,
+    finalMatches: [
+      { symbol: 'WIN_EQ', exchange: 'NSE', signal: 'BUY', ltp: 1000, touchingNow: true, priorTouchCount: 0, touchCount: 1 },
+      { symbol: 'LOSS_EQ', exchange: 'NSE', signal: 'SELL', ltp: 2000, touchingNow: true, priorTouchCount: 0, touchCount: 1 },
+    ],
+    latestByKey: {
+      'NSE:WIN_EQ': { ltp: 1000, candles15m: [] },
+      'NSE:LOSS_EQ': { ltp: 2000, candles15m: [] },
+    },
+  });
+  assert.equal(s1.tradeSummary.activeCount, 2);
+  assert.equal(s1.tradeSummary.targetHitCount, 0);
+  assert.equal(s1.tradeSummary.slHitCount, 0);
+
+  // Move prices: WIN_EQ hits +1.1% target (>= 1010) & LOSS_EQ hits +0.6% stop loss (>= 2010), even with empty finalMatches
+  const tLater = new Date('2026-12-14T04:30:00Z');
+  const s2 = updateScannerEntryLedger({
+    prevDoc: { schemaVersion: 'mcx-inr-v3', entryLedger: s1.entryLedger },
+    dateKey: '2026-12-14',
+    now: tLater,
+    finalMatches: [],
+    latestByKey: {
+      'NSE:WIN_EQ': { ltp: 1011, candles15m: [[Math.floor(tLater.getTime() / 1000), 1004, 1011, 1003, 1011, 10000]] },
+      'NSE:LOSS_EQ': { ltp: 2012, candles15m: [[Math.floor(tLater.getTime() / 1000), 2002, 2012, 2001, 2012, 10000]] },
+    },
+  });
+
+  assert.equal(s2.tradeSummary.activeCount, 0);
+  assert.equal(s2.tradeSummary.targetHitCount, 1);
+  assert.equal(s2.tradeSummary.slHitCount, 1);
+  assert.equal(s2.tradeSummary.winRatePct, 50);
+  assert.ok(s2.newEntries.some((e) => e.symbol === 'WIN_EQ' && e.eventType === 'TARGET_HIT'));
+  assert.ok(s2.newEntries.some((e) => e.symbol === 'LOSS_EQ' && e.eventType === 'SL_HIT'));
+
+  // Subsequent price reversal keeps terminal TARGET_HIT / SL_HIT permanently locked with 0 duplicate hit notifications
+  const s3 = updateScannerEntryLedger({
+    prevDoc: { schemaVersion: 'mcx-inr-v3', entryLedger: s2.entryLedger },
+    dateKey: '2026-12-14',
+    now: new Date('2026-12-14T05:00:00Z'),
+    finalMatches: [],
+    latestByKey: {
+      'NSE:WIN_EQ': { ltp: 980, candles15m: [] },
+      'NSE:LOSS_EQ': { ltp: 1960, candles15m: [] },
+    },
+  });
+  assert.equal(s3.newEntries.length, 0);
+  assert.equal(s3.monitoredTrades.find((m) => m.symbol === 'WIN_EQ').status, 'TARGET_HIT');
+  assert.equal(s3.monitoredTrades.find((m) => m.symbol === 'LOSS_EQ').status, 'SL_HIT');
 });

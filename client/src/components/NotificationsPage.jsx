@@ -56,7 +56,33 @@ export function buildAllNotifications({
   for (const entry of scannerBatch) {
     const isBuy = entry.signal === 'BUY';
     const isMcx = entry.exchange === 'MCX';
+    const isTargetHit = entry.eventType === 'TARGET_HIT';
+    const isSlHit = entry.eventType === 'SL_HIT';
     const tsMs = toEpochMs(entry.enteredAt || scannerData?.scannedAt);
+    const badge = isTargetHit
+      ? `TARGET HIT (+${Number(entry.pnlPct ?? 1).toFixed(2)}%)`
+      : isSlHit
+      ? `SL HIT (${Number(entry.pnlPct ?? -0.5).toFixed(2)}%)`
+      : entry.touchingNow
+      ? `${entry.signal} · LIVE TOUCH`
+      : `${entry.signal} · ENTERED`;
+    const tone = isTargetHit ? 'emerald' : isSlHit ? 'rose' : isBuy ? 'emerald' : 'rose';
+    const title = isTargetHit
+      ? `${entry.symbol}${isMcx ? ' (MCX)' : ''} — Target Hit (+${Number(entry.pnlPct ?? 1).toFixed(2)}%)`
+      : isSlHit
+      ? `${entry.symbol}${isMcx ? ' (MCX)' : ''} — Stop Loss Hit (${Number(entry.pnlPct ?? -0.5).toFixed(2)}%)`
+      : `${entry.symbol}${isMcx ? ' (MCX)' : ''} — Entered Live (${entry.signal} · ${entry.priorTouchCount ?? 0} before)`;
+    const message =
+      isTargetHit || isSlHit
+        ? `Entry ${formatINR(entry.entryPrice)} → Exit ${formatINR(entry.exitPrice)} (SL 0.5% ${formatINR(entry.stopLoss)} · Target 1% ${formatINR(entry.target)}).`
+        : `1H ${entry.signal} + 15m ${entry.signal} aligned · ${entry.supportOrResistanceLabel || '15m Supertrend'} (${entry.priorTouchCount ?? 0} already before / ${entry.touchCount ?? 1}x total).`;
+    const meta =
+      isTargetHit || isSlHit
+        ? `POP ${entry.popPct != null ? `${entry.popPct}%` : '—'}${entry.smcSignal ? ` · 1H ${entry.smcSignal}` : ''}`
+        : `LTP ${formatINR(entry.ltp)} · SL ${formatINR(entry.stopLoss)} · Tgt ${formatINR(entry.target)}${
+            entry.popPct != null ? ` · POP ${entry.popPct}%` : ''
+          }${entry.smcSignal ? ` · 1H ${entry.smcSignal}` : ''}`;
+
     scannerItems.push({
       id: entry.id || `SCAN-${entry.symbol}-${entry.signal}-${entry.batchNumber || 1}`,
       category: 'scanner',
@@ -64,15 +90,13 @@ export function buildAllNotifications({
         ? `Scanner · MCX${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`
         : `Scanner · NIFTY 50${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`,
       symbol: entry.symbol,
-      badge: entry.touchingNow
-        ? `${entry.signal} · LIVE TOUCH`
-        : `${entry.signal} · ENTERED`,
-      tone: isBuy ? 'emerald' : 'rose',
-      title: `${entry.symbol}${isMcx ? ' (MCX)' : ''} — Entered Live (${entry.signal} · ${entry.priorTouchCount ?? 0} before)`,
-      message: `1H ${entry.signal} + 15m ${entry.signal} aligned · ${entry.supportOrResistanceLabel || '15m Supertrend'} (${entry.priorTouchCount ?? 0} already before / ${entry.touchCount ?? 1}x total).`,
+      badge,
+      tone,
+      title,
+      message,
       receivedAtMs: tsMs,
       receivedAtLabel: formatReceivedIst(tsMs, entry.enteredAtIst || '—'),
-      meta: `LTP ${formatINR(entry.ltp)} · 1H ST ${formatINR(entry.supertrend1h)} · 15m ST ${formatINR(entry.supertrend15m)}`,
+      meta,
       targetTab: 'scanner',
       canOpenChart: !isMcx,
       chartSymbol: entry.symbol,
