@@ -38,6 +38,11 @@ test('Vercel Multi-Service config routes /api/* -> ghost-trader-official and /* 
     assert.equal(cfg[forbiddenTopKey], undefined, `Top-level "${forbiddenTopKey}" is invalid in services mode`);
   }
 
+  assert.equal(cfg.schedules?.['nse-open-915']?.schedule, '15 9 * * 1-5');
+  assert.equal(cfg.schedules?.['nse-open-915']?.timezone, 'Asia/Kolkata');
+  assert.equal(cfg.schedules?.['nse-open-915']?.path, '/api/cron/tick');
+  assert.equal(cfg.schedules?.['nse-open-915']?.requestMethod, 'GET');
+
   assert.equal(cfg.schedules?.['nse-market-tick']?.path, '/api/cron/tick');
   assert.equal(cfg.schedules?.['nse-market-tick']?.timezone, 'Asia/Kolkata');
   assert.equal(cfg.schedules?.['nse-market-tick']?.requestMethod, 'GET');

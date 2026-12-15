@@ -37,6 +37,7 @@ import {
   DEFAULT_SCANNER_4H_1H_FILE,
   DEFAULT_SCANNER_FILE,
   resolveScannerPreset,
+  run4h1hSupertrendScanner,
   runNifty50SupertrendScanner,
 } from '../services/scannerService.js';
 import {
@@ -123,6 +124,7 @@ export function createGrowwRouter({
   historyScheduler = null,
   momentumMonitor = null,
   gannScheduler = null,
+  marketOpenScheduler = null,
   clientAuthService = null,
   accountCallbackService = null,
   adminNotificationService = null,
@@ -463,6 +465,7 @@ export function createGrowwRouter({
       ? await mongoStore.verifyConnection()
       : mongoStore.getCachedStatus();
     const gann = gannScheduler ? await gannScheduler.getStatus().catch(() => null) : null;
+    const marketOpenStatus = marketOpenScheduler ? marketOpenScheduler.getStatus() : null;
     const gitCommit = process.env.VERCEL_GIT_COMMIT_SHA || process.env.RENDER_GIT_COMMIT || '';
     res.json({
       ok: true,
@@ -474,6 +477,7 @@ export function createGrowwRouter({
       connected: Boolean(store.getAccessToken()),
       mongo,
       ...(gann ? { gannScheduler: gann } : {}),
+      ...(marketOpenStatus ? { marketOpenScheduler: marketOpenStatus } : {}),
     });
   });
 
@@ -1750,6 +1754,12 @@ export function createGrowwRouter({
       const indexGannStateFile = sheetOptions.dataFile
         ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-index-state.json')
         : DEFAULT_GANN_INDEX_STATE_FILE;
+      const gannNiftyFile = sheetOptions.dataFile
+        ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-nifty500.json')
+        : DEFAULT_GANN_FILE;
+      const gannNiftyStateFile = sheetOptions.dataFile
+        ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-session-state.json')
+        : DEFAULT_GANN_STATE_FILE;
 
       const jobs = await Promise.allSettled([
         getBuySellBias({ refresh: true, force: true, accessToken: token, fetchImpl, ...sheetOptions }).then((bias) =>
@@ -1759,6 +1769,15 @@ export function createGrowwRouter({
             captureMode,
           })
         ),
+        scanNifty500GannEntries({
+          force: true,
+          accessToken: token,
+          dataFile: sheetOptions.dataFile || config.sheet.dataFile,
+          gannFile: gannNiftyFile,
+          gannStateFile: gannNiftyStateFile,
+          fetchImpl,
+          isMarketOpenFn: isNseMarketOpen,
+        }),
         scanIndexOptionsGannEntries({
           force: true,
           gannFile: indexGannFile,
@@ -1772,6 +1791,23 @@ export function createGrowwRouter({
           dataFile: exclusiveFilePath,
           fetchImpl,
         }),
+        runNifty50SupertrendScanner({
+          preset: '1h_15m',
+          force: true,
+          accessToken: token,
+          fetchImpl,
+          symbols: sheetOptions.scannerSymbols,
+          mcxSymbols: sheetOptions.scannerMcxSymbols,
+          scannerFile: resolveScannerFile('1h_15m'),
+        }),
+        run4h1hSupertrendScanner({
+          force: true,
+          accessToken: token,
+          fetchImpl,
+          symbols: sheetOptions.scannerSymbols,
+          mcxSymbols: sheetOptions.scannerMcxSymbols,
+          scannerFile: resolveScannerFile('4h_1h'),
+        }),
         getDailyTipsReport({
           refresh: true,
           accessToken: token,
@@ -1779,6 +1815,15 @@ export function createGrowwRouter({
           reportFile: reportFilePath,
           fetchImpl,
         }),
+        getIndicesOiPredictions({
+          force: true,
+          accessToken: token,
+          oiFile: oiFilePath,
+          fetchImpl,
+        }),
+        typeof liveMonitor?.triggerNow === 'function'
+          ? liveMonitor.triggerNow({ isWarmup: false })
+          : Promise.resolve(null),
       ]);
 
       return res.json({
@@ -1787,9 +1832,14 @@ export function createGrowwRouter({
         captureMode,
         tasks: {
           biasHistory: jobs[0].status,
-          indexGann: jobs[1].status,
-          exclusiveNifty: jobs[2].status,
-          tipsReport: jobs[3].status,
+          gannNifty500: jobs[1].status,
+          indexGann: jobs[2].status,
+          exclusiveNifty: jobs[3].status,
+          scanner1_1h_15m: jobs[4].status,
+          scanner2_4h_1h_excel: jobs[5].status,
+          tipsReport: jobs[6].status,
+          oiPredictions: jobs[7].status,
+          momentumRadar: jobs[8].status,
         },
         errors: jobs
           .map((job, idx) => (job.status === 'rejected' ? `#${idx}: ${job.reason?.message || 'failed'}` : null))

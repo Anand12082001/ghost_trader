@@ -33,6 +33,12 @@
     }
   ],
   "schedules": {
+    "nse-open-915": {
+      "schedule": "15 9 * * 1-5",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/cron/tick",
+      "requestMethod": "GET"
+    },
     "nse-market-tick": {
       "schedule": "*/15 9-16 * * 1-5",
       "timezone": "Asia/Kolkata",

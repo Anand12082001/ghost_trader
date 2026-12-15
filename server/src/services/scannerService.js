@@ -1745,32 +1745,53 @@ export function run4h1hSupertrendScanner(options = {}) {
   });
 }
 
-export function startScanner2AutoScheduler({
+export function startScannerAutoScheduler({
+  preset = '1h_15m',
   getAccessToken = () => '',
-  startupDelayMs = 65_000,
+  startupDelayMs = 25_000,
   intervalMs = 180_000,
 } = {}) {
-  const runScheduledScan = async () => {
+  const presetCfg = resolveScannerPreset(preset);
+  let running = false;
+
+  const tick = async () => {
+    if (running) return null;
     const nseOpen = isNseMarketOpen();
     const mcxOpen = getMcxMarketHoursStatus('NON_AGRI').isOpen;
-    if (!nseOpen && !mcxOpen) return;
+    if (!nseOpen && !mcxOpen) return null;
+    running = true;
     try {
-      await run4h1hSupertrendScanner({
+      return await runNifty50SupertrendScanner({
+        preset: presetCfg.id,
         force: true,
-        accessToken: getAccessToken(),
+        accessToken: typeof getAccessToken === 'function' ? getAccessToken() : '',
         includeMcx: true,
       });
     } catch {
-      // Non-fatal background Scanner 2 capture failure
+      return null;
+    } finally {
+      running = false;
     }
   };
 
-  const bootTimer = setTimeout(runScheduledScan, startupDelayMs);
-  bootTimer.unref?.();
-  const loopTimer = setInterval(runScheduledScan, intervalMs);
-  loopTimer.unref?.();
-  return () => {
-    clearTimeout(bootTimer);
-    clearInterval(loopTimer);
+  const bootTimer = startupDelayMs > 0 ? setTimeout(tick, startupDelayMs) : null;
+  bootTimer?.unref?.();
+  const loopTimer = intervalMs > 0 ? setInterval(tick, intervalMs) : null;
+  loopTimer?.unref?.();
+
+  return {
+    tick,
+    stop() {
+      if (bootTimer) clearTimeout(bootTimer);
+      if (loopTimer) clearInterval(loopTimer);
+    },
   };
+}
+
+export function startScanner2AutoScheduler(options = {}) {
+  return startScannerAutoScheduler({
+    preset: '4h_1h',
+    startupDelayMs: 65_000,
+    ...options,
+  });
 }

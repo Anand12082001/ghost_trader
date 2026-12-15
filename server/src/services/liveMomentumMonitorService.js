@@ -781,13 +781,17 @@ export function createLiveMomentumMonitor({
     }
   }
 
+  async function triggerNow({ isWarmup = false } = {}) {
+    if (paused || !isMarketOpenFn()) return null;
+    return Promise.allSettled([refreshIndices(), runSweepBatch({ isWarmup })]);
+  }
+
   function start() {
     if (started) return;
     started = true;
 
     const triggerWarmup = () => {
-      if (paused || !isMarketOpenFn()) return;
-      void Promise.allSettled([refreshIndices(), runSweepBatch({ isWarmup: true })]);
+      void triggerNow({ isWarmup: true });
     };
 
     // Warm up ONLY during live NSE market hours (staggered if startupDelayMs is configured)
@@ -885,6 +889,7 @@ export function createLiveMomentumMonitor({
   return {
     start,
     stop,
+    triggerNow,
     setPaused,
     refreshIndices,
     runSweepBatch,

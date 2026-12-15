@@ -83,6 +83,42 @@ export function useNseMarketOpen(checkEveryMs = 30_000) {
 }
 
 /**
+ * Evaluates regular NSE Cash/F&O trading hours in Asia/Kolkata (Mon–Fri, 09:15–15:35 IST).
+ * Distinct from getNseMarketState() which opens at 09:00 IST for pre-open preparation.
+ */
+export function getNseRegularMarketState(date = new Date()) {
+  const nse = getNseMarketState(date);
+  const isOpen = Boolean(nse.isWeekday && nse.mins >= 9 * 60 + 15 && nse.mins <= 15 * 60 + 35);
+  return {
+    ...nse,
+    isOpen,
+    label: isOpen ? 'NSE 09:15 LIVE' : 'NSE REGULAR CLOSED',
+  };
+}
+
+/**
+ * Tracks exact 09:15 IST regular market open transition on Mon–Fri.
+ */
+export function useNseRegularOpen(checkEveryMs = 15_000) {
+  const [isOpen, setIsOpen] = useState(() => getNseRegularMarketState().isOpen);
+
+  useEffect(() => {
+    const syncState = () => {
+      const next = getNseRegularMarketState().isOpen;
+      setIsOpen((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(syncState, checkEveryMs);
+    document.addEventListener('visibilitychange', syncState);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncState);
+    };
+  }, [checkEveryMs]);
+
+  return isOpen;
+}
+
+/**
  * Evaluates live MCX Commodity Exchange hours in Asia/Kolkata (Mon–Fri, 09:00–23:55 IST).
  */
 export function getMcxMarketState(date = new Date()) {

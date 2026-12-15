@@ -169,6 +169,7 @@ export function startDailyHistoryScheduler({
   historyFile = DEFAULT_HISTORY_FILE,
   intervalMs = 60_000,
   startupDelayMs = 2_000,
+  nowFn = () => new Date(),
 } = {}) {
   const state = {
     enabled: true,
@@ -179,16 +180,41 @@ export function startDailyHistoryScheduler({
 
   let running = false;
 
-  async function tick() {
-    if (running || typeof captureFn !== 'function') return;
+  let lastLiveRefreshMs = 0;
+
+  async function tick({ forceOpenCapture = false } = {}) {
+    if (running || typeof captureFn !== 'function') return null;
     running = true;
     try {
-      const clock = getIstClock();
+      const now = nowFn();
+      const nowMs = now.getTime();
+      const clock = getIstClock(now);
       const records = await readBiasHistory(historyFile);
       const todayRec = records.find((r) => r.date === clock.dateKey);
+      const mins = clock.hour * 60 + clock.minute;
+      const inRegularSession = clock.isWeekday && mins >= 9 * 60 + 15 && mins <= 15 * 60 + 35;
       const pastEodTime = clock.hour > 15 || (clock.hour === 15 && clock.minute >= 35);
 
-      if (clock.isWeekday && (!todayRec || (pastEodTime && todayRec.captureMode !== 'auto_eod'))) {
+      const savedBeforeRegularOpen = (() => {
+        if (!todayRec?.savedAt) return false;
+        const savedClock = getIstClock(new Date(todayRec.savedAt));
+        const savedMins = savedClock.hour * 60 + savedClock.minute;
+        return savedClock.dateKey === clock.dateKey && savedMins < 9 * 60 + 15;
+      })();
+
+      const needsRegularOpenCatchup = Boolean(inRegularSession && savedBeforeRegularOpen);
+      const periodicLiveDue = Boolean(
+        inRegularSession && nowMs - lastLiveRefreshMs >= Math.max(60_000, intervalMs)
+      );
+
+      if (
+        clock.isWeekday &&
+        (forceOpenCapture ||
+          !todayRec ||
+          needsRegularOpenCatchup ||
+          periodicLiveDue ||
+          (pastEodTime && todayRec.captureMode !== 'auto_eod'))
+      ) {
         const mode = pastEodTime ? 'auto_eod' : 'auto_live';
         const bias = await captureFn();
         await upsertDailyHistory(bias, {
@@ -196,25 +222,30 @@ export function startDailyHistoryScheduler({
           dateKey: clock.dateKey,
           captureMode: mode,
         });
-        state.lastAutoCaptureAt = new Date().toISOString();
+        lastLiveRefreshMs = nowMs;
+        state.lastAutoCaptureAt = now.toISOString();
         state.lastError = null;
+        return bias;
       }
+      return null;
     } catch (err) {
       state.lastError = err.message;
+      return null;
     } finally {
       running = false;
     }
   }
 
-  const startupTimer = setTimeout(tick, startupDelayMs);
-  startupTimer.unref?.();
-  const intervalTimer = setInterval(tick, intervalMs);
-  intervalTimer.unref?.();
+  const startupTimer = startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
+  startupTimer?.unref?.();
+  const intervalTimer = intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : null;
+  intervalTimer?.unref?.();
 
   return {
+    tick,
     stop() {
-      clearTimeout(startupTimer);
-      clearInterval(intervalTimer);
+      if (startupTimer) clearTimeout(startupTimer);
+      if (intervalTimer) clearInterval(intervalTimer);
       state.enabled = false;
     },
     async getStatus() {

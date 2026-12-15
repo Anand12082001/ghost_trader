@@ -3,7 +3,13 @@ import { createApp } from './app.js';
 import { config } from './config/env.js';
 import { createClientAuthService } from './services/clientAuthService.js';
 import { startExclusiveNiftyScheduler } from './services/exclusiveNiftyService.js';
-import { startScanner2AutoScheduler } from './services/scannerService.js';
+import { startMarketOpenOrchestrator } from './services/marketOpenScheduler.js';
+import { getIndicesOiPredictions } from './services/optionChainService.js';
+import {
+  startScannerAutoScheduler,
+  startScanner2AutoScheduler,
+} from './services/scannerService.js';
+import { getDailyTipsReport } from './services/tipsTrackerService.js';
 import { exchangeAccessToken } from './services/growwClient.js';
 import { startGannAutoScheduler } from './services/gannSq9Service.js';
 import { startDailyHistoryScheduler } from './services/historyService.js';
@@ -103,22 +109,83 @@ const gannScheduler = isServerlessRuntime
   ? null
   : startGannAutoScheduler({
       getAccessToken: () => sessionStore.getAccessToken(),
-      startupDelayMs: 35_000,
+      startupDelayMs: 12_000,
       intervalMs: 180_000,
     });
 
-if (!isServerlessRuntime) {
-  startExclusiveNiftyScheduler({
-    getAccessToken: () => sessionStore.getAccessToken(),
-    startupDelayMs: 85_000,
-    intervalMs: 180_000,
-  });
-  startScanner2AutoScheduler({
-    getAccessToken: () => sessionStore.getAccessToken(),
-    startupDelayMs: 65_000,
-    intervalMs: 180_000,
-  });
-}
+const exclusiveScheduler = isServerlessRuntime
+  ? null
+  : startExclusiveNiftyScheduler({
+      getAccessToken: () => sessionStore.getAccessToken(),
+      startupDelayMs: 45_000,
+      intervalMs: 180_000,
+    });
+
+const scanner1Scheduler = isServerlessRuntime
+  ? null
+  : startScannerAutoScheduler({
+      preset: '1h_15m',
+      getAccessToken: () => sessionStore.getAccessToken(),
+      startupDelayMs: 20_000,
+      intervalMs: 180_000,
+    });
+
+const scanner2Scheduler = isServerlessRuntime
+  ? null
+  : startScanner2AutoScheduler({
+      getAccessToken: () => sessionStore.getAccessToken(),
+      startupDelayMs: 30_000,
+      intervalMs: 180_000,
+    });
+
+// Exact 09:15:02 AM IST weekday Market-Open Orchestrator: launches ALL engines together at market open
+const marketOpenScheduler = isServerlessRuntime
+  ? null
+  : startMarketOpenOrchestrator({
+      bootOpenDelayMs: 3_000,
+      tasks: [
+        {
+          name: 'excelNifty50Bias',
+          run: () => historyScheduler?.tick({ forceOpenCapture: true }),
+        },
+        {
+          name: 'gannSq9',
+          run: () => gannScheduler?.tick(),
+        },
+        {
+          name: 'exclusiveNifty',
+          run: () => exclusiveScheduler?.tick(),
+        },
+        {
+          name: 'scanner1_1h_15m',
+          run: () => scanner1Scheduler?.tick(),
+        },
+        {
+          name: 'scanner2_4h_1h_excel',
+          run: () => scanner2Scheduler?.tick(),
+        },
+        {
+          name: 'momentumRadar',
+          run: () => momentumMonitor?.triggerNow({ isWarmup: false }),
+        },
+        {
+          name: 'tipsReport',
+          run: () =>
+            getDailyTipsReport({
+              refresh: true,
+              accessToken: sessionStore.getAccessToken(),
+            }),
+        },
+        {
+          name: 'oiPredictions',
+          run: () =>
+            getIndicesOiPredictions({
+              force: true,
+              accessToken: sessionStore.getAccessToken(),
+            }),
+        },
+      ],
+    });
 
 const clientAuthService = createClientAuthService();
 
@@ -126,6 +193,7 @@ const coreApp = createApp({
   historyScheduler,
   momentumMonitor,
   gannScheduler,
+  marketOpenScheduler,
   clientAuthService,
   enforceClientAuth: true,
 });
