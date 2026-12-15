@@ -20,6 +20,7 @@ import {
   appendExclusiveAuditEvent,
   deleteExclusiveAuditLog,
   readExclusiveAuditStore,
+  readOosDatabase,
 } from '../src/services/exclusiveOosService.js';
 
 function createSampleHourlyCandles() {
@@ -37,8 +38,19 @@ test('Admin-only Exclusive Nifty Delete Log APIs enforce RBAC (401/403 vs 200) a
   try {
     const exclusiveFile = path.join(tmpDir, 'exclusive-nifty.json');
     const auditFile = path.join(tmpDir, 'exclusive-nifty-audit.json');
+    const oosFile = path.join(tmpDir, 'exclusive-nifty-oos.json');
     const usersFile = path.join(tmpDir, 'client-users.json');
     const authSecret = 'test-secret-admin-del';
+
+    await fs.writeFile(
+      oosFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        observations: [{ slot: '2026-12-14 10:00' }],
+      }),
+      'utf8'
+    );
 
     // 1) Seed 2 audit events and test single + bulk audit deletion
     const ev1 = await appendExclusiveAuditEvent({
@@ -154,7 +166,7 @@ test('Admin-only Exclusive Nifty Delete Log APIs enforce RBAC (401/403 vs 200) a
         ['hit_fut_2']
       );
 
-      // Admin deletes all logs -> 200 & clears both notedHits and remaining auditEvents
+      // Admin deletes all logs -> 200 & clears notedHits, auditEvents, OOS DB, and sets deletedBeforeSec for all users
       const delAllRes = await fetch(`${baseUrl}/exclusive-nifty/logs?scope=all`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -164,7 +176,25 @@ test('Admin-only Exclusive Nifty Delete Log APIs enforce RBAC (401/403 vs 200) a
       assert.equal(delAllJson.ok, true);
       assert.equal(delAllJson.remainingNotedCount, 0);
       assert.equal(delAllJson.remainingAuditCount, 0);
+      assert.equal(delAllJson.remainingOosCount, 0);
+      assert.ok(Number(delAllJson.deletedBeforeSec) > 0);
       assert.equal(delAllJson.snapshot.notedHits.length, 0);
+
+      const oosAfter = await readOosDatabase(oosFile);
+      assert.equal(oosAfter.observations.length, 0);
+
+      const savedAfterAll = JSON.parse(await fs.readFile(exclusiveFile, 'utf8'));
+      const globalRebuildAfterDelete = buildExclusiveNiftyAnalysis({
+        spotCandles1h: createSampleHourlyCandles(),
+        tolerancePct: 0.05,
+        bandMode: 'PCT',
+        storedLedger: savedAfterAll.notedHits,
+        deletedHitIds: savedAfterAll.deletedHitIds,
+        deletedBeforeSec: savedAfterAll.deletedBeforeSec,
+        nowIso: '2026-12-15T09:00:00Z',
+      });
+      assert.equal(globalRebuildAfterDelete.notedHits.length, 0);
+      assert.equal(globalRebuildAfterDelete.underlying.spot.scan.transitions.length, 0);
 
       const auditAfter = await fetch(`${baseUrl}/exclusive-nifty/audit-log`, {
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -206,3 +236,4 @@ test('Admin-only Exclusive Nifty Delete Log APIs enforce RBAC (401/403 vs 200) a
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+

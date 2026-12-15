@@ -1171,10 +1171,11 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
                         type="button"
                         onClick={handleDeleteAllLogs}
                         disabled={deletingLog}
+                        title="Deletes all Exclusive Nifty logs (Noted Hits, 1H Spot/Future transitions, OOS DB & Audit Log) for all users"
                         className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-600 px-3 py-2 text-xs font-black text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        {deletingLog ? 'Deleting Logs...' : 'Confirm Delete Log'}
+                        {deletingLog ? 'Deleting All Logs...' : 'Confirm Delete All'}
                       </button>
                       <button
                         type="button"

@@ -34,7 +34,9 @@ import {
 } from '../services/optionChainService.js';
 import { analyzeChatQuery } from '../services/marketChatbotService.js';
 import {
+  DEFAULT_SCANNER_4H_1H_FILE,
   DEFAULT_SCANNER_FILE,
+  resolveScannerPreset,
   runNifty50SupertrendScanner,
 } from '../services/scannerService.js';
 import {
@@ -1452,21 +1454,37 @@ export function createGrowwRouter({
     }
   });
 
-  const resolveScannerFile = () =>
-    sheetOptions.scannerFile ||
-    (sheetOptions.dataFile
-      ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50.json')
-      : DEFAULT_SCANNER_FILE);
+  const resolveScannerFile = (presetId = '1h_15m') => {
+    const presetCfg = resolveScannerPreset(presetId);
+    if (presetCfg.id === '4h_1h') {
+      return (
+        sheetOptions.scanner4h1hFile ||
+        (sheetOptions.dataFile
+          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50-4h-1h.json')
+          : DEFAULT_SCANNER_4H_1H_FILE)
+      );
+    }
+    return (
+      sheetOptions.scannerFile ||
+      (sheetOptions.dataFile
+        ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50.json')
+        : DEFAULT_SCANNER_FILE)
+    );
+  };
 
-  router.get('/scanner', async (req, res, next) => {
+  const handleScannerRequest = (presetOverride = null) => async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const presetCfg = resolveScannerPreset(
+        presetOverride || req.query.preset || req.query.mode || '1h_15m'
+      );
       const force = req.query.force === 'true' || req.query.refresh === 'true';
       const period = Number(req.query.period || 10);
       const multiplier = Number(req.query.multiplier || 3);
       const tolerancePct = Number(req.query.tolerancePct ?? 0.1);
       const includeMcx = req.query.includeMcx !== 'false';
       const data = await runNifty50SupertrendScanner({
+        preset: presetCfg.id,
         period,
         multiplier,
         tolerancePct,
@@ -1476,13 +1494,16 @@ export function createGrowwRouter({
         symbols: sheetOptions.scannerSymbols,
         mcxSymbols: sheetOptions.scannerMcxSymbols,
         includeMcx,
-        scannerFile: resolveScannerFile(),
+        scannerFile: resolveScannerFile(presetCfg.id),
       });
       res.json(data);
     } catch (err) {
       next(err);
     }
-  });
+  };
+
+  router.get('/scanner', handleScannerRequest(null));
+  router.get('/scanner/4h-1h', handleScannerRequest('4h_1h'));
 
   const guardAdminDelete = (req, res, next) =>
     enforceClientAuth ? requireAdmin(req, res, next) : next();

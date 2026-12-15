@@ -102,6 +102,7 @@ export default function App() {
   const [gannIndexData, setGannIndexData] = useState(null);
   const [momentumSnapshot, setMomentumSnapshot] = useState(null);
   const [scannerData, setScannerData] = useState(null);
+  const [scanner4hData, setScanner4hData] = useState(null);
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [notificationsRefreshing, setNotificationsRefreshing] = useState(false);
   const [notificationsSyncedAt, setNotificationsSyncedAt] = useState(null);
@@ -210,6 +211,7 @@ export default function App() {
         setGannIndexData(null);
         setMomentumSnapshot(null);
         setScannerData(null);
+        setScanner4hData(null);
         setAdminNotifications([]);
         setActiveTab('overview');
       } else {
@@ -218,14 +220,16 @@ export default function App() {
           api.getGannIndexOptions(false).catch(() => null),
           api.getLiveMomentumMonitor(false).catch(() => null),
           api.getUserNotifications().catch(() => null),
-          api.getScanner({ force: false }).catch(() => null),
+          api.getScanner({ preset: '1h_15m', force: false }).catch(() => null),
+          api.getScanner({ preset: '4h_1h', force: false }).catch(() => null),
         ])
-          .then(([gannRes, idxRes, momRes, admNotifRes, scanRes]) => {
+          .then(([gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes]) => {
             if (gannRes) setGannNifty500Data(gannRes);
             if (idxRes) setGannIndexData(idxRes);
             if (momRes) setMomentumSnapshot(momRes);
             if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
             if (scanRes) setScannerData(scanRes);
+            if (scan4hRes) setScanner4hData(scan4hRes);
             setNotificationsSyncedAt(new Date().toISOString());
           })
           .catch(() => {
@@ -314,11 +318,12 @@ export default function App() {
       try {
         const shouldPollMarketGann = marketOpen && activeTab !== 'gann';
         const shouldPollScanner = (marketOpen || mcxMarketOpen) && activeTab !== 'scanner';
-        const [admNotifRes, gannRes, idxRes, scanRes] = await Promise.all([
+        const [admNotifRes, gannRes, idxRes, scanRes, scan4hRes] = await Promise.all([
           api.getUserNotifications().catch(() => null),
           shouldPollMarketGann ? api.getGannNifty500(false).catch(() => null) : Promise.resolve(null),
           shouldPollMarketGann ? api.getGannIndexOptions(false).catch(() => null) : Promise.resolve(null),
-          shouldPollScanner ? api.getScanner({ force: false }).catch(() => null) : Promise.resolve(null),
+          shouldPollScanner ? api.getScanner({ preset: '1h_15m', force: false }).catch(() => null) : Promise.resolve(null),
+          shouldPollScanner ? api.getScanner({ preset: '4h_1h', force: false }).catch(() => null) : Promise.resolve(null),
         ]);
         if (!cancelled && Array.isArray(admNotifRes?.items)) {
           setAdminNotifications(admNotifRes.items);
@@ -326,6 +331,7 @@ export default function App() {
         if (!cancelled && gannRes) setGannNifty500Data(gannRes);
         if (!cancelled && idxRes) setGannIndexData(idxRes);
         if (!cancelled && scanRes) setScannerData(scanRes);
+        if (!cancelled && scan4hRes) setScanner4hData(scan4hRes);
         if (!cancelled) setNotificationsSyncedAt(new Date().toISOString());
       } catch {
         // Non-blocking notification refresh
@@ -345,9 +351,10 @@ export default function App() {
         gannIndexData,
         momentumSnapshot,
         scannerData,
+        scanner4hData,
         adminNotifications,
       }),
-    [gannNifty500Data, gannIndexData, momentumSnapshot, scannerData, adminNotifications]
+    [gannNifty500Data, gannIndexData, momentumSnapshot, scannerData, scanner4hData, adminNotifications]
   );
 
   const unreadNotificationCount = useMemo(() => {
@@ -386,18 +393,20 @@ export default function App() {
     if (!clientUser) return;
     setNotificationsRefreshing(true);
     try {
-      const [gannRes, idxRes, momRes, admNotifRes, scanRes] = await Promise.all([
+      const [gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes] = await Promise.all([
         api.getGannNifty500(marketOpen).catch(() => null),
         api.getGannIndexOptions(marketOpen).catch(() => null),
         api.getLiveMomentumMonitor(marketOpen).catch(() => null),
         api.getUserNotifications().catch(() => null),
-        api.getScanner({ force: Boolean(marketOpen || mcxMarketOpen) }).catch(() => null),
+        api.getScanner({ preset: '1h_15m', force: Boolean(marketOpen || mcxMarketOpen) }).catch(() => null),
+        api.getScanner({ preset: '4h_1h', force: Boolean(marketOpen || mcxMarketOpen) }).catch(() => null),
       ]);
       if (gannRes) setGannNifty500Data(gannRes);
       if (idxRes) setGannIndexData(idxRes);
       if (momRes) setMomentumSnapshot(momRes);
       if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
       if (scanRes) setScannerData(scanRes);
+      if (scan4hRes) setScanner4hData(scan4hRes);
       setNotificationsSyncedAt(new Date().toISOString());
     } finally {
       setNotificationsRefreshing(false);
@@ -1112,7 +1121,13 @@ export default function App() {
         {clientUser && activeTab === 'scanner' && (
           <ScannerPage
             onSelectSymbol={handleSelectSymbol}
-            onScanUpdated={setScannerData}
+            onScanUpdated={(res, preset = '1h_15m') => {
+              if (preset === '4h_1h' || res?.preset === '4h_1h') {
+                setScanner4hData(res);
+              } else {
+                setScannerData(res);
+              }
+            }}
             onOpenNotifications={() => handleTabSelect('notifications')}
           />
         )}
@@ -1122,7 +1137,10 @@ export default function App() {
         {clientUser && activeTab === 'notifications' && (
           <NotificationsPage
             scannerItems={notificationFeed.scannerItems}
-            scannerBatches={scannerData?.liveEntryBatches || []}
+            scannerBatches={[
+              ...(scannerData?.liveEntryBatches || []),
+              ...(scanner4hData?.liveEntryBatches || []),
+            ].sort((a, b) => Date.parse(b.enteredAt || 0) - Date.parse(a.enteredAt || 0))}
             gannItems={notificationFeed.gannItems}
             otherItems={notificationFeed.otherItems}
             readIds={readNotificationIds}

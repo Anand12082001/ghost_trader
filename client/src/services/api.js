@@ -75,8 +75,14 @@ async function apiFetch(url, options = {}) {
       }
       const hostHint =
         API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : 'backend');
+      const isLocalOrigin =
+        typeof window !== 'undefined' &&
+        /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) &&
+        !API_BASE_URL;
       const err = new Error(
-        `Unable to reach Ghost Trader server (${hostHint}). The backend may be restarting or waking up — please retry in a few seconds.`
+        isLocalOrigin
+          ? `Unable to reach local Ghost Trader dev server (${hostHint}). Start both API & client with "npm run dev" and retry.`
+          : `Unable to reach Ghost Trader server (${hostHint}). The backend may be restarting or waking up — please retry in a few seconds.`
       );
       err.cause = networkErr;
       err.code = 'NETWORK_UNREACHABLE';
@@ -314,6 +320,7 @@ export const api = {
       method: 'POST',
     }),
   getScanner: ({
+    preset = '1h_15m',
     force = false,
     period = 10,
     multiplier = 3,
@@ -321,6 +328,7 @@ export const api = {
     includeMcx = true,
   } = {}) => {
     const params = new URLSearchParams({
+      preset: String(preset || '1h_15m'),
       force: force ? 'true' : 'false',
       period: String(period),
       multiplier: String(multiplier),

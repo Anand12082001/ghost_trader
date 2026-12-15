@@ -44,21 +44,39 @@ export function buildAllNotifications({
   gannIndexData = null,
   momentumSnapshot = null,
   scannerData = null,
+  scanner4hData = null,
   adminNotifications = [],
 }) {
   const scannerItems = [];
   const gannItems = [];
   const otherItems = [];
 
-  const scannerBatch = Array.isArray(scannerData?.notificationBatch)
-    ? scannerData.notificationBatch
-    : [];
-  for (const entry of scannerBatch) {
+  const combinedBatches = [
+    ...(Array.isArray(scannerData?.notificationBatch)
+      ? scannerData.notificationBatch.map((e) => ({
+          ...e,
+          _scannedAt: scannerData?.scannedAt,
+          _tfPair: `${e.rule1Timeframe || '1H'}→${e.rule2Timeframe || '15m'}`,
+        }))
+      : []),
+    ...(Array.isArray(scanner4hData?.notificationBatch)
+      ? scanner4hData.notificationBatch.map((e) => ({
+          ...e,
+          _scannedAt: scanner4hData?.scannedAt,
+          _tfPair: `${e.rule1Timeframe || '4H'}→${e.rule2Timeframe || '1H'}`,
+        }))
+      : []),
+  ];
+
+  for (const entry of combinedBatches) {
     const isBuy = entry.signal === 'BUY';
     const isMcx = entry.exchange === 'MCX';
     const isTargetHit = entry.eventType === 'TARGET_HIT';
     const isSlHit = entry.eventType === 'SL_HIT';
-    const tsMs = toEpochMs(entry.enteredAt || scannerData?.scannedAt);
+    const r1Tf = entry.rule1Timeframe || (entry.preset === '4h_1h' ? '4H' : '1H');
+    const r2Tf = entry.rule2Timeframe || (entry.preset === '4h_1h' ? '1H' : '15m');
+    const tfPair = entry._tfPair || `${r1Tf}→${r2Tf}`;
+    const tsMs = toEpochMs(entry.enteredAt || entry._scannedAt);
     const badge = isTargetHit
       ? `TARGET HIT (+${Number(entry.pnlPct ?? 1).toFixed(2)}%)`
       : isSlHit
@@ -74,21 +92,21 @@ export function buildAllNotifications({
       : `${entry.symbol}${isMcx ? ' (MCX)' : ''} — Entered Live (${entry.signal} · ${entry.priorTouchCount ?? 0} before)`;
     const message =
       isTargetHit || isSlHit
-        ? `Entry ${formatINR(entry.entryPrice)} → Exit ${formatINR(entry.exitPrice)} (SL 0.5% ${formatINR(entry.stopLoss)} · Target 1% ${formatINR(entry.target)}).`
-        : `1H ${entry.signal} + 15m ${entry.signal} aligned · ${entry.supportOrResistanceLabel || '15m Supertrend'} (${entry.priorTouchCount ?? 0} already before / ${entry.touchCount ?? 1}x total).`;
+        ? `[${tfPair}] Entry ${formatINR(entry.entryPrice)} → Exit ${formatINR(entry.exitPrice)} (SL 0.5% ${formatINR(entry.stopLoss)} · Target 1% ${formatINR(entry.target)}).`
+        : `${r1Tf} ${entry.signal} + ${r2Tf} ${entry.signal} aligned · ${entry.supportOrResistanceLabel || `${r2Tf} Supertrend`} (${entry.priorTouchCount ?? 0} already before / ${entry.touchCount ?? 1}x total).`;
     const meta =
       isTargetHit || isSlHit
-        ? `POP ${entry.popPct != null ? `${entry.popPct}%` : '—'}${entry.smcSignal ? ` · 1H ${entry.smcSignal}` : ''}`
+        ? `${tfPair} · POP ${entry.popPct != null ? `${entry.popPct}%` : '—'}${entry.smcSignal ? ` · 1H ${entry.smcSignal}` : ''}`
         : `LTP ${formatINR(entry.ltp)} · SL ${formatINR(entry.stopLoss)} · Tgt ${formatINR(entry.target)}${
             entry.popPct != null ? ` · POP ${entry.popPct}%` : ''
           }${entry.smcSignal ? ` · 1H ${entry.smcSignal}` : ''}`;
 
     scannerItems.push({
-      id: entry.id || `SCAN-${entry.symbol}-${entry.signal}-${entry.batchNumber || 1}`,
+      id: entry.id || `SCAN-${tfPair}-${entry.symbol}-${entry.signal}-${entry.batchNumber || 1}`,
       category: 'scanner',
       subType: isMcx
-        ? `Scanner · MCX${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`
-        : `Scanner · NIFTY 50${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`,
+        ? `${tfPair} · MCX${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`
+        : `${tfPair} · NIFTY 50${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`,
       symbol: entry.symbol,
       badge,
       tone,

@@ -13,6 +13,7 @@ const INTERVAL_MAP = {
   5: { interval: '5m', range: '5d' },
   15: { interval: '15m', range: '1mo' },
   60: { interval: '60m', range: '3mo' },
+  240: { interval: '4h', range: '3mo' },
   1440: { interval: '1d', range: '1y' },
   10080: { interval: '1wk', range: '2y' },
 };

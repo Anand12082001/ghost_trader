@@ -10,6 +10,7 @@ import {
   DEFAULT_EXCLUSIVE_AUDIT_FILE,
   DEFAULT_EXCLUSIVE_OOS_FILE,
   advanceExclusiveViewCursor,
+  clearOosDatabase,
   deleteExclusiveAuditLog,
   evaluateOosCalibration,
   readExclusiveAuditStore,
@@ -961,6 +962,7 @@ export function buildExclusiveNiftyAnalysis({
   useDeltaBandOnly = false,
   storedLedger = [],
   deletedHitIds = [],
+  deletedBeforeSec = null,
   dailyRealizedR = 0,
   eventCalendarDates = [],
   marketOpen = false,
@@ -1022,15 +1024,30 @@ export function buildExclusiveNiftyAnalysis({
 
   // Merge freshly computed 1H hits with persisted ledger (reconciling breaks cleanly without phantom intra-bar exits)
   const deletedSet = new Set(Array.isArray(deletedHitIds) ? deletedHitIds.map(String) : []);
+  const deletedCutoffSec = Number(deletedBeforeSec || 0) > 0 ? Number(deletedBeforeSec) : 0;
+  const isHitDeleted = (hit) =>
+    !hit?.id ||
+    deletedSet.has(String(hit.id)) ||
+    (deletedCutoffSec > 0 && Number(hit.nextCandleTs || 0) <= deletedCutoffSec);
+
+  if (deletedCutoffSec > 0) {
+    spotScan.transitions = (spotScan.transitions || []).filter(
+      (tr) => Number(tr?.nextCandleTs || 0) > deletedCutoffSec
+    );
+    futScan.transitions = (futScan.transitions || []).filter(
+      (tr) => Number(tr?.nextCandleTs || 0) > deletedCutoffSec
+    );
+  }
+
   const freshById = new Map();
   for (const fresh of [...spotScan.notedHits, ...futScan.notedHits]) {
-    if (fresh?.id && !deletedSet.has(String(fresh.id))) {
+    if (!isHitDeleted(fresh)) {
       freshById.set(fresh.id, fresh);
     }
   }
   const mergedById = new Map();
   for (const prev of Array.isArray(storedLedger) ? storedLedger : []) {
-    if (!prev?.id || deletedSet.has(String(prev.id))) continue;
+    if (isHitDeleted(prev)) continue;
     const copy = { ...prev };
     if (!freshById.has(copy.id) && !copy.keptBroken) {
       const candlesForInst = copy.instrument === 'NIFTY FUT' ? futNormalized1h : spotNormalized1h;
@@ -1839,13 +1856,14 @@ async function readLedgerStore(dataFile, storeImpl = mongoStore) {
     return {
       notedHits: Array.isArray(parsed?.notedHits) ? parsed.notedHits : [],
       deletedHitIds: Array.isArray(parsed?.deletedHitIds) ? parsed.deletedHitIds : [],
+      deletedBeforeSec: Number(parsed?.deletedBeforeSec || 0) || null,
       lastPayload: parsed?.lastPayload || null,
       viewCursorIso: parsed?.viewCursorIso || null,
       resetAt: parsed?.resetAt || null,
       updatedAt: parsed?.updatedAt || null,
     };
   } catch {
-    return { notedHits: [], deletedHitIds: [], lastPayload: null };
+    return { notedHits: [], deletedHitIds: [], deletedBeforeSec: null, lastPayload: null };
   }
 }
 
@@ -1905,6 +1923,7 @@ export async function deleteExclusiveNiftyLogs({
   seqId = null,
   dataFile = DEFAULT_EXCLUSIVE_NIFTY_FILE,
   auditFile,
+  oosFile,
   storeImpl = mongoStore,
 } = {}) {
   const cleanScope = hitId ? 'noted' : seqId ? 'audit' : String(scope || 'all').toLowerCase();
@@ -1913,11 +1932,18 @@ export async function deleteExclusiveNiftyLogs({
     (dataFile === DEFAULT_EXCLUSIVE_NIFTY_FILE
       ? DEFAULT_EXCLUSIVE_AUDIT_FILE
       : path.join(path.dirname(dataFile), 'exclusive-nifty-audit.json'));
+  const resolvedOosFile =
+    oosFile ||
+    (dataFile === DEFAULT_EXCLUSIVE_NIFTY_FILE
+      ? DEFAULT_EXCLUSIVE_OOS_FILE
+      : path.join(path.dirname(dataFile), 'exclusive-nifty-oos.json'));
 
   const nowIso = new Date().toISOString();
+  const cutoffSec = Math.floor(Date.now() / 1000);
   let deletedNotedCount = 0;
   let remainingNotedCount = 0;
   let auditResult = { ok: true, deletedCount: 0, remainingCount: 0, viewCursorIso: null };
+  let oosResult = { ok: true, deletedCount: 0, remainingCount: 0 };
 
   const existing = await readLedgerStore(dataFile, storeImpl);
   const prevNoted = Array.isArray(existing.notedHits) ? existing.notedHits : [];
@@ -1975,18 +2001,54 @@ export async function deleteExclusiveNiftyLogs({
       deletedNotedCount = prevNoted.length || payloadNoted.length;
       remainingNotedCount = 0;
 
-      const nextPayload = existing.lastPayload
-        ? {
-            ...existing.lastPayload,
-            notedHits: [],
-            allNotedCount: 0,
-            todayNotedCount: 0,
-            activeHoldingHitsCount: 0,
-            tips: [],
-            exitedTips: [],
-            ...(cleanScope === 'all' ? { viewCursorIso: null } : {}),
-          }
-        : null;
+      const clearAllMode = cleanScope === 'all';
+      let nextPayload = null;
+      if (existing.lastPayload) {
+        nextPayload = {
+          ...existing.lastPayload,
+          notedHits: [],
+          allNotedCount: 0,
+          todayNotedCount: 0,
+          activeHoldingHitsCount: 0,
+          tips: [],
+          exitedTips: [],
+          ...(clearAllMode
+            ? {
+                viewCursorIso: null,
+                logsClearedAt: nowIso,
+                oosCalibration: existing.lastPayload.oosCalibration
+                  ? {
+                      ...existing.lastPayload.oosCalibration,
+                      oosObservationsCount: 0,
+                      auditEventsCount: 0,
+                      overall: { count: 0, winRatePct: 0, netExpectancyR: 0, profitFactor: 0, totalNetInr: 0 },
+                    }
+                  : null,
+                underlying: existing.lastPayload.underlying
+                  ? {
+                      ...existing.lastPayload.underlying,
+                      spot: existing.lastPayload.underlying.spot
+                        ? {
+                            ...existing.lastPayload.underlying.spot,
+                            scan: existing.lastPayload.underlying.spot.scan
+                              ? { ...existing.lastPayload.underlying.spot.scan, transitions: [] }
+                              : existing.lastPayload.underlying.spot.scan,
+                          }
+                        : existing.lastPayload.underlying.spot,
+                      future: existing.lastPayload.underlying.future
+                        ? {
+                            ...existing.lastPayload.underlying.future,
+                            scan: existing.lastPayload.underlying.future.scan
+                              ? { ...existing.lastPayload.underlying.future.scan, transitions: [] }
+                              : existing.lastPayload.underlying.future.scan,
+                          }
+                        : existing.lastPayload.underlying.future,
+                    }
+                  : existing.lastPayload.underlying,
+              }
+            : {}),
+        };
+      }
 
       lastExclusiveCache = { key: '', timestamp: 0, payload: null };
       await writeLedgerStore(
@@ -1996,8 +2058,8 @@ export async function deleteExclusiveNiftyLogs({
           updatedAt: nowIso,
           notedHits: [],
           deletedHitIds: Array.from(prevDeletedIds).slice(-500),
+          ...(clearAllMode ? { deletedBeforeSec: cutoffSec, viewCursorIso: null } : {}),
           lastPayload: nextPayload,
-          ...(cleanScope === 'all' ? { viewCursorIso: null } : {}),
         },
         storeImpl
       );
@@ -2010,6 +2072,12 @@ export async function deleteExclusiveNiftyLogs({
       auditFile: resolvedAuditFile,
       storeImpl,
     });
+    if (cleanScope === 'all') {
+      oosResult = await clearOosDatabase({
+        oosFile: resolvedOosFile,
+        storeImpl,
+      });
+    }
     if (cleanScope === 'audit' && !seqId && existing.lastPayload) {
       lastExclusiveCache = { key: '', timestamp: 0, payload: null };
       await writeLedgerStore(
@@ -2031,10 +2099,13 @@ export async function deleteExclusiveNiftyLogs({
     ok: true,
     scope: cleanScope,
     deletedAt: nowIso,
+    deletedBeforeSec: cleanScope === 'all' ? cutoffSec : existing.deletedBeforeSec || null,
     deletedNotedCount,
     remainingNotedCount,
     deletedAuditCount: auditResult.deletedCount ?? 0,
     remainingAuditCount: auditResult.remainingCount ?? 0,
+    deletedOosCount: oosResult.deletedCount ?? 0,
+    remainingOosCount: oosResult.remainingCount ?? 0,
   };
 }
 
@@ -2294,6 +2365,7 @@ export async function getExclusiveNiftySnapshot({
       useDeltaBandOnly,
       storedLedger: ledgerDoc.notedHits,
       deletedHitIds: ledgerDoc.deletedHitIds || [],
+      deletedBeforeSec: ledgerDoc.deletedBeforeSec || null,
       dailyRealizedR,
       eventCalendarDates,
       marketOpen,
@@ -2330,6 +2402,7 @@ export async function getExclusiveNiftySnapshot({
         updatedAt: payload.generatedAt,
         notedHits: payload.notedHits,
         deletedHitIds: ledgerDoc.deletedHitIds || [],
+        deletedBeforeSec: ledgerDoc.deletedBeforeSec || null,
         lastPayload: payload,
       },
       storeImpl

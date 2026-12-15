@@ -169,6 +169,34 @@ export async function deleteExclusiveAuditLog({
   };
 }
 
+/**
+ * Clears all stored OOS market observations (`exclusive-nifty-oos.json` & MongoDB)
+ * when Admin performs a full Exclusive Nifty log deletion across all users.
+ */
+export async function clearOosDatabase({
+  oosFile = DEFAULT_EXCLUSIVE_OOS_FILE,
+  storeImpl = mongoStore,
+} = {}) {
+  const existing = await readOosDatabase(oosFile, storeImpl);
+  const deletedCount = Array.isArray(existing?.observations) ? existing.observations.length : 0;
+  const nowIso = new Date().toISOString();
+  await storeImpl.writeJsonAndSync(
+    oosFile,
+    {
+      schemaVersion: 1,
+      updatedAt: nowIso,
+      observations: [],
+    },
+    docKeyFromFile(oosFile)
+  );
+  return {
+    ok: true,
+    deletedCount,
+    remainingCount: 0,
+    updatedAt: nowIso,
+  };
+}
+
 export async function advanceExclusiveViewCursor({
   actor = 'admin',
   reason = 'UI view archived cleanly (append-only audit preserved)',

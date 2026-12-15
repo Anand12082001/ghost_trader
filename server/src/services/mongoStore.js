@@ -31,6 +31,8 @@ export function createMongoStore({
   uri = process.env.NODE_TEST_CONTEXT || process.env.JEST_WORKER_ID ? '' : config.mongoUri,
   dbName = config.mongoDbName || 'ghost_trader',
   dataDir = config.dataDir,
+  retryCooldownMs = 30_000,
+  clientFactory = null,
 } = {}) {
   const cleanUri = String(uri || '').trim();
   const cleanDbName = String(dbName || 'ghost_trader').trim() || 'ghost_trader';
@@ -41,10 +43,33 @@ export function createMongoStore({
   let lastError = null;
   let lastConnectedAt = null;
   let lastFailedAtMs = 0;
-  const RETRY_COOLDOWN_MS = 30_000;
+  const RETRY_COOLDOWN_MS = Math.max(0, Number(retryCooldownMs ?? 30_000));
 
   function isConfigured() {
     return Boolean(cleanUri && /^mongodb(\+srv)?:\/\//i.test(cleanUri));
+  }
+
+  function isConnectionOrTimeoutError(err) {
+    const name = String(err?.name || '');
+    const msg = String(err?.message || '');
+    return (
+      /Mongo(Network|NetworkTimeout|ServerSelection|TopologyClosed|WaitQueueTimeout)Error/i.test(name) ||
+      /timed out|timeout|secureConnect|ECONN|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|topology|closed|pool|socket|monitor/i.test(
+        msg
+      )
+    );
+  }
+
+  function tripCooldownAndResetClient(err) {
+    lastError = err?.message || 'MongoDB connection failed';
+    lastFailedAtMs = Date.now();
+    connectPromise = null;
+    indexesReady = false;
+    if (client) {
+      const stale = client;
+      client = null;
+      stale.close().catch(() => {});
+    }
   }
 
   async function ensureDb({ forceRetry = false } = {}) {
@@ -52,13 +77,13 @@ export function createMongoStore({
       throw new Error('MONGO_URI is not configured.');
     }
 
-    if (!forceRetry && !client && lastFailedAtMs > 0 && Date.now() - lastFailedAtMs < RETRY_COOLDOWN_MS) {
+    if (!forceRetry && lastFailedAtMs > 0 && Date.now() - lastFailedAtMs < RETRY_COOLDOWN_MS) {
       throw new Error(lastError || 'MongoDB temporarily unavailable (cooldown active)');
     }
 
     if (!connectPromise) {
       connectPromise = (async () => {
-        const nextClient = new MongoClient(cleanUri, {
+        const clientOpts = {
           serverApi: {
             version: ServerApiVersion.v1,
             strict: true,
@@ -66,8 +91,13 @@ export function createMongoStore({
           },
           maxPoolSize: 10,
           serverSelectionTimeoutMS: 5000,
-          connectTimeoutMS: 8000,
-        });
+          connectTimeoutMS: 6000,
+          socketTimeoutMS: 10000,
+        };
+        const nextClient =
+          typeof clientFactory === 'function'
+            ? clientFactory(cleanUri, clientOpts)
+            : new MongoClient(cleanUri, clientOpts);
         await nextClient.connect();
         const db = nextClient.db(cleanDbName);
         await db.command({ ping: 1 });
@@ -87,18 +117,24 @@ export function createMongoStore({
         }
         return db;
       })().catch((err) => {
-        lastError = err?.message || 'MongoDB connection failed';
-        lastFailedAtMs = Date.now();
-        connectPromise = null;
-        if (client) {
-          client.close().catch(() => {});
-          client = null;
-        }
+        tripCooldownAndResetClient(err);
         throw err;
       });
     }
 
     return connectPromise;
+  }
+
+  async function withMongoOp(opFn) {
+    const db = await ensureDb();
+    try {
+      return await opFn(db);
+    } catch (err) {
+      if (isConnectionOrTimeoutError(err)) {
+        tripCooldownAndResetClient(err);
+      }
+      throw err;
+    }
   }
 
   async function verifyConnection() {
@@ -128,7 +164,7 @@ export function createMongoStore({
         error: null,
       };
     } catch (err) {
-      lastError = err?.message || 'MongoDB ping failed';
+      tripCooldownAndResetClient(err);
       return {
         configured: true,
         connected: false,
@@ -153,56 +189,60 @@ export function createMongoStore({
   }
 
   async function listClients() {
-    const db = await ensureDb();
-    const docs = await db
-      .collection(CLIENTS_COLLECTION)
-      .find({}, { projection: { _id: 0 } })
-      .sort({ createdAt: -1 })
-      .toArray();
-    return docs;
+    return withMongoOp(async (db) => {
+      const docs = await db
+        .collection(CLIENTS_COLLECTION)
+        .find({}, { projection: { _id: 0 } })
+        .sort({ createdAt: -1 })
+        .toArray();
+      return docs;
+    });
   }
 
   async function saveClients(users = []) {
-    const db = await ensureDb();
-    const col = db.collection(CLIENTS_COLLECTION);
-    const list = Array.isArray(users) ? users.filter((u) => u && u.id) : [];
+    return withMongoOp(async (db) => {
+      const col = db.collection(CLIENTS_COLLECTION);
+      const list = Array.isArray(users) ? users.filter((u) => u && u.id) : [];
 
-    if (list.length === 0) {
-      await col.deleteMany({});
-      return;
-    }
+      if (list.length === 0) {
+        await col.deleteMany({});
+        return;
+      }
 
-    const ops = list.map((user) => ({
-      replaceOne: {
-        filter: { id: user.id },
-        replacement: { ...user },
-        upsert: true,
-      },
-    }));
-    await col.bulkWrite(ops, { ordered: false });
+      const ops = list.map((user) => ({
+        replaceOne: {
+          filter: { id: user.id },
+          replacement: { ...user },
+          upsert: true,
+        },
+      }));
+      await col.bulkWrite(ops, { ordered: false });
 
-    const validIds = list.map((u) => u.id);
-    await col.deleteMany({ id: { $nin: validIds } });
+      const validIds = list.map((u) => u.id);
+      await col.deleteMany({ id: { $nin: validIds } });
+    });
   }
 
   async function readStateDoc(key) {
-    const db = await ensureDb();
-    const doc = await db.collection(STATE_COLLECTION).findOne({ _id: String(key) });
-    return doc ? doc.data : null;
+    return withMongoOp(async (db) => {
+      const doc = await db.collection(STATE_COLLECTION).findOne({ _id: String(key) });
+      return doc ? doc.data : null;
+    });
   }
 
   async function writeStateDoc(key, data) {
-    const db = await ensureDb();
-    await db.collection(STATE_COLLECTION).updateOne(
-      { _id: String(key) },
-      {
-        $set: {
-          data,
-          updatedAt: new Date().toISOString(),
+    return withMongoOp(async (db) => {
+      await db.collection(STATE_COLLECTION).updateOne(
+        { _id: String(key) },
+        {
+          $set: {
+            data,
+            updatedAt: new Date().toISOString(),
+          },
         },
-      },
-      { upsert: true }
-    );
+        { upsert: true }
+      );
+    });
   }
 
   async function readJsonWithFallback(filePath, docKey = docKeyFromFile(filePath)) {

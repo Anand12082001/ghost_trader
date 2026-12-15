@@ -11,6 +11,7 @@ import {
   computeRule3PopStats,
   computeScannerTradeLevels,
   evaluateSupertrendTouchRule3,
+  run4h1hSupertrendScanner,
   runNifty50SupertrendScanner,
   updateScannerEntryLedger,
 } from '../src/services/scannerService.js';
@@ -730,4 +731,123 @@ test('Scanner computes 0.5% SL / 1.0% Target, Rule 3 POP %, and monitors & locks
   assert.equal(s3.newEntries.length, 0);
   assert.equal(s3.monitoredTrades.find((m) => m.symbol === 'WIN_EQ').status, 'TARGET_HIT');
   assert.equal(s3.monitoredTrades.find((m) => m.symbol === 'LOSS_EQ').status, 'SL_HIT');
+});
+
+test('Second scanner preset (4H -> 1H) evaluates Rule 1=4H, Rule 2=1H, Rule 3=1H S/R touch with 0.5% SL / 1.0% Target, POP%, and 1H SMC', async () => {
+  const bull4h = buildBullishTrendCandles({ startSec: 1763600000, stepSec: 14400, basePrice: 1200 });
+  const bull1hTouch = buildBullishTrendCandles({ startSec: 1764000000, stepSec: 3600, basePrice: 1200, touchEarlier: true });
+  const bull1hNoTouch = buildBullishTrendCandles({ startSec: 1764000000, stepSec: 3600, basePrice: 1200, touchEarlier: false });
+  const bear1h = buildBearishTrendCandles({ startSec: 1764000000, stepSec: 3600, basePrice: 1200 });
+
+  const toYahoo = (candles, ltp) => ({
+    chart: {
+      result: [
+        {
+          meta: { regularMarketPrice: ltp, previousClose: candles[candles.length - 2][4] },
+          timestamp: candles.map((c) => c[0]),
+          indicators: {
+            quote: [
+              {
+                open: candles.map((c) => c[1]),
+                high: candles.map((c) => c[2]),
+                low: candles.map((c) => c[3]),
+                close: candles.map((c) => c[4]),
+                volume: candles.map((c) => c[5]),
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+
+  const mockFetch = async (url) => {
+    const str = String(url);
+    const is4h = str.includes('interval=4h');
+    if (str.includes('RULE3_4H_1H')) {
+      const candles = is4h ? bull4h.candles : bull1hTouch.candles;
+      return new Response(JSON.stringify(toYahoo(candles, candles[candles.length - 1][4])), { status: 200 });
+    }
+    if (str.includes('RULE2_ONLY_4H_1H')) {
+      const candles = is4h ? bull4h.candles : bull1hNoTouch.candles;
+      return new Response(JSON.stringify(toYahoo(candles, candles[candles.length - 1][4])), { status: 200 });
+    }
+    if (str.includes('RULE1_ONLY_4H_1H')) {
+      const candles = is4h ? bull4h.candles : bear1h.candles;
+      return new Response(JSON.stringify(toYahoo(candles, candles[candles.length - 1][4])), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-scanner-4h1h-'));
+  try {
+    const scanner4hFile = path.join(tmpDir, 'scanner-nifty50-4h-1h.json');
+    const result = await run4h1hSupertrendScanner({
+      force: true,
+      includeMcx: false,
+      symbols: ['RULE3_4H_1H', 'RULE2_ONLY_4H_1H', 'RULE1_ONLY_4H_1H'],
+      fetchImpl: mockFetch,
+      scannerFile: scanner4hFile,
+      isMarketOpenFn: () => true,
+      concurrency: 3,
+    });
+
+    assert.equal(result.preset, '4h_1h');
+    assert.equal(result.rule1Timeframe, '4H');
+    assert.equal(result.rule2Timeframe, '1H');
+    assert.equal(result.summary.rule1Count, 3);
+    assert.equal(result.summary.rule2Count, 2);
+    assert.equal(result.summary.finalCount, 1);
+
+    const hit = result.finalMatches[0];
+    assert.equal(hit.symbol, 'RULE3_4H_1H');
+    assert.equal(hit.rule1Timeframe, '4H');
+    assert.equal(hit.rule2Timeframe, '1H');
+    assert.equal(hit.signalRule1, 'BUY');
+    assert.equal(hit.signalRule2, 'BUY');
+    assert.equal(hit.supportOrResistanceLabel, '1H Supertrend Support');
+    assert.equal(hit.tradePlan.slPct, 0.5);
+    assert.equal(hit.tradePlan.targetPct, 1.0);
+    assert.ok(hit.pop && ['1H+4H', '4H (3M)'].includes(hit.pop.timeframe));
+    assert.ok(hit.smc && hit.smc.timeframe === '1H');
+
+    // Non-Rule-3 items must NEVER receive POP or SMC
+    const nonRule3 = result.rule2Matches.find((m) => m.symbol === 'RULE2_ONLY_4H_1H');
+    assert.ok(nonRule3);
+    assert.equal(nonRule3.pop, undefined);
+    assert.equal(nonRule3.smc, undefined);
+
+    // Notification batch tags preset cleanly
+    assert.equal(result.notificationBatch[0].preset, '4h_1h');
+    assert.equal(result.notificationBatch[0].rule1Timeframe, '4H');
+    assert.equal(result.notificationBatch[0].rule2Timeframe, '1H');
+
+    // Route test: GET /api/scanner?preset=4h_1h & GET /api/scanner/4h-1h
+    const store = createSessionStore();
+    const app = createApp({
+      store,
+      enforceClientAuth: false,
+      fetchImpl: mockFetch,
+      sheetOptions: {
+        scannerSymbols: ['RULE3_4H_1H', 'RULE2_ONLY_4H_1H', 'RULE1_ONLY_4H_1H'],
+        scanner4h1hFile: path.join(tmpDir, 'route-4h-1h.json'),
+      },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const r1 = await fetch(`http://127.0.0.1:${port}/api/scanner?preset=4h_1h&force=true&includeMcx=false`).then((r) => r.json());
+      assert.equal(r1.preset, '4h_1h');
+      assert.equal(r1.finalMatches[0].symbol, 'RULE3_4H_1H');
+
+      const r2 = await fetch(`http://127.0.0.1:${port}/api/scanner/4h-1h?force=true&includeMcx=false`).then((r) => r.json());
+      assert.equal(r2.preset, '4h_1h');
+      assert.equal(r2.finalMatches[0].symbol, 'RULE3_4H_1H');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

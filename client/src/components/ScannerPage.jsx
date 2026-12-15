@@ -35,6 +35,23 @@ const DEFAULT_PARAMS = {
   tolerancePct: 0.1,
 };
 
+const SCANNER_TABS = [
+  {
+    id: '1h_15m',
+    label: 'Scanner 1 · 1H → 15m',
+    rule1Label: '1H',
+    rule2Label: '15m',
+    subtitle: 'Rule 1 (1H) → Rule 2 (15m) → Rule 3 (15m S/R Touch)',
+  },
+  {
+    id: '4h_1h',
+    label: 'Scanner 2 · 4H → 1H',
+    rule1Label: '4H',
+    rule2Label: '1H',
+    subtitle: 'Rule 1 (4H) → Rule 2 (1H) → Rule 3 (1H S/R Touch)',
+  },
+];
+
 const AUTO_SCAN_OPEN_SEC = 15;
 const AUTO_SCAN_CLOSED_SEC = 60;
 
@@ -76,10 +93,16 @@ export default function ScannerPage({
   onScanUpdated = null,
   onOpenNotifications = null,
 }) {
-  const [data, setData] = useState(null);
+  const [activePreset, setActivePreset] = useState('1h_15m'); // '1h_15m' | '4h_1h'
+  const [dataByPreset, setDataByPreset] = useState({ '1h_15m': null, '4h_1h': null });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const data = dataByPreset[activePreset] || null;
+  const activeTabMeta = SCANNER_TABS.find((t) => t.id === activePreset) || SCANNER_TABS[0];
+  const rule1TfLabel = data?.rule1Timeframe || activeTabMeta.rule1Label;
+  const rule2TfLabel = data?.rule2Timeframe || activeTabMeta.rule2Label;
 
   const [appliedParams, setAppliedParams] = useState(DEFAULT_PARAMS);
   const [periodInput, setPeriodInput] = useState(String(DEFAULT_PARAMS.period));
@@ -103,16 +126,19 @@ export default function ScannerPage({
   const [sortBy, setSortBy] = useState('live_touch'); // 'live_touch' | 'most_prior' | 'fresh_touch'
   const [searchQuery, setSearchQuery] = useState('');
 
-  const inFlightRef = useRef(false);
-  const dataRef = useRef(null);
-  const seenNotificationIdsRef = useRef(new Set());
-  const firstScanDoneRef = useRef(false);
+  const inFlightPresetRef = useRef('');
+  const dataByPresetRef = useRef({ '1h_15m': null, '4h_1h': null });
+  const activePresetRef = useRef('1h_15m');
+  activePresetRef.current = activePreset;
+  const seenNotificationIdsByPresetRef = useRef({ '1h_15m': new Set(), '4h_1h': new Set() });
+  const firstScanDoneByPresetRef = useRef({ '1h_15m': false, '4h_1h': false });
 
   const runScan = useCallback(
-    async ({ force = false, params = appliedParams, silent = false } = {}) => {
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      if (!silent && !dataRef.current) {
+    async ({ force = false, params = appliedParams, silent = false, preset = activePresetRef.current } = {}) => {
+      const targetPreset = preset === '4h_1h' ? '4h_1h' : '1h_15m';
+      if (inFlightPresetRef.current === targetPreset) return;
+      inFlightPresetRef.current = targetPreset;
+      if (!silent && !dataByPresetRef.current[targetPreset]) {
         setLoading(true);
       } else {
         setRefreshing(true);
@@ -121,27 +147,35 @@ export default function ScannerPage({
 
       try {
         const res = await api.getScanner({
+          preset: targetPreset,
           force,
           period: params.period,
           multiplier: params.multiplier,
           tolerancePct: params.tolerancePct,
           includeMcx: true,
         });
-        dataRef.current = res;
-        setData(res);
+        dataByPresetRef.current = {
+          ...dataByPresetRef.current,
+          [targetPreset]: res,
+        };
+        setDataByPreset((prev) => ({
+          ...prev,
+          [targetPreset]: res,
+        }));
         setCountdownSec(getRefreshSeconds(res));
         setErrorMsg('');
-        onScanUpdated?.(res);
+        onScanUpdated?.(res, targetPreset);
 
         const batchItems = Array.isArray(res?.notificationBatch) ? res.notificationBatch : [];
-        if (!firstScanDoneRef.current) {
-          firstScanDoneRef.current = true;
-          batchItems.forEach((b) => seenNotificationIdsRef.current.add(b.id));
+        const seenSet = seenNotificationIdsByPresetRef.current[targetPreset];
+        if (!firstScanDoneByPresetRef.current[targetPreset]) {
+          firstScanDoneByPresetRef.current[targetPreset] = true;
+          batchItems.forEach((b) => seenSet.add(b.id));
         } else {
           const arrivals = [];
           for (const b of batchItems) {
-            if (b?.id && !seenNotificationIdsRef.current.has(b.id)) {
-              seenNotificationIdsRef.current.add(b.id);
+            if (b?.id && !seenSet.has(b.id)) {
+              seenSet.add(b.id);
               arrivals.push(b.id);
             }
           }
@@ -155,7 +189,9 @@ export default function ScannerPage({
       } catch (err) {
         setErrorMsg(err?.message || 'Unable to run NIFTY 50 & MCX Supertrend scanner.');
       } finally {
-        inFlightRef.current = false;
+        if (inFlightPresetRef.current === targetPreset) {
+          inFlightPresetRef.current = '';
+        }
         setLoading(false);
         setRefreshing(false);
       }
@@ -163,25 +199,37 @@ export default function ScannerPage({
     [appliedParams, onScanUpdated, soundEnabled]
   );
 
-  // Run automatically as soon as Scanner page opens
+  // Run automatically as soon as Scanner page opens (and when switching presets for first time)
   useEffect(() => {
-    runScan({ force: false, params: appliedParams });
+    runScan({ force: false, params: appliedParams, preset: '1h_15m' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleSelectPreset = (nextPreset) => {
+    const clean = nextPreset === '4h_1h' ? '4h_1h' : '1h_15m';
+    setActivePreset(clean);
+    setErrorMsg('');
+    if (!dataByPresetRef.current[clean]) {
+      setLoading(true);
+      runScan({ force: false, params: appliedParams, preset: clean });
+    }
+  };
 
   // Live automatic rescan timer with visibility guard
   useEffect(() => {
     if (!autoRefresh) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      if (inFlightRef.current) return;
+      const curPreset = activePresetRef.current;
+      if (inFlightPresetRef.current === curPreset) return;
       setCountdownSec((prev) => {
         if (prev <= 1) {
-          const currentData = dataRef.current;
+          const currentData = dataByPresetRef.current[curPreset];
           runScan({
             force: Boolean(currentData?.marketOpen),
             params: appliedParams,
             silent: true,
+            preset: curPreset,
           });
           return getRefreshSeconds(currentData);
         }
@@ -341,14 +389,49 @@ export default function ScannerPage({
             </div>
 
             <h2 className="text-lg font-extrabold tracking-tight text-white sm:text-xl">
-              Live 1H + 15m Supertrend Support / Resistance Pullback Scanner
+              Live {rule1TfLabel} + {rule2TfLabel} Supertrend Support / Resistance Pullback Scanner
             </h2>
             <p className="max-w-3xl text-xs text-slate-300">
               Automatically scans <strong className="text-white">50 NIFTY stocks &amp; MCX Commodities</strong> across 3 sequential rules:
-              <span className="text-cyan-200"> Rule 1 (1H Supertrend BUY/SELL)</span> →
-              <span className="text-indigo-200"> Rule 2 (15m Supertrend Match)</span> →
-              <span className="text-emerald-200"> Rule 3 (15m Support / Resistance Touch ±{formattedTolPct}%)</span>.
+              <span className="text-cyan-200"> Rule 1 ({rule1TfLabel} Supertrend BUY/SELL)</span> →
+              <span className="text-indigo-200"> Rule 2 ({rule2TfLabel} Supertrend Match)</span> →
+              <span className="text-emerald-200"> Rule 3 ({rule2TfLabel} Support / Resistance Touch ±{formattedTolPct}%)</span>.
             </p>
+
+            {/* Dual Scanner Preset Switcher (1H -> 15m & 4H -> 1H) */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/75 p-1">
+                {SCANNER_TABS.map((tab) => {
+                  const isActive = activePreset === tab.id;
+                  const tabFinalCount = dataByPreset[tab.id]?.summary?.finalCount;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleSelectPreset(tab.id)}
+                      title={tab.subtitle}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                        isActive
+                          ? tab.id === '4h_1h'
+                            ? 'bg-gradient-to-r from-amber-500/35 to-orange-500/35 text-amber-100 ring-1 ring-amber-400/50'
+                            : 'bg-gradient-to-r from-cyan-500/35 to-indigo-500/35 text-cyan-100 ring-1 ring-cyan-400/50'
+                          : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      {Number.isFinite(Number(tabFinalCount)) && (
+                        <span className="rounded-md bg-black/40 px-1.5 py-0.5 text-[10px] text-white tabular-nums">
+                          {tabFinalCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[11px] font-semibold text-slate-400">
+                {activeTabMeta.subtitle}
+              </span>
+            </div>
           </div>
 
           {/* Action Toolbar */}
@@ -430,26 +513,26 @@ export default function ScannerPage({
         {showRulesGuide && (
           <div className="mt-3 grid gap-2.5 rounded-xl border border-cyan-400/20 bg-slate-950/60 p-3 sm:grid-cols-3">
             <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
-              <div className="text-[11px] font-extrabold text-cyan-300 uppercase">Rule 1 · 1H Supertrend</div>
+              <div className="text-[11px] font-extrabold text-cyan-300 uppercase">Rule 1 · {rule1TfLabel} Supertrend</div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                Scans all NIFTY 50 equities on <strong>1-Hour (60m) candles</strong> using Supertrend ({activeParams.period},{' '}
+                Scans all NIFTY 50 equities &amp; MCX commodities on <strong>{rule1TfLabel} candles</strong> using Supertrend ({activeParams.period},{' '}
                 {activeParams.multiplier}) to identify active <strong>BUY</strong> or <strong>SELL</strong> trends.
               </p>
             </div>
             <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
-              <div className="text-[11px] font-extrabold text-indigo-300 uppercase">Rule 2 · 15m Alignment</div>
+              <div className="text-[11px] font-extrabold text-indigo-300 uppercase">Rule 2 · {rule2TfLabel} Alignment</div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                Re-scans Rule 1 stocks on <strong>15-Minute candles</strong> with Supertrend ({activeParams.period},{' '}
-                {activeParams.multiplier}). Keeps only stocks with the <strong>same BUY/SELL signal</strong> on both 1H &amp; 15m.
+                Re-scans Rule 1 setups on <strong>{rule2TfLabel} candles</strong> with Supertrend ({activeParams.period},{' '}
+                {activeParams.multiplier}). Keeps only setups with the <strong>same BUY/SELL signal</strong> on both {rule1TfLabel} &amp; {rule2TfLabel}.
               </p>
             </div>
             <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
               <div className="text-[11px] font-extrabold text-emerald-300 uppercase">
-                Rule 3 · 15m Support / Resistance Touch
+                Rule 3 · {rule2TfLabel} Support / Resistance Touch
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                Checks if price pulled back to touch (within <strong>±{formattedTolPct}%</strong>) the active 15m Supertrend{' '}
-                <strong>Support</strong> (for BUY) or <strong>Resistance</strong> (for SELL) after the trend flip without reversing.
+                Checks if price pulled back to touch (within <strong>±{formattedTolPct}%</strong>) the active {rule2TfLabel} Supertrend{' '}
+                <strong>Support</strong> (for BUY) or <strong>Resistance</strong> (for SELL) after the trend flip without reversing. Rule 3 matches also receive 0.5% SL, 1.0% Target, POP %, and 1H SMC.
               </p>
             </div>
           </div>
@@ -565,7 +648,7 @@ export default function ScannerPage({
           }`}
         >
           <div className="flex items-center justify-between text-[11px] font-bold text-cyan-300 uppercase">
-            <span>Rule 1 · 1H Signal</span>
+            <span>Rule 1 · {rule1TfLabel} Signal</span>
             <Activity className="h-4 w-4 text-cyan-300" />
           </div>
           <div className="mt-1.5 text-2xl font-black text-white">
@@ -588,7 +671,7 @@ export default function ScannerPage({
           }`}
         >
           <div className="flex items-center justify-between text-[11px] font-bold text-indigo-300 uppercase">
-            <span>Rule 2 · 1H + 15m Match</span>
+            <span>Rule 2 · {rule1TfLabel} + {rule2TfLabel} Match</span>
             <CheckCircle2 className="h-4 w-4 text-indigo-300" />
           </div>
           <div className="mt-1.5 text-2xl font-black text-white">
@@ -1004,16 +1087,16 @@ export default function ScannerPage({
           <h3 className="mt-2.5 text-sm font-extrabold text-white">
             {stageView === 'final'
               ? touchMode === 'touching_now'
-                ? 'No NIFTY 50 stock is actively touching 15m Supertrend Support/Resistance right now'
-                : 'No NIFTY 50 stock passed all 3 Supertrend touch rules yet'
+                ? `No NIFTY 50 / MCX item is actively touching ${rule2TfLabel} Supertrend Support/Resistance right now`
+                : `No NIFTY 50 / MCX item passed all 3 (${rule1TfLabel} → ${rule2TfLabel}) Supertrend touch rules yet`
               : `No stocks matched this ${stageView.toUpperCase()} filter`}
           </h3>
           <p className="mx-auto mt-1.5 max-w-xl text-xs text-slate-400">
             {stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0
-              ? `${finalCounts.sinceFlip} stocks already touched 15m Supertrend S/R earlier in this trend. Switch to "Touched Since Flip" above to review them.`
+              ? `${finalCounts.sinceFlip} instruments already touched ${rule2TfLabel} Supertrend S/R earlier in this trend. Switch to "Touched Since Flip" above to review them.`
               : (summary.rule2Count ?? 0) > 0 && stageView === 'final'
-              ? `${summary.rule2Count} stocks satisfy Rule 1 (1H) + Rule 2 (15m alignment) and are waiting for a ±${formattedTolPct}% pullback to 15m Supertrend. Click "Rule 2 · 1H + 15m Match" above to view them or adjust Tolerance %.`
-              : 'Live scanner automatically re-evaluates all 50 NIFTY stocks on each cycle.'}
+              ? `${summary.rule2Count} instruments satisfy Rule 1 (${rule1TfLabel}) + Rule 2 (${rule2TfLabel} alignment) and are waiting for a ±${formattedTolPct}% pullback to ${rule2TfLabel} Supertrend. Click "Rule 2 · ${rule1TfLabel} + ${rule2TfLabel} Match" above to view them or adjust Tolerance %.`
+              : 'Live scanner automatically re-evaluates all NIFTY 50 stocks & MCX commodities on each cycle.'}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0 && (
@@ -1156,49 +1239,63 @@ export default function ScannerPage({
                   )}
                 </div>
 
-                {/* Rule 1 (1H) & Rule 2 (15m) Boxes */}
-                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
-                    <div className="flex items-center justify-between text-[10px] font-bold text-cyan-300 uppercase">
-                      <span>Rule 1 · 1H Supertrend</span>
-                      <span className={item.signal1h === 'BUY' ? 'text-emerald-300' : 'text-rose-300'}>
-                        {item.signal1h}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-xs font-extrabold text-white">
-                      Level: {formatStLevel(item.supertrend1h, item)}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">
-                      Flip: {item.flipTime1hIst || '—'} · {item.barsInTrend1h ?? '—'} bars ago
-                    </div>
-                  </div>
+                {/* Rule 1 & Rule 2 Boxes */}
+                {(() => {
+                  const r1Tf = item.rule1Timeframe || rule1TfLabel;
+                  const r2Tf = item.rule2Timeframe || rule2TfLabel;
+                  const r1Signal = item.signalRule1 || item.signal4h || item.signal1h;
+                  const r1Level = item.supertrendRule1 ?? (r1Tf === '4H' ? item.supertrend4h : item.supertrend1h);
+                  const r1FlipIst = item.flipTimeRule1Ist || (r1Tf === '4H' ? item.flipTime4hIst : item.flipTime1hIst);
+                  const r1Bars = item.barsInTrendRule1 ?? (r1Tf === '4H' ? item.barsInTrend4h : item.barsInTrend1h);
+                  const r2Signal = item.signalRule2 || (r2Tf === '1H' ? item.signal1h : item.signal15m);
+                  const r2Level = item.supertrendRule2 ?? (r2Tf === '1H' ? item.supertrend1h : item.supertrend15m);
+                  const r2FlipIst = item.flipTimeRule2Ist || (r2Tf === '1H' ? item.flipTime1hIst : item.flipTime15mIst);
+                  const r2Bars = item.barsInTrendRule2 ?? (r2Tf === '1H' ? item.barsInTrend1h : item.barsInTrend15m);
+                  return (
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-cyan-300 uppercase">
+                          <span>Rule 1 · {r1Tf} Supertrend</span>
+                          <span className={r1Signal === 'BUY' ? 'text-emerald-300' : 'text-rose-300'}>
+                            {r1Signal}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs font-extrabold text-white">
+                          Level: {formatStLevel(r1Level, item)}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          Flip: {r1FlipIst || '—'} · {r1Bars ?? '—'} bars ago
+                        </div>
+                      </div>
 
-                  <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
-                    <div className="flex items-center justify-between text-[10px] font-bold text-indigo-300 uppercase">
-                      <span>Rule 2 · {item.supportOrResistanceLabel || '15m S/R'}</span>
-                      <span
-                        className={
-                          item.signal15m === 'BUY'
-                            ? 'text-emerald-300'
-                            : item.signal15m === 'SELL'
-                            ? 'text-rose-300'
-                            : 'text-slate-400'
-                        }
-                      >
-                        {item.signal15m || '—'}
-                      </span>
+                      <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
+                        <div className="flex items-center justify-between text-[10px] font-bold text-indigo-300 uppercase">
+                          <span>Rule 2 · {item.supportOrResistanceLabel || `${r2Tf} S/R`}</span>
+                          <span
+                            className={
+                              r2Signal === 'BUY'
+                                ? 'text-emerald-300'
+                                : r2Signal === 'SELL'
+                                ? 'text-rose-300'
+                                : 'text-slate-400'
+                            }
+                          >
+                            {r2Signal || '—'}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-xs font-extrabold text-white">
+                          {item.supportOrResistanceType?.includes('RESISTANCE') || item.signal === 'SELL'
+                            ? 'Resistance'
+                            : 'Support'}
+                          : {formatStLevel(r2Level, item)}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          Flip: {r2FlipIst || '—'} · {r2Bars ?? '—'} bars ago
+                        </div>
+                      </div>
                     </div>
-                    <div className="mt-1 text-xs font-extrabold text-white">
-                      {item.supportOrResistanceType?.includes('RESISTANCE') || item.signal === 'SELL'
-                        ? 'Resistance'
-                        : 'Support'}
-                      : {formatStLevel(item.supertrend15m, item)}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-slate-400">
-                      Flip: {item.flipTime15mIst || '—'} · {item.barsInTrend15m ?? '—'} bars ago
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Rule 3 Trade Levels (0.5% SL, 1.0% Target, POP %) & 1H SMC — Rule 3 Filtered Stocks Only */}
                 {item.rule3Passed && item.tradePlan && (
@@ -1258,7 +1355,7 @@ export default function ScannerPage({
                       </div>
                     ) : (
                       <div className="text-slate-400">
-                        Rule 3 pending pullback to 15m Supertrend {isBuy ? 'Support' : 'Resistance'}
+                        Rule 3 pending pullback to {item.rule2Timeframe || rule2TfLabel} Supertrend {isBuy ? 'Support' : 'Resistance'}
                       </div>
                     )}
 
