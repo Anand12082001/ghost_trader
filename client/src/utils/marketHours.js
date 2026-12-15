@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * Evaluates live NSE market session hours in Asia/Kolkata (Mon–Fri, 09:00–15:35 IST).
@@ -60,15 +60,12 @@ export function isSnapshotMissingTodayEod(fetchedAtIso, nowDate = new Date()) {
   return snapState.mins < 15 * 60 + 35;
 }
 
-/**
- * Syncs component auto-scanners with NSE open/close hours without making network requests.
- */
-export function useNseMarketOpen(checkEveryMs = 30_000) {
-  const [isOpen, setIsOpen] = useState(() => getNseMarketState().isOpen);
+function useMarketStateOpen(getStateFn, checkEveryMs) {
+  const [isOpen, setIsOpen] = useState(() => Boolean(getStateFn().isOpen));
 
   useEffect(() => {
     const syncState = () => {
-      const next = getNseMarketState().isOpen;
+      const next = Boolean(getStateFn().isOpen);
       setIsOpen((prev) => (prev === next ? prev : next));
     };
     const timer = window.setInterval(syncState, checkEveryMs);
@@ -77,9 +74,16 @@ export function useNseMarketOpen(checkEveryMs = 30_000) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', syncState);
     };
-  }, [checkEveryMs]);
+  }, [getStateFn, checkEveryMs]);
 
   return isOpen;
+}
+
+/**
+ * Syncs component auto-scanners with NSE open/close hours without making network requests.
+ */
+export function useNseMarketOpen(checkEveryMs = 30_000) {
+  return useMarketStateOpen(getNseMarketState, checkEveryMs);
 }
 
 /**
@@ -100,22 +104,27 @@ export function getNseRegularMarketState(date = new Date()) {
  * Tracks exact 09:15 IST regular market open transition on Mon–Fri.
  */
 export function useNseRegularOpen(checkEveryMs = 15_000) {
-  const [isOpen, setIsOpen] = useState(() => getNseRegularMarketState().isOpen);
+  return useMarketStateOpen(getNseRegularMarketState, checkEveryMs);
+}
+
+/**
+ * Invokes `callback` immediately on the exact false -> true transition when NSE regular trading opens @ 09:15 AM IST.
+ */
+export function useOnNseRegularOpen(callback) {
+  const regularOpen = useNseRegularOpen();
+  const prevOpenRef = useRef(regularOpen);
+  const callbackRef = useRef(callback);
+  callbackRef.current = callback;
 
   useEffect(() => {
-    const syncState = () => {
-      const next = getNseRegularMarketState().isOpen;
-      setIsOpen((prev) => (prev === next ? prev : next));
-    };
-    const timer = window.setInterval(syncState, checkEveryMs);
-    document.addEventListener('visibilitychange', syncState);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', syncState);
-    };
-  }, [checkEveryMs]);
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = regularOpen;
+    if (!wasOpen && regularOpen) {
+      callbackRef.current?.();
+    }
+  }, [regularOpen]);
 
-  return isOpen;
+  return regularOpen;
 }
 
 /**
@@ -132,22 +141,7 @@ export function getMcxMarketState(date = new Date()) {
 }
 
 export function useMcxMarketOpen(checkEveryMs = 30_000) {
-  const [isOpen, setIsOpen] = useState(() => getMcxMarketState().isOpen);
-
-  useEffect(() => {
-    const syncState = () => {
-      const next = getMcxMarketState().isOpen;
-      setIsOpen((prev) => (prev === next ? prev : next));
-    };
-    const timer = window.setInterval(syncState, checkEveryMs);
-    document.addEventListener('visibilitychange', syncState);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', syncState);
-    };
-  }, [checkEveryMs]);
-
-  return isOpen;
+  return useMarketStateOpen(getMcxMarketState, checkEveryMs);
 }
 
 

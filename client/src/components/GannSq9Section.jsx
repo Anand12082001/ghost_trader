@@ -21,7 +21,11 @@ import {
   formatTimeOnly,
   pnlColor,
 } from '../utils/formatters.js';
-import { isSnapshotMissingTodayEod, useNseMarketOpen } from '../utils/marketHours.js';
+import {
+  isSnapshotMissingTodayEod,
+  useNseMarketOpen,
+  useOnNseRegularOpen,
+} from '../utils/marketHours.js';
 import GannIndexOptionsView from './GannIndexOptionsView.jsx';
 import GannSignalBoards from './GannSignalBoards.jsx';
 import SmcIndicatorStrip from './SmcIndicatorStrip.jsx';
@@ -264,6 +268,14 @@ export default function GannSq9Section({
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, marketOpen, activeSubView, loadScan, loadIndexScan]);
+
+  useOnNseRegularOpen(() => {
+    if (!autoRefresh) return;
+    eodCatchupTriggeredRef.current = false;
+    indexEodCatchupTriggeredRef.current = false;
+    void loadScan(true);
+    void loadIndexScan(true);
+  });
 
   const handleManualSync = async () => {
     setSyncing(true);

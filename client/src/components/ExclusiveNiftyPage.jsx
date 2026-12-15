@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatINR, formatNumber } from '../utils/formatters.js';
-import { useNseMarketOpen } from '../utils/marketHours.js';
+import { useNseMarketOpen, useOnNseRegularOpen } from '../utils/marketHours.js';
 
 function statusBadgeMeta(status = '') {
   const s = String(status || '').toUpperCase();
@@ -312,6 +312,17 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
     }, 60_000);
     return () => window.clearInterval(id);
   }, [autoRefresh, marketOpen, bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
+
+  useOnNseRegularOpen(() => {
+    if (!autoRefresh) return;
+    void loadSnapshot({
+      force: true,
+      mode: bandMode,
+      tol: tolerancePct,
+      deltaOnly: useDeltaBandOnly,
+      lookbackDays: days,
+    });
+  });
 
   const handleManualSync = async () => {
     setRefreshing(true);

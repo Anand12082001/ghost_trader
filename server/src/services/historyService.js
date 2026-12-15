@@ -164,6 +164,41 @@ export async function deleteAllBiasHistory(historyFile = DEFAULT_HISTORY_FILE) {
   return writeBiasHistory([], historyFile);
 }
 
+/**
+ * Wraps a periodic scheduler tick so normal overlapping ticks skip safely while
+ * critical 09:15 AM open triggers (`{ forceOpen: true }` / `{ forceOpenCapture: true }`)
+ * queue once if a pre-open run is still in flight.
+ */
+export function createNonDropTick(runFn, { isEnabledFn = () => true } = {}) {
+  let activePromise = null;
+  let queuedPromise = null;
+
+  return function runTick(options = {}) {
+    const forceOpen = Boolean(options?.forceOpen || options?.forceOpenCapture);
+    if (!isEnabledFn()) return Promise.resolve(null);
+
+    if (activePromise) {
+      if (!forceOpen) return Promise.resolve(null);
+      if (!queuedPromise) {
+        queuedPromise = activePromise
+          .catch(() => null)
+          .then(() => {
+            queuedPromise = null;
+            return isEnabledFn() ? runTick(options) : null;
+          });
+      }
+      return queuedPromise;
+    }
+
+    activePromise = Promise.resolve()
+      .then(() => runFn(options))
+      .finally(() => {
+        activePromise = null;
+      });
+    return activePromise;
+  };
+}
+
 export function startDailyHistoryScheduler({
   captureFn,
   historyFile = DEFAULT_HISTORY_FILE,
@@ -178,13 +213,10 @@ export function startDailyHistoryScheduler({
     lastError: null,
   };
 
-  let running = false;
-
   let lastLiveRefreshMs = 0;
 
-  async function tick({ forceOpenCapture = false } = {}) {
-    if (running || typeof captureFn !== 'function') return null;
-    running = true;
+  async function executeTick({ forceOpenCapture = false } = {}) {
+    if (typeof captureFn !== 'function') return null;
     try {
       const now = nowFn();
       const nowMs = now.getTime();
@@ -231,10 +263,10 @@ export function startDailyHistoryScheduler({
     } catch (err) {
       state.lastError = err.message;
       return null;
-    } finally {
-      running = false;
     }
   }
+
+  const tick = createNonDropTick(executeTick, { isEnabledFn: () => state.enabled });
 
   const startupTimer = startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
   startupTimer?.unref?.();

@@ -150,19 +150,19 @@ const marketOpenScheduler = isServerlessRuntime
         },
         {
           name: 'gannSq9',
-          run: () => gannScheduler?.tick(),
+          run: () => gannScheduler?.tick({ forceOpen: true }),
         },
         {
           name: 'exclusiveNifty',
-          run: () => exclusiveScheduler?.tick(),
+          run: () => exclusiveScheduler?.tick({ forceOpen: true }),
         },
         {
           name: 'scanner1_1h_15m',
-          run: () => scanner1Scheduler?.tick(),
+          run: () => scanner1Scheduler?.tick({ forceOpen: true }),
         },
         {
           name: 'scanner2_4h_1h_excel',
-          run: () => scanner2Scheduler?.tick(),
+          run: () => scanner2Scheduler?.tick({ forceOpen: true }),
         },
         {
           name: 'momentumRadar',

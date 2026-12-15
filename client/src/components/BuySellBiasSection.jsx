@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatINR, formatPct, pnlColor } from '../utils/formatters.js';
-import { useNseMarketOpen } from '../utils/marketHours.js';
+import { useNseMarketOpen, useOnNseRegularOpen } from '../utils/marketHours.js';
 import NiftyHedgePanel from './NiftyHedgePanel.jsx';
 
 export function BiasGaugeMeter({ label, percentage, variant = 'buy', size = 'lg' }) {
@@ -379,6 +379,12 @@ export default function BuySellBiasSection({
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [autoSync, compact, indicatorInterval, loadBias, marketOpen]);
+
+  useOnNseRegularOpen(() => {
+    if (autoSync && !compact) {
+      loadBias(true, indicatorInterval);
+    }
+  });
 
   const filteredStocks = useMemo(() => {
     const list = bias?.stocks || [];

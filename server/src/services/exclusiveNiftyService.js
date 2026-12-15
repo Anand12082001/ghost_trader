@@ -3,7 +3,7 @@ import path from 'node:path';
 import { config } from '../config/env.js';
 import { calculateGannSquareOf9 } from './gannSq9Service.js';
 import { fetchHistoricalCandles } from './growwClient.js';
-import { getIstClock, isNseMarketOpen } from './historyService.js';
+import { createNonDropTick, getIstClock, isNseMarketOpen } from './historyService.js';
 import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import { getOptionChainForInstrument } from './optionChainService.js';
 import {
@@ -2435,11 +2435,9 @@ export function startExclusiveNiftyScheduler({
   fetchImpl = fetch,
   storeImpl = mongoStore,
 } = {}) {
-  let running = false;
+  let enabled = true;
 
-  async function tick() {
-    if (running) return null;
-    running = true;
+  async function executeTick() {
     try {
       const marketOpen = Boolean(isMarketOpenFn());
       if (!marketOpen) {
@@ -2456,19 +2454,20 @@ export function startExclusiveNiftyScheduler({
       });
     } catch {
       return null;
-    } finally {
-      running = false;
     }
   }
 
-  const startupTimer = startupDelayMs > 0 ? setTimeout(tick, startupDelayMs) : null;
+  const tick = createNonDropTick(executeTick, { isEnabledFn: () => enabled });
+
+  const startupTimer = startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
   startupTimer?.unref?.();
-  const intervalTimer = intervalMs > 0 ? setInterval(tick, intervalMs) : null;
+  const intervalTimer = intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : null;
   intervalTimer?.unref?.();
 
   return {
     tick,
     stop() {
+      enabled = false;
       if (startupTimer) clearTimeout(startupTimer);
       if (intervalTimer) clearInterval(intervalTimer);
     },

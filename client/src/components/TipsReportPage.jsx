@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatINR, formatNumber, formatPct, pnlColor } from '../utils/formatters.js';
+import { useOnNseRegularOpen } from '../utils/marketHours.js';
 
 function statusBadgeMeta(status) {
   const s = String(status || '').toUpperCase();
@@ -109,6 +110,10 @@ export default function TipsReportPage({ onSelectSymbol = null }) {
     setLoading(true);
     loadReport({ date: selectedDate, refresh: false });
   }, [selectedDate, loadReport]);
+
+  useOnNseRegularOpen(() => {
+    void loadReport({ date: selectedDate, refresh: true });
+  });
 
   const handleFollowRefresh = async () => {
     setRefreshing(true);

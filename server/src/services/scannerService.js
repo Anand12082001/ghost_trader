@@ -3,7 +3,7 @@ import { config } from '../config/env.js';
 import { getNiftyStockSector } from '../config/niftySectorMap.js';
 import { NIFTY_50_UNIVERSE } from '../config/niftyUniverse.js';
 import { fetchHistoricalCandles, fetchQuote } from './growwClient.js';
-import { getIstClock, isNseMarketOpen } from './historyService.js';
+import { createNonDropTick, getIstClock, isNseMarketOpen } from './historyService.js';
 import { fetchGrowwCommoditySsrQuote, getMcxMarketHoursStatus } from './mcxCommodityService.js';
 import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import {
@@ -1752,14 +1752,12 @@ export function startScannerAutoScheduler({
   intervalMs = 180_000,
 } = {}) {
   const presetCfg = resolveScannerPreset(preset);
-  let running = false;
+  let enabled = true;
 
-  const tick = async () => {
-    if (running) return null;
+  const executeTick = async () => {
     const nseOpen = isNseMarketOpen();
     const mcxOpen = getMcxMarketHoursStatus('NON_AGRI').isOpen;
     if (!nseOpen && !mcxOpen) return null;
-    running = true;
     try {
       return await runNifty50SupertrendScanner({
         preset: presetCfg.id,
@@ -1769,19 +1767,20 @@ export function startScannerAutoScheduler({
       });
     } catch {
       return null;
-    } finally {
-      running = false;
     }
   };
 
-  const bootTimer = startupDelayMs > 0 ? setTimeout(tick, startupDelayMs) : null;
+  const tick = createNonDropTick(executeTick, { isEnabledFn: () => enabled });
+
+  const bootTimer = startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
   bootTimer?.unref?.();
-  const loopTimer = intervalMs > 0 ? setInterval(tick, intervalMs) : null;
+  const loopTimer = intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : null;
   loopTimer?.unref?.();
 
   return {
     tick,
     stop() {
+      enabled = false;
       if (bootTimer) clearTimeout(bootTimer);
       if (loopTimer) clearInterval(loopTimer);
     },

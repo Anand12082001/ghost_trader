@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatINR, formatNumber, formatPct } from '../utils/formatters.js';
+import { useOnNseRegularOpen } from '../utils/marketHours.js';
 import SmcIndicatorStrip from './SmcIndicatorStrip.jsx';
 
 const DEFAULT_PARAMS = {
@@ -293,6 +294,12 @@ export default function ScannerPage({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, appliedParams, runScan]);
+
+  useOnNseRegularOpen(() => {
+    if (!autoRefresh) return;
+    void runScan({ force: true, params: appliedParams, silent: false, preset: '1h_15m' });
+    void runScan({ force: true, params: appliedParams, silent: true, preset: '4h_1h' });
+  });
 
   const handleApplyParams = (e) => {
     e.preventDefault();

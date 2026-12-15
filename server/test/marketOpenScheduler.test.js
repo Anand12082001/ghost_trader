@@ -9,6 +9,7 @@ import {
   startMarketOpenOrchestrator,
 } from '../src/services/marketOpenScheduler.js';
 import {
+  createNonDropTick,
   readBiasHistory,
   startDailyHistoryScheduler,
 } from '../src/services/historyService.js';
@@ -162,4 +163,43 @@ test('startDailyHistoryScheduler re-captures Excel NIFTY 50 Bias at 09:15 AM if 
     scheduler.stop();
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('createNonDropTick skips overlapping normal ticks but queues 09:15 AM forceOpen triggers', async () => {
+  let releaseFirst;
+  let calls = 0;
+  let enabled = true;
+
+  const tick = createNonDropTick(
+    async (opts) => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return { calls, forceOpen: Boolean(opts?.forceOpen) };
+    },
+    { isEnabledFn: () => enabled }
+  );
+
+  const firstPromise = tick();
+  // Normal overlapping interval tick skips while first run is active
+  const skipped = await tick();
+  assert.equal(skipped, null);
+
+  // Critical 09:15 AM open trigger arriving mid-flight queues instead of dropping
+  const queuedPromise1 = tick({ forceOpen: true });
+  const queuedPromise2 = tick({ forceOpen: true });
+  assert.equal(queuedPromise1, queuedPromise2);
+
+  releaseFirst();
+  const [firstOut, queuedOut] = await Promise.all([firstPromise, queuedPromise1]);
+  assert.equal(firstOut.calls, 1);
+  assert.equal(queuedOut.calls, 2);
+  assert.equal(queuedOut.forceOpen, true);
+
+  enabled = false;
+  assert.equal(await tick({ forceOpen: true }), null);
+  assert.equal(calls, 2);
 });

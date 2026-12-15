@@ -17,7 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../services/api.js';
-import { useNseMarketOpen } from '../utils/marketHours.js';
+import { useNseMarketOpen, useOnNseRegularOpen } from '../utils/marketHours.js';
 
 const CORNER_OPTIONS = [
   { id: 'top-right', label: 'Top-Right', containerClass: 'top-28 right-3 sm:top-20 sm:right-4 items-end' },
@@ -264,6 +264,10 @@ export default function CornerMomentumMonitor({
     }, 15_000);
     return () => window.clearInterval(timer);
   }, [fetchMonitor, marketOpen]);
+
+  useOnNseRegularOpen(() => {
+    void fetchMonitor(true);
+  });
 
   const handleTogglePause = async () => {
     const currentlyPaused = Boolean(snapshot?.monitorStats?.paused);

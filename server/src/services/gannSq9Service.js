@@ -7,7 +7,7 @@ import {
   NIFTY_50_SYMBOL_SET,
 } from '../config/nifty500Universe.js';
 import { fetchLtp, fetchOhlc } from './growwClient.js';
-import { getIstClock, isNseMarketOpen } from './historyService.js';
+import { createNonDropTick, getIstClock, isNseMarketOpen } from './historyService.js';
 import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import {
   fetchGrowwFnoLiveQuote,
@@ -1843,7 +1843,6 @@ export function startGannAutoScheduler(options = {}) {
     lastIndexError: null,
   };
 
-  let running = false;
   let cachedSavedSnap = null;
   let cachedSavedIndexSnap = null;
 
@@ -1865,9 +1864,8 @@ export function startGannAutoScheduler(options = {}) {
     }
   }
 
-  async function tick() {
-    if (running || typeof scanFn !== 'function') return null;
-    running = true;
+  async function executeTick() {
+    if (typeof scanFn !== 'function') return null;
     try {
       const clock = getClockFn();
       const marketOpen = Boolean(isMarketOpenFn());
@@ -1945,14 +1943,14 @@ export function startGannAutoScheduler(options = {}) {
     } catch (err) {
       state.lastError = err?.message || 'Scheduled Gann scan failed';
       return null;
-    } finally {
-      running = false;
     }
   }
 
-  const startupTimer = startupDelayMs > 0 ? setTimeout(tick, startupDelayMs) : null;
+  const tick = createNonDropTick(executeTick, { isEnabledFn: () => state.enabled });
+
+  const startupTimer = startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
   startupTimer?.unref?.();
-  const intervalTimer = intervalMs > 0 ? setInterval(tick, intervalMs) : null;
+  const intervalTimer = intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : null;
   intervalTimer?.unref?.();
 
   return {

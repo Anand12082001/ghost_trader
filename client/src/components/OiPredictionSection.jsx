@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatDateTime, formatNumber } from '../utils/formatters.js';
-import { useNseMarketOpen } from '../utils/marketHours.js';
+import { useNseMarketOpen, useOnNseRegularOpen } from '../utils/marketHours.js';
 
 function formatSignedNumber(value, decimals = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) {
@@ -96,6 +96,12 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
     }, 15000);
     return () => clearInterval(timer);
   }, [autoRefresh, marketOpen, loadOi]);
+
+  useOnNseRegularOpen(() => {
+    if (autoRefresh) {
+      void loadOi(true);
+    }
+  });
 
   const handleManualSync = async () => {
     setSyncing(true);

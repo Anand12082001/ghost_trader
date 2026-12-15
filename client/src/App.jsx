@@ -57,7 +57,7 @@ import SummaryCards from './components/SummaryCards.jsx';
 import TipsReportPage from './components/TipsReportPage.jsx';
 import { api, setClientToken } from './services/api.js';
 import { formatDateTime } from './utils/formatters.js';
-import { useMcxMarketOpen, useNseMarketOpen, useNseRegularOpen } from './utils/marketHours.js';
+import { useMcxMarketOpen, useNseMarketOpen, useOnNseRegularOpen } from './utils/marketHours.js';
 
 export default function App() {
   const [bgTheme, setBgTheme] = useState(() => {
@@ -175,9 +175,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const marketOpen = useNseMarketOpen();
-  const regularMarketOpen = useNseRegularOpen();
   const mcxMarketOpen = useMcxMarketOpen();
-  const prevRegularOpenRef = useRef(regularMarketOpen);
 
   const openClientAuth = useCallback((mode = 'login', { nextTab = null, reason = '' } = {}) => {
     setClientAuthModal({
@@ -416,11 +414,7 @@ export default function App() {
   }, [clientUser, marketOpen, mcxMarketOpen]);
 
   // Immediately kick off Gann Sq 9, Excel NIFTY 50 Bias, and Scanner services when NSE regular session opens @ 9:15 AM IST
-  useEffect(() => {
-    const wasOpen = prevRegularOpenRef.current;
-    prevRegularOpenRef.current = regularMarketOpen;
-    if (wasOpen || !regularMarketOpen) return;
-
+  useOnNseRegularOpen(() => {
     loadData(false);
     api
       .getBias(true)
@@ -433,7 +427,7 @@ export default function App() {
     if (clientUser) {
       refreshAllNotifications();
     }
-  }, [regularMarketOpen, clientUser, loadData, refreshAllNotifications]);
+  });
 
   const requireClientAccess = (targetTab, reason) => {
     if (!clientUser) {
