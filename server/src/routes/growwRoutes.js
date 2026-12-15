@@ -41,6 +41,7 @@ import {
 } from '../services/scannerService.js';
 import {
   getScanner2DailyExcelExport,
+  getScanner2MasterExcelExport,
   listScanner2DailyExports,
 } from '../services/scanner2ExcelService.js';
 import {
@@ -1524,26 +1525,52 @@ export function createGrowwRouter({
     }
   });
 
+  const sendScanner2ExcelResponse = (res, exported) => {
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${exported.fileName}"`
+    );
+    res.send(exported.buffer);
+  };
+
+  router.get('/scanner/4h-1h/excel/master', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const scanner4hFile = resolveScannerFile('4h_1h');
+      const dataDir = path.dirname(scanner4hFile);
+      const exported = await getScanner2MasterExcelExport({
+        dataDir,
+        exportsDir: path.join(dataDir, 'exports'),
+      });
+      sendScanner2ExcelResponse(res, exported);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/scanner/4h-1h/excel', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const scanner4hFile = resolveScannerFile('4h_1h');
       const dataDir = path.dirname(scanner4hFile);
       const dateKey = String(req.query.date || '').trim();
-      const exported = await getScanner2DailyExcelExport({
-        dateKey,
-        dataDir,
-        exportsDir: path.join(dataDir, 'exports'),
-      });
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${exported.fileName}"`
-      );
-      res.send(exported.buffer);
+      const mode = String(req.query.mode || '').trim().toLowerCase();
+      const exported =
+        mode === 'master' || dateKey.toLowerCase() === 'master'
+          ? await getScanner2MasterExcelExport({
+              dataDir,
+              exportsDir: path.join(dataDir, 'exports'),
+            })
+          : await getScanner2DailyExcelExport({
+              dateKey,
+              dataDir,
+              exportsDir: path.join(dataDir, 'exports'),
+            });
+      sendScanner2ExcelResponse(res, exported);
     } catch (err) {
       next(err);
     }

@@ -111,6 +111,35 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
+async function downloadXlsxFile(pathWithQuery, fallbackFileName) {
+  const token = getClientToken();
+  const targetUrl = resolveApiUrl(pathWithQuery);
+  const res = await fetch(targetUrl, {
+    cache: 'no-store',
+    credentials: 'include',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.message || `Unable to download Excel (HTTP ${res.status})`);
+  }
+  const blob = await res.blob();
+  const disp = String(res.headers.get('content-disposition') || '');
+  const match = disp.match(/filename="?([^"]+)"?/i);
+  const fileName = match?.[1] || fallbackFileName;
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(blobUrl);
+  }
+  return { ok: true, fileName, byteSize: blob.size };
+}
+
 export const api = {
   getClientAuthStatus: () => apiFetch(`/api/client-auth/me?_=${Date.now()}`),
   sendSignupOtp: (payload) =>
@@ -340,33 +369,23 @@ export const api = {
   },
   getScanner2DailyLogs: () => apiFetch(`/api/scanner/4h-1h/daily-logs?_=${Date.now()}`),
   downloadScanner2DailyExcel: async (dateKey = '') => {
-    const token = getClientToken();
-    const qs = dateKey ? `?date=${encodeURIComponent(dateKey)}&_=${Date.now()}` : `?_=${Date.now()}`;
-    const targetUrl = resolveApiUrl(`/api/scanner/4h-1h/excel${qs}`);
-    const res = await fetch(targetUrl, {
-      cache: 'no-store',
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => null);
-      throw new Error(body?.message || `Unable to download Excel (HTTP ${res.status})`);
-    }
-    const blob = await res.blob();
-    const cleanDate = dateKey || new Date().toISOString().slice(0, 10);
-    const fileName = `scanner2-4h-1h-${cleanDate}.xlsx`;
-    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
-    }
-    return { ok: true, fileName, byteSize: blob.size };
+    const clean = String(dateKey || '').trim();
+    const isMaster = clean.toLowerCase() === 'master';
+    const qs = isMaster
+      ? `?mode=master&_=${Date.now()}`
+      : clean
+        ? `?date=${encodeURIComponent(clean)}&_=${Date.now()}`
+        : `?_=${Date.now()}`;
+    const fallbackName = isMaster
+      ? 'scanner2-4h-1h-master.xlsx'
+      : `scanner2-4h-1h-${clean || new Date().toISOString().slice(0, 10)}.xlsx`;
+    return downloadXlsxFile(
+      isMaster ? `/api/scanner/4h-1h/excel/master?_=${Date.now()}` : `/api/scanner/4h-1h/excel${qs}`,
+      fallbackName
+    );
   },
+  downloadScanner2MasterExcel: async () =>
+    downloadXlsxFile(`/api/scanner/4h-1h/excel/master?_=${Date.now()}`, 'scanner2-4h-1h-master.xlsx'),
   getMyViewAudit: () => apiFetch(`/api/tips/audit?_=${Date.now()}`),
   getExclusiveNifty: ({
     force = false,

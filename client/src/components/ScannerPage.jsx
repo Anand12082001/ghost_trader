@@ -118,6 +118,7 @@ export default function ScannerPage({
   const [dailyExcelDates, setDailyExcelDates] = useState([]);
   const [selectedExcelDate, setSelectedExcelDate] = useState('');
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [downloadingMaster, setDownloadingMaster] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [freshEntryIds, setFreshEntryIds] = useState([]);
 
@@ -254,6 +255,18 @@ export default function ScannerPage({
       setErrorMsg(err?.message || 'Unable to download Scanner 2 daily Excel sheet.');
     } finally {
       setDownloadingExcel(false);
+    }
+  };
+
+  const handleDownloadMasterExcel = async () => {
+    setDownloadingMaster(true);
+    setErrorMsg('');
+    try {
+      await api.downloadScanner2MasterExcel();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to download Scanner 2 Master Excel workbook.');
+    } finally {
+      setDownloadingMaster(false);
     }
   };
 
@@ -703,11 +716,23 @@ export default function ScannerPage({
             <button
               type="button"
               onClick={handleDownloadDailyExcel}
-              disabled={downloadingExcel}
+              disabled={downloadingExcel || downloadingMaster}
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/55 bg-emerald-500/25 px-3 py-1.5 text-xs font-extrabold text-emerald-100 transition hover:bg-emerald-500/35 disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" />
-              {downloadingExcel ? 'Exporting .xlsx...' : 'Download Daily Excel'}
+              {downloadingExcel ? 'Exporting Daily...' : 'Download Daily (.xlsx)'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadMasterExcel}
+              disabled={downloadingMaster || downloadingExcel}
+              title="Downloads one combined Master Excel (.xlsx) with All Dates Combined sheet + Daily Overview + per-date tabs"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/55 bg-cyan-500/25 px-3 py-1.5 text-xs font-extrabold text-cyan-100 transition hover:bg-cyan-500/35 disabled:opacity-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {downloadingMaster
+                ? 'Building Master...'
+                : `Download Combined Master (${Math.max(1, dailyExcelDates.length || data?.dailyExcelExport?.masterDatesCount || 1)}d)`}
             </button>
           </div>
         </div>

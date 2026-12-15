@@ -459,6 +459,20 @@ export function getScanner2DailyDocPaths({
   };
 }
 
+export const SCANNER2_MASTER_FILENAME = 'scanner2-4h-1h-master.xlsx';
+
+const DAILY_OVERVIEW_COLUMNS = [
+  { key: 'dateKey', header: 'Date (IST)', width: 13 },
+  { key: 'scripsCount', header: 'Scrips Captured', width: 16 },
+  { key: 'firstTouchCount', header: '1st Touch Count', width: 16 },
+  { key: 'targetHitCount', header: 'Target Hits', width: 13 },
+  { key: 'slHitCount', header: 'SL Hits', width: 11 },
+  { key: 'activeCount', header: 'Active', width: 11 },
+  { key: 'winRatePct', header: 'Realized Win Rate %', width: 19 },
+  { key: 'updatedAtIst', header: 'Last Updated (IST)', width: 22 },
+  { key: 'fileName', header: 'Dated File Name', width: 32 },
+];
+
 export function buildScanner2DailyWorkbookBuffer(dailyLedger = {}) {
   const records = Object.values(dailyLedger.recordsByKey || {}).sort((a, b) =>
     String(a.symbol || '').localeCompare(String(b.symbol || ''))
@@ -484,9 +498,119 @@ export function buildScanner2DailyWorkbookBuffer(dailyLedger = {}) {
 }
 
 /**
+ * Combines all archived daily Scanner 2 datasets into one single Master `.xlsx` workbook
+ * containing:
+ *   1) `All_Dates_Combined` (unified end-to-end table across all dates)
+ *   2) `Daily_Overview` (day-wise summary counts & win rate)
+ *   3) `All_Hit_Monitors` (unified SL/Target monitor across all dates)
+ *   4) Per-date sheets (up to last 25 dates)
+ */
+export function buildScanner2MasterWorkbookBuffer(dailyDocs = []) {
+  const orderedDocs = [...dailyDocs]
+    .filter((d) => d && d.dateKey)
+    .sort((a, b) => String(b.dateKey).localeCompare(String(a.dateKey)));
+
+  const combinedRows = [];
+  const overviewRows = [];
+  const combinedMonitors = [];
+  const perDateSheets = [];
+
+  for (const doc of orderedDocs) {
+    const records = Object.values(doc.recordsByKey || {}).sort((a, b) =>
+      String(a.symbol || '').localeCompare(String(b.symbol || ''))
+    );
+    const monitors = Array.isArray(doc.monitoredTrades) ? doc.monitoredTrades : [];
+    const targetHitCount = monitors.filter((m) => m.status === 'TARGET_HIT').length;
+    const slHitCount = monitors.filter((m) => m.status === 'SL_HIT').length;
+    const resolved = targetHitCount + slHitCount;
+
+    for (const r of records) {
+      combinedRows.push({
+        ...r,
+        dateKey: r.dateKey || doc.dateKey,
+      });
+    }
+
+    for (const m of monitors) {
+      combinedMonitors.push({
+        dateKey: doc.dateKey,
+        ...m,
+      });
+    }
+
+    overviewRows.push({
+      dateKey: doc.dateKey,
+      scripsCount: records.length,
+      firstTouchCount: records.filter((r) => r.isFirstTouchAfterSignal).length,
+      targetHitCount,
+      slHitCount,
+      activeCount: monitors.filter((m) => m.status === 'ACTIVE').length,
+      winRatePct: resolved > 0 ? Number(((targetHitCount / resolved) * 100).toFixed(2)) : null,
+      updatedAtIst: doc.updatedAtIst || '',
+      fileName: doc.fileName || `scanner2-4h-1h-${doc.dateKey}.xlsx`,
+    });
+
+    if (perDateSheets.length < 25) {
+      perDateSheets.push({
+        name: String(doc.dateKey),
+        columns: SCANNER2_FINAL_COLUMNS,
+        rows: records,
+      });
+    }
+  }
+
+  return buildXlsxBuffer([
+    {
+      name: 'All_Dates_Combined',
+      columns: SCANNER2_FINAL_COLUMNS,
+      rows: combinedRows,
+    },
+    {
+      name: 'Daily_Overview',
+      columns: DAILY_OVERVIEW_COLUMNS,
+      rows: overviewRows,
+    },
+    {
+      name: 'All_Hit_Monitors',
+      columns: MONITOR_COLUMNS,
+      rows: combinedMonitors,
+    },
+    ...perDateSheets,
+  ]);
+}
+
+async function loadAllScanner2DailyDocs({
+  dates = [],
+  dataDir = config.dataDir,
+  exportsDir = path.join(dataDir, 'exports'),
+  storeImpl = mongoStore,
+}) {
+  const uniqueDates = Array.from(
+    new Set(
+      (Array.isArray(dates) ? dates : [])
+        .map((d) => (typeof d === 'string' ? d : d?.dateKey))
+        .filter(Boolean)
+    )
+  ).sort((a, b) => b.localeCompare(a));
+
+  const docs = [];
+  for (const dk of uniqueDates) {
+    const p = getScanner2DailyDocPaths({ dateKey: dk, dataDir, exportsDir });
+    try {
+      const doc = await storeImpl.readJsonWithFallback(p.dailyJsonPath, p.dailyDocKey);
+      if (doc) docs.push(doc);
+    } catch {
+      // Skip missing/unreadable daily file gracefully
+    }
+  }
+  return docs;
+}
+
+/**
  * Collects end-to-end Scanner 2 (4H -> 1H) final Rule 3 filtered scrips for the trading date,
  * keeps historical intraday captures merged with latest Hit Monitor SL/Target statuses,
- * and saves a dated `.xlsx` file (`scanner2-4h-1h-YYYY-MM-DD.xlsx`) + MongoDB daily state.
+ * and saves a dated `.xlsx` file (`scanner2-4h-1h-YYYY-MM-DD.xlsx`) + MongoDB daily state
+ * + updates the single combined Master `.xlsx` (`scanner2-4h-1h-master.xlsx`).
  */
 export async function recordAndSaveScanner2DailyExcel({
   payload,
@@ -598,6 +722,33 @@ export async function recordAndSaveScanner2DailyExcel({
     )
     .catch(() => {});
 
+  // Rebuild and auto-save the single combined Master Excel file across all archived dates
+  const masterPath = path.join(exportsDir, SCANNER2_MASTER_FILENAME);
+  let masterDiskSaved = false;
+  let masterTotalScrips = dailyDoc.scripsCount;
+  try {
+    const otherDates = orderedDates
+      .map((d) => d.dateKey)
+      .filter((dk) => dk !== dateKey);
+    const prevDocs = await loadAllScanner2DailyDocs({
+      dates: otherDates,
+      dataDir,
+      exportsDir,
+      storeImpl,
+    });
+    const allDocs = [dailyDoc, ...prevDocs];
+    masterTotalScrips = allDocs.reduce(
+      (sum, d) => sum + Object.keys(d?.recordsByKey || {}).length,
+      0
+    );
+    const masterBuf = buildScanner2MasterWorkbookBuffer(allDocs);
+    await fs.mkdir(exportsDir, { recursive: true });
+    await fs.writeFile(masterPath, masterBuf);
+    masterDiskSaved = true;
+  } catch {
+    // Non-fatal on read-only serverless FS
+  }
+
   return {
     ok: true,
     dateKey,
@@ -612,6 +763,11 @@ export async function recordAndSaveScanner2DailyExcel({
     activeCount: dailyDoc.activeCount,
     updatedAtIst: dailyDoc.updatedAtIst,
     availableDates: orderedDates.slice(0, 30),
+    masterFileName: SCANNER2_MASTER_FILENAME,
+    masterPath,
+    masterDiskSaved,
+    masterDatesCount: orderedDates.length,
+    masterTotalScrips,
   };
 }
 
@@ -632,8 +788,65 @@ export async function listScanner2DailyExports({
     ok: true,
     todayDateKey: getIstClock().dateKey,
     exportsDir,
+    masterFileName: SCANNER2_MASTER_FILENAME,
     dates,
   };
+}
+
+export async function getScanner2MasterExcelExport({
+  dataDir = config.dataDir,
+  exportsDir = path.join(dataDir, 'exports'),
+  storeImpl = mongoStore,
+} = {}) {
+  const listing = await listScanner2DailyExports({ dataDir, exportsDir, storeImpl });
+  const docs = await loadAllScanner2DailyDocs({
+    dates: listing.dates,
+    dataDir,
+    exportsDir,
+    storeImpl,
+  });
+
+  if (docs.length > 0) {
+    const buffer = buildScanner2MasterWorkbookBuffer(docs);
+    const totalScripsCount = docs.reduce(
+      (sum, d) => sum + Object.keys(d?.recordsByKey || {}).length,
+      0
+    );
+    return {
+      ok: true,
+      mode: 'master',
+      fileName: SCANNER2_MASTER_FILENAME,
+      xlsxPath: path.join(exportsDir, SCANNER2_MASTER_FILENAME),
+      datesCount: docs.length,
+      totalScripsCount,
+      buffer,
+    };
+  }
+
+  try {
+    const masterPath = path.join(exportsDir, SCANNER2_MASTER_FILENAME);
+    const diskBuf = await fs.readFile(masterPath);
+    return {
+      ok: true,
+      mode: 'master',
+      fileName: SCANNER2_MASTER_FILENAME,
+      xlsxPath: masterPath,
+      datesCount: 0,
+      totalScripsCount: 0,
+      buffer: diskBuf,
+    };
+  } catch {
+    const emptyBuf = buildScanner2MasterWorkbookBuffer([]);
+    return {
+      ok: true,
+      mode: 'master',
+      fileName: SCANNER2_MASTER_FILENAME,
+      xlsxPath: path.join(exportsDir, SCANNER2_MASTER_FILENAME),
+      datesCount: 0,
+      totalScripsCount: 0,
+      buffer: emptyBuf,
+    };
+  }
 }
 
 export async function getScanner2DailyExcelExport({
@@ -694,3 +907,4 @@ export async function getScanner2DailyExcelExport({
     };
   }
 }
+

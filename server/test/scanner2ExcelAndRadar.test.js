@@ -10,7 +10,9 @@ import { createApp } from '../src/app.js';
 import { createSessionStore } from '../src/services/sessionStore.js';
 import {
   buildXlsxBuffer,
+  getScanner2MasterExcelExport,
   listScanner2DailyExports,
+  recordAndSaveScanner2DailyExcel,
 } from '../src/services/scanner2ExcelService.js';
 import {
   run4h1hSupertrendScanner,
@@ -242,6 +244,57 @@ test('Scanner 2 auto-saves dated daily Excel (.xlsx) end-to-end and Scanner 1 & 
       assert.ok(excelRes.headers.get('content-disposition').includes(res2.dailyExcelExport.fileName));
       const downloadedBuf = Buffer.from(await excelRes.arrayBuffer());
       assert.equal(downloadedBuf.subarray(0, 2).toString('utf8'), 'PK');
+
+      // 4) Seed a second day's Scanner 2 dataset and verify single combined Master Excel (.xlsx) across both days
+      const nextDateKey = '2026-12-99';
+      await recordAndSaveScanner2DailyExcel({
+        payload: {
+          ...res2,
+          dateKey: nextDateKey,
+          scannedAtIst: '99 Dec, 02:30 pm IST',
+          finalMatches: [
+            {
+              ...res2.finalMatches[0],
+              symbol: 'NEXT_DAY_SCRIP',
+              label: 'Next Day Test Scrip',
+            },
+          ],
+          monitoredTrades: [],
+        },
+        dataDir: tmpDir,
+        exportsDir: path.join(tmpDir, 'exports'),
+      });
+
+      const masterExport = await getScanner2MasterExcelExport({
+        dataDir: tmpDir,
+        exportsDir: path.join(tmpDir, 'exports'),
+      });
+      assert.equal(masterExport.fileName, 'scanner2-4h-1h-master.xlsx');
+      assert.equal(masterExport.datesCount, 2);
+      assert.equal(masterExport.totalScripsCount, 3);
+
+      const masterZip = readZipEntryNamesAndContent(masterExport.buffer);
+      assert.ok(masterZip['xl/workbook.xml'].includes('All_Dates_Combined'));
+      assert.ok(masterZip['xl/workbook.xml'].includes('Daily_Overview'));
+      assert.ok(masterZip['xl/workbook.xml'].includes('All_Hit_Monitors'));
+      assert.ok(masterZip['xl/workbook.xml'].includes(res2.dailyExcelExport.dateKey));
+      assert.ok(masterZip['xl/workbook.xml'].includes(nextDateKey));
+
+      const combinedSheet = masterZip['xl/worksheets/sheet1.xml'];
+      assert.ok(combinedSheet.includes('FIRST_TOUCH_EQ'));
+      assert.ok(combinedSheet.includes('REPEAT_TOUCH_EQ'));
+      assert.ok(combinedSheet.includes('NEXT_DAY_SCRIP'));
+
+      for (const masterUrl of [
+        `http://127.0.0.1:${port}/api/scanner/4h-1h/excel?mode=master`,
+        `http://127.0.0.1:${port}/api/scanner/4h-1h/excel/master`,
+      ]) {
+        const mRes = await fetch(masterUrl);
+        assert.equal(mRes.status, 200);
+        assert.ok(mRes.headers.get('content-disposition').includes('scanner2-4h-1h-master.xlsx'));
+        const mBuf = Buffer.from(await mRes.arrayBuffer());
+        assert.equal(mBuf.subarray(0, 2).toString('utf8'), 'PK');
+      }
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -255,3 +308,4 @@ test('buildXlsxBuffer creates valid OpenXML ZIP even on empty rows', () => {
   const entries = readZipEntryNamesAndContent(buf);
   assert.ok(entries['xl/worksheets/sheet1.xml'].includes('Col A'));
 });
+
