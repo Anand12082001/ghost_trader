@@ -10,6 +10,8 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
+  FileSpreadsheet,
   Info,
   Layers,
   Pause,
@@ -113,6 +115,9 @@ export default function ScannerPage({
   const [showFailed, setShowFailed] = useState(false);
   const [showBatchFeed, setShowBatchFeed] = useState(true);
   const [showTradeMonitors, setShowTradeMonitors] = useState(true);
+  const [dailyExcelDates, setDailyExcelDates] = useState([]);
+  const [selectedExcelDate, setSelectedExcelDate] = useState('');
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [freshEntryIds, setFreshEntryIds] = useState([]);
 
@@ -166,6 +171,18 @@ export default function ScannerPage({
         setErrorMsg('');
         onScanUpdated?.(res, targetPreset);
 
+        if (targetPreset === '4h_1h' && res?.dailyExcelExport) {
+          const av = Array.isArray(res.dailyExcelExport.availableDates)
+            ? res.dailyExcelExport.availableDates
+            : [];
+          if (av.length > 0) {
+            setDailyExcelDates(av);
+            setSelectedExcelDate((prev) => prev || res.dailyExcelExport.dateKey || av[0]?.dateKey || '');
+          } else if (res.dailyExcelExport.dateKey) {
+            setSelectedExcelDate((prev) => prev || res.dailyExcelExport.dateKey);
+          }
+        }
+
         const batchItems = Array.isArray(res?.notificationBatch) ? res.notificationBatch : [];
         const seenSet = seenNotificationIdsByPresetRef.current[targetPreset];
         if (!firstScanDoneByPresetRef.current[targetPreset]) {
@@ -209,9 +226,34 @@ export default function ScannerPage({
     const clean = nextPreset === '4h_1h' ? '4h_1h' : '1h_15m';
     setActivePreset(clean);
     setErrorMsg('');
+    if (clean === '4h_1h') {
+      api
+        .getScanner2DailyLogs()
+        .then((logs) => {
+          if (Array.isArray(logs?.dates) && logs.dates.length > 0) {
+            setDailyExcelDates(logs.dates);
+            setSelectedExcelDate((prev) => prev || logs.dates[0].dateKey);
+          } else if (logs?.todayDateKey) {
+            setSelectedExcelDate((prev) => prev || logs.todayDateKey);
+          }
+        })
+        .catch(() => {});
+    }
     if (!dataByPresetRef.current[clean]) {
       setLoading(true);
       runScan({ force: false, params: appliedParams, preset: clean });
+    }
+  };
+
+  const handleDownloadDailyExcel = async () => {
+    setDownloadingExcel(true);
+    setErrorMsg('');
+    try {
+      await api.downloadScanner2DailyExcel(selectedExcelDate || data?.dateKey || '');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to download Scanner 2 daily Excel sheet.');
+    } finally {
+      setDownloadingExcel(false);
     }
   };
 
@@ -620,6 +662,54 @@ export default function ScannerPage({
           >
             Retry
           </button>
+        </div>
+      )}
+
+      {/* Scanner 2 Auto-Saved Daily Dated Excel Export Strip */}
+      {activePreset === '4h_1h' && (
+        <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/[0.06] px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/20 text-emerald-200">
+              <FileSpreadsheet className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2 font-extrabold text-white">
+                <span>Scanner 2 Daily Auto-Saved Excel (.xlsx)</span>
+                <span className="rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black text-emerald-200">
+                  {data?.dailyExcelExport?.scripsCount ?? summary.finalCount ?? 0} scrips saved · {data?.dailyExcelExport?.fileName || `scanner2-4h-1h-${data?.dateKey || 'daily'}.xlsx`}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-300">
+                Automatically collects end-to-end Rule 3 telemetry (4H &amp; 1H Supertrend, touches, 0.5% SL / 1.0% Target, Hit Monitor, POP % &amp; 1H SMC) daily with date stamps.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {dailyExcelDates.length > 0 && (
+              <select
+                aria-label="Select Dated Excel Export"
+                value={selectedExcelDate || dailyExcelDates[0]?.dateKey || ''}
+                onChange={(e) => setSelectedExcelDate(e.target.value)}
+                className="rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-xs font-bold text-slate-100 outline-none focus:border-emerald-400"
+              >
+                {dailyExcelDates.map((d) => (
+                  <option key={d.dateKey} value={d.dateKey}>
+                    {d.dateKey} ({d.scripsCount ?? 0} scrips)
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={handleDownloadDailyExcel}
+              disabled={downloadingExcel}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/55 bg-emerald-500/25 px-3 py-1.5 text-xs font-extrabold text-emerald-100 transition hover:bg-emerald-500/35 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {downloadingExcel ? 'Exporting .xlsx...' : 'Download Daily Excel'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -1168,6 +1258,13 @@ export default function ScannerPage({
                         <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-extrabold text-cyan-100">
                           <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-300" />
                           Touching Now
+                        </span>
+                      )}
+
+                      {item.rule3Passed && item.isFirstTouchAfterSignal && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-400/55 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-black text-fuchsia-100">
+                          <BellRing className="h-3 w-3 text-fuchsia-300" />
+                          1st Touch · Radar
                         </span>
                       )}
 

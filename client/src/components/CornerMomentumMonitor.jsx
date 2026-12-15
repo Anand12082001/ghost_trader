@@ -62,6 +62,9 @@ export default function CornerMomentumMonitor({
   onSelectSymbol,
   onAskAi,
   onSnapshotUpdated = null,
+  scannerData = null,
+  scanner4hData = null,
+  onOpenScanner = null,
 }) {
   const [snapshot, setSnapshot] = useState(null);
   const [visiblePopups, setVisiblePopups] = useState([]);
@@ -93,11 +96,70 @@ export default function CornerMomentumMonitor({
   });
 
   const seenIdsRef = useRef(new Set());
+  const seenScannerIdsRef = useRef(new Set());
   const firstBootRef = useRef(true);
+  const firstScannerBootRef = useRef(true);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const popupsEnabledRef = useRef(popupsEnabled);
   popupsEnabledRef.current = popupsEnabled;
+
+  // Combine Scanner 1 (1H->15m) + Scanner 2 (4H->1H) filtered scripts touching for the 1st time after signal came
+  const scannerFirstTouchAlerts = [];
+  for (const scanPayload of [scannerData, scanner4hData]) {
+    const rawAlerts = Array.isArray(scanPayload?.radarFirstTouchAlerts)
+      ? scanPayload.radarFirstTouchAlerts
+      : [];
+    for (const a of rawAlerts) {
+      if (a && a.id) scannerFirstTouchAlerts.push(a);
+    }
+  }
+  const scannerAlertsSig = scannerFirstTouchAlerts.map((a) => a.id).join('|');
+
+  useEffect(() => {
+    if (scannerFirstTouchAlerts.length === 0) {
+      if (scannerData || scanner4hData) firstScannerBootRef.current = false;
+      return;
+    }
+
+    if (firstScannerBootRef.current) {
+      firstScannerBootRef.current = false;
+      scannerFirstTouchAlerts.forEach((a) => seenScannerIdsRef.current.add(a.id));
+      const bootScannerPopups = scannerFirstTouchAlerts.slice(0, 2);
+      if (popupsEnabledRef.current && bootScannerPopups.length > 0) {
+        setVisiblePopups((prev) => {
+          const merged = [
+            ...bootScannerPopups,
+            ...prev.filter((p) => !bootScannerPopups.some((b) => b.id === p.id)),
+          ];
+          return merged.slice(0, 5);
+        });
+      }
+      return;
+    }
+
+    const freshScannerAlerts = [];
+    for (const a of scannerFirstTouchAlerts) {
+      if (!seenScannerIdsRef.current.has(a.id)) {
+        seenScannerIdsRef.current.add(a.id);
+        freshScannerAlerts.push(a);
+      }
+    }
+
+    if (freshScannerAlerts.length > 0 && popupsEnabledRef.current) {
+      if (soundEnabledRef.current) {
+        playAlertTone(false);
+      }
+      setVisiblePopups((prev) => {
+        const merged = [
+          ...freshScannerAlerts,
+          ...prev.filter((p) => !freshScannerAlerts.some((f) => f.id === p.id)),
+        ];
+        return merged.slice(0, 5);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scannerAlertsSig, Boolean(scannerData), Boolean(scanner4hData)]);
 
   const handleChangeCorner = (nextCorner) => {
     setCorner(nextCorner);
@@ -237,9 +299,17 @@ export default function CornerMomentumMonitor({
         // ignore
       }
     }
+    const firstTouchSample = scannerFirstTouchAlerts[0];
     const topMover = snapshot?.activatedStocks?.[0] || snapshot?.topFastMovers?.[0];
     const previewId = `PREVIEW-${Date.now()}`;
-    const previewAlert = topMover
+    const previewAlert = firstTouchSample
+      ? {
+          ...firstTouchSample,
+          id: previewId,
+          catalyst: `${firstTouchSample.catalyst} (Popup Preview)`,
+          isPreview: true,
+        }
+      : topMover
       ? {
           id: previewId,
           kind: 'FAST_MOVING_STOCK',
@@ -316,19 +386,26 @@ export default function CornerMomentumMonitor({
 
           {visiblePopups.map((alert) => {
             const isIndex = alert.kind === 'INDEX_SPIKE';
-            const isBull = String(alert.direction || '').includes('BUY') ||
-              String(alert.direction || '').includes('SURGE') ||
-              Number(alert.deltaPts ?? alert.dayChangePct ?? 0) >= 0;
+            const isScannerFirstTouch = alert.kind === 'SCANNER_FIRST_TOUCH';
+            const isBull = isScannerFirstTouch
+              ? alert.signal === 'BUY'
+              : String(alert.direction || '').includes('BUY') ||
+                String(alert.direction || '').includes('SURGE') ||
+                Number(alert.deltaPts ?? alert.dayChangePct ?? 0) >= 0;
 
             return (
               <div
                 key={alert.id}
                 className={`pointer-events-auto w-full rounded-2xl border p-3.5 shadow-[0_14px_40px_rgba(2,6,23,0.75)] backdrop-blur-xl transition-all ${
-                  isIndex
-                    ? 'border-amber-400/60 bg-gradient-to-br from-amber-950/95 via-slate-950/95 to-slate-900/95'
-                    : isBull
-                      ? 'border-emerald-400/50 bg-gradient-to-br from-emerald-950/90 via-slate-950/95 to-slate-900/95'
-                      : 'border-rose-400/50 bg-gradient-to-br from-rose-950/90 via-slate-950/95 to-slate-900/95'
+                  isScannerFirstTouch
+                    ? isBull
+                      ? 'border-cyan-400/65 bg-gradient-to-br from-cyan-950/95 via-slate-950/95 to-slate-900/95'
+                      : 'border-fuchsia-400/65 bg-gradient-to-br from-fuchsia-950/95 via-slate-950/95 to-slate-900/95'
+                    : isIndex
+                      ? 'border-amber-400/60 bg-gradient-to-br from-amber-950/95 via-slate-950/95 to-slate-900/95'
+                      : isBull
+                        ? 'border-emerald-400/50 bg-gradient-to-br from-emerald-950/90 via-slate-950/95 to-slate-900/95'
+                        : 'border-rose-400/50 bg-gradient-to-br from-rose-950/90 via-slate-950/95 to-slate-900/95'
                 }`}
               >
                 {/* Header */}
@@ -336,15 +413,21 @@ export default function CornerMomentumMonitor({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
                       className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                        isIndex
-                          ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
-                          : isBull
-                            ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
-                            : 'bg-rose-500/25 text-rose-200 border border-rose-400/40'
+                        isScannerFirstTouch
+                          ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/45'
+                          : isIndex
+                            ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                            : isBull
+                              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                              : 'bg-rose-500/25 text-rose-200 border border-rose-400/40'
                       }`}
                     >
                       <Zap className="h-3 w-3" />
-                      {isIndex ? 'SUDDEN INDEX MOVE' : `HIGH VOL · >3% (${alert.windowMinutes || '5–10'}m)`}
+                      {isScannerFirstTouch
+                        ? `${alert.preset === '4h_1h' ? 'SCANNER 2 (4H→1H)' : 'SCANNER 1 (1H→15m)'} · 1ST TOUCH`
+                        : isIndex
+                          ? 'SUDDEN INDEX MOVE'
+                          : `HIGH VOL · >3% (${alert.windowMinutes || '5–10'}m)`}
                     </span>
                     <span className="text-[10px] font-medium text-slate-400">
                       {alert.triggeredAtIst}
@@ -399,7 +482,11 @@ export default function CornerMomentumMonitor({
                           : 'text-rose-400'
                       }`}
                     >
-                      {isIndex ? (
+                      {isScannerFirstTouch ? (
+                        <>
+                          {alert.exchange === 'MCX' ? 'MCX · ' : ''}Gap {alert.liveDistancePct ?? 0}% · 0 before
+                        </>
+                      ) : isIndex ? (
                         <>
                           {alert.deltaPts > 0 ? '+' : ''}
                           {alert.deltaPts} pts ({alert.deltaPct > 0 ? '+' : ''}
@@ -416,7 +503,26 @@ export default function CornerMomentumMonitor({
                 </div>
 
                 {/* Setup Details */}
-                {isIndex ? (
+                {isScannerFirstTouch ? (
+                  <div className="mt-2.5 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-black/35 px-2 py-2 text-center text-[10px]">
+                    <div>
+                      <span className="block text-slate-400">Entry</span>
+                      <span className="font-bold text-white">{formatInr(alert.entryPrice ?? alert.ltp)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-slate-400">SL (0.5%)</span>
+                      <span className="font-bold text-rose-300">{formatInr(alert.stopLoss)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-slate-400">Target (1%)</span>
+                      <span className="font-bold text-emerald-300">{formatInr(alert.target)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-slate-400">POP %</span>
+                      <span className="font-bold text-cyan-200">{alert.popPct != null ? `${alert.popPct}%` : '—'}</span>
+                    </div>
+                  </div>
+                ) : isIndex ? (
                   <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-black/30 px-2.5 py-2 text-[11px]">
                     <div>
                       <span className="text-slate-400">Options Bias</span>
@@ -462,7 +568,7 @@ export default function CornerMomentumMonitor({
                 {/* Quick Action Bar */}
                 <div className="mt-2.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    {onSelectSymbol && (
+                    {onSelectSymbol && alert.exchange !== 'MCX' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -473,6 +579,19 @@ export default function CornerMomentumMonitor({
                       >
                         <LineChart className="h-3 w-3" />
                         Chart
+                      </button>
+                    )}
+                    {isScannerFirstTouch && onOpenScanner && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenScanner();
+                          setDrawerOpen(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                      >
+                        <Radio className="h-3 w-3" />
+                        Scanner
                       </button>
                     )}
                     {onAskAi && (
@@ -522,6 +641,11 @@ export default function CornerMomentumMonitor({
               <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
                 {activatedStocks.length} Fast
               </span>
+              {scannerFirstTouchAlerts.length > 0 && (
+                <span className="rounded-md bg-cyan-500/25 px-1.5 py-0.5 text-[10px] font-extrabold text-cyan-200">
+                  {scannerFirstTouchAlerts.length} 1st Touch
+                </span>
+              )}
             </div>
             {niftyQuote && (
               <div className="mt-0.5 hidden items-center gap-2 text-[10px] font-medium text-slate-300 sm:flex">
@@ -696,6 +820,88 @@ export default function CornerMomentumMonitor({
               <span className="text-[10px] text-slate-400">
                 {stats.marketSession || 'SCANNING'} · {stats.lastSweepIst || 'Warming up'}
               </span>
+            </div>
+
+            {/* Scanner 1 & 2 First-Touch Filtered Signals */}
+            <div>
+              <div className="mb-2 flex items-center justify-between text-xs font-bold text-slate-200">
+                <span>Scanner 1 &amp; 2 · 1st Touch After Signal</span>
+                <span className="text-[10px] font-bold text-cyan-300">
+                  {scannerFirstTouchAlerts.length} Triggered
+                </span>
+              </div>
+              {scannerFirstTouchAlerts.length === 0 ? (
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-center text-[11px] text-slate-400">
+                  Monitoring Scanner 1 (1H→15m) &amp; Scanner 2 (4H→1H) for scripts touching Supertrend S/R for the 1st time after flip.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {scannerFirstTouchAlerts.slice(0, 12).map((alert) => {
+                    const isBuy = alert.signal === 'BUY';
+                    return (
+                      <div
+                        key={alert.id}
+                        className={`rounded-xl border p-2.5 ${
+                          isBuy
+                            ? 'border-cyan-400/45 bg-cyan-500/[0.08]'
+                            : 'border-fuchsia-400/45 bg-fuchsia-500/[0.08]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-white">{alert.symbol}</span>
+                            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">
+                              {alert.preset === '4h_1h' ? 'Scanner 2 (4H→1H)' : 'Scanner 1 (1H→15m)'}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
+                                isBuy ? 'bg-emerald-500/25 text-emerald-200' : 'bg-rose-500/25 text-rose-200'
+                              }`}
+                            >
+                              {alert.signal} · 1st Touch
+                            </span>
+                          </div>
+                          <span className="text-xs font-bold text-white">{formatInr(alert.ltp)}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300">
+                          <span>
+                            Entry <strong className="text-white">{formatInr(alert.entryPrice)}</strong> · SL{' '}
+                            <strong className="text-rose-300">{formatInr(alert.stopLoss)}</strong> · Tgt{' '}
+                            <strong className="text-emerald-300">{formatInr(alert.target)}</strong>
+                            {alert.popPct != null ? ` · POP ${alert.popPct}%` : ''}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {onOpenScanner && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onOpenScanner();
+                                  setDrawerOpen(false);
+                                }}
+                                className="rounded bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/30"
+                              >
+                                Scanner
+                              </button>
+                            )}
+                            {onSelectSymbol && alert.exchange !== 'MCX' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectSymbol(alert.symbol);
+                                  setDrawerOpen(false);
+                                }}
+                                className="rounded bg-blue-500/20 px-2 py-0.5 text-[10px] font-semibold text-blue-200 hover:bg-blue-500/30"
+                              >
+                                Chart
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Fast Moving High Liquidity Stocks List */}

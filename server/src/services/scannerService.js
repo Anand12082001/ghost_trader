@@ -11,6 +11,7 @@ import {
   fetchPublicMarketChart,
 } from './publicMarketFeed.js';
 import { analyzeSmartMoneyConcepts } from './smcIndicatorService.js';
+import { recordAndSaveScanner2DailyExcel } from './scanner2ExcelService.js';
 import { calcSupertrendSeries } from './technicalIndicators.js';
 
 export const DEFAULT_SCANNER_FILE = path.join(config.dataDir, 'scanner-nifty50.json');
@@ -760,6 +761,10 @@ export function evaluateSupertrendTouchRule3({
 
   const touchedSinceFlip = touchEvents.length > 0;
   const lastTouch = touchEvents.length > 0 ? touchEvents[touchEvents.length - 1] : null;
+  const lastTouchBarAge = lastTouch ? Math.max(0, lastIdx - Number(lastTouch.barIndex ?? lastIdx)) : null;
+  const isFirstTouchAfterSignal = Boolean(
+    touchedSinceFlip && touchEvents.length === 1 && (touchingNow || (lastTouchBarAge !== null && lastTouchBarAge <= 1))
+  );
   const priorTouchEvents = touchEvents.filter((ev) => !ev.isLatestBar);
   const priorTouchCount = priorTouchEvents.length;
   const priorTouches = priorTouchEvents.slice(-5).map((ev) => ({
@@ -779,6 +784,8 @@ export function evaluateSupertrendTouchRule3({
     passed: touchedSinceFlip,
     touchingNow,
     touchedSinceFlip,
+    isFirstTouchAfterSignal,
+    lastTouchBarAge,
     exactTouch,
     touchCount: touchEvents.length,
     priorTouchCount,
@@ -1484,6 +1491,8 @@ export async function runNifty50SupertrendScanner({
       rule3Passed: touch.passed,
       touchingNow: touch.touchingNow,
       touchedSinceFlip: touch.touchedSinceFlip,
+      isFirstTouchAfterSignal: touch.isFirstTouchAfterSignal,
+      lastTouchBarAge: touch.lastTouchBarAge,
       exactTouch: touch.exactTouch,
       touchCount: touch.touchCount,
       priorTouchCount: touch.priorTouchCount,
@@ -1583,6 +1592,50 @@ export async function runNifty50SupertrendScanner({
     now,
   });
 
+  const scannedAtIso = now.toISOString();
+  const scannedAtIst = `${IST_DT_FMT.format(now)} IST`;
+  const radarFirstTouchAlerts = finalMatches
+    .filter((item) => item.rule3Passed && item.isFirstTouchAfterSignal)
+    .map((item) => ({
+      id: `SCANNER-1ST-${presetCfg.id}-${item.exchange || 'NSE'}-${item.symbol}-${item.signal}-${
+        item.flipTimeRule2Sec || item.lastTouch?.candleTimeSec || clock.dateKey
+      }`,
+      kind: 'SCANNER_FIRST_TOUCH',
+      severity: 'HIGH',
+      preset: presetCfg.id,
+      presetLabel: presetCfg.label,
+      rule1Timeframe: rule1Label,
+      rule2Timeframe: rule2Label,
+      symbol: item.symbol,
+      label: item.label || item.symbol,
+      exchange: item.exchange || 'NSE',
+      sector: item.sector || 'NIFTY 50',
+      signal: item.signal,
+      direction: `${item.signal} · 1ST TOUCH`,
+      ltp: item.ltp,
+      dayChangePct: item.dayChangePct ?? null,
+      supertrendRule1: item.supertrendRule1,
+      supertrendRule2: item.supertrendRule2,
+      supportOrResistanceLabel: item.supportOrResistanceLabel,
+      touchingNow: Boolean(item.touchingNow),
+      priorTouchCount: item.priorTouchCount ?? 0,
+      touchCount: item.touchCount ?? 1,
+      liveDistancePct: item.liveDistancePct ?? null,
+      entryPrice: item.tradePlan?.entryPrice ?? item.ltp,
+      stopLoss: item.tradePlan?.stopLoss ?? null,
+      target: item.tradePlan?.target ?? null,
+      popPct: item.pop?.popPct ?? null,
+      smcSignal: item.smc?.available ? item.smc.signal : null,
+      flipTimeRule2Ist: item.flipTimeRule2Ist || '—',
+      triggeredAtIst: item.lastTouch?.timeIst || scannedAtIst,
+      touchedAtIst: item.lastTouch?.timeIst || scannedAtIst,
+      catalyst: `${rule1Label} ${item.signal} + ${rule2Label} ${item.signal} · 1st touch at ${
+        item.supportOrResistanceLabel || `${rule2Label} Supertrend`
+      } (${item.liveDistancePct != null ? `${item.liveDistancePct}% gap` : 'Live'})${
+        item.pop?.popPct != null ? ` · POP ${item.pop.popPct}%` : ''
+      }${item.smc?.available ? ` · 1H ${item.smc.signal}` : ''}`,
+    }));
+
   const payload = {
     schemaVersion: SCANNER_SCHEMA_VERSION,
     preset: presetCfg.id,
@@ -1595,8 +1648,8 @@ export async function runNifty50SupertrendScanner({
     mcxMarketOpen,
     marketOpen,
     marketClosed: !marketOpen,
-    scannedAt: now.toISOString(),
-    scannedAtIst: `${IST_DT_FMT.format(now)} IST`,
+    scannedAt: scannedAtIso,
+    scannedAtIst,
     dateKey: clock.dateKey,
     scanDurationMs: Date.now() - startedAtMs,
     params: {
@@ -1631,6 +1684,7 @@ export async function runNifty50SupertrendScanner({
       finalBuyCount: finalMatches.filter((x) => x.signal === 'BUY').length,
       finalSellCount: finalMatches.filter((x) => x.signal === 'SELL').length,
       touchingNowCount: finalMatches.filter((x) => x.touchingNow).length,
+      firstTouchCount: radarFirstTouchAlerts.length,
       exactTouchCount: finalMatches.filter((x) => x.exactTouch).length,
       liveNotificationCount: ledgerUpdate.notificationBatch.length,
       newEntriesCount: ledgerUpdate.newEntries.length,
@@ -1638,6 +1692,7 @@ export async function runNifty50SupertrendScanner({
       ...ledgerUpdate.tradeSummary,
     },
     finalMatches,
+    radarFirstTouchAlerts,
     rule2Matches,
     rule1Matches: enrichedRule1,
     failedSymbols,
@@ -1649,6 +1704,18 @@ export async function runNifty50SupertrendScanner({
     tradeSummary: ledgerUpdate.tradeSummary,
     entryLedger: ledgerUpdate.entryLedger,
   };
+
+  if (presetCfg.id === '4h_1h') {
+    try {
+      payload.dailyExcelExport = await recordAndSaveScanner2DailyExcel({
+        payload,
+        dataDir: path.dirname(resolvedScannerFile),
+        exportsDir: path.join(path.dirname(resolvedScannerFile), 'exports'),
+      });
+    } catch {
+      // Non-fatal daily Excel archival error
+    }
+  }
 
   if (isDefaultRuntime) {
     scannerCacheByPreset.set(presetCfg.id, {
@@ -1676,4 +1743,34 @@ export function run4h1hSupertrendScanner(options = {}) {
     ...options,
     preset: '4h_1h',
   });
+}
+
+export function startScanner2AutoScheduler({
+  getAccessToken = () => '',
+  startupDelayMs = 65_000,
+  intervalMs = 180_000,
+} = {}) {
+  const runScheduledScan = async () => {
+    const nseOpen = isNseMarketOpen();
+    const mcxOpen = getMcxMarketHoursStatus('NON_AGRI').isOpen;
+    if (!nseOpen && !mcxOpen) return;
+    try {
+      await run4h1hSupertrendScanner({
+        force: true,
+        accessToken: getAccessToken(),
+        includeMcx: true,
+      });
+    } catch {
+      // Non-fatal background Scanner 2 capture failure
+    }
+  };
+
+  const bootTimer = setTimeout(runScheduledScan, startupDelayMs);
+  bootTimer.unref?.();
+  const loopTimer = setInterval(runScheduledScan, intervalMs);
+  loopTimer.unref?.();
+  return () => {
+    clearTimeout(bootTimer);
+    clearInterval(loopTimer);
+  };
 }

@@ -40,6 +40,10 @@ import {
   runNifty50SupertrendScanner,
 } from '../services/scannerService.js';
 import {
+  getScanner2DailyExcelExport,
+  listScanner2DailyExports,
+} from '../services/scanner2ExcelService.js';
+import {
   DEFAULT_TIPS_REPORT_FILE,
   deleteAllTipsReports,
   deleteTipsReportByDate,
@@ -1504,6 +1508,46 @@ export function createGrowwRouter({
 
   router.get('/scanner', handleScannerRequest(null));
   router.get('/scanner/4h-1h', handleScannerRequest('4h_1h'));
+
+  router.get('/scanner/4h-1h/daily-logs', async (_req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const scanner4hFile = resolveScannerFile('4h_1h');
+      const dataDir = path.dirname(scanner4hFile);
+      const listing = await listScanner2DailyExports({
+        dataDir,
+        exportsDir: path.join(dataDir, 'exports'),
+      });
+      res.json(listing);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/scanner/4h-1h/excel', async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      const scanner4hFile = resolveScannerFile('4h_1h');
+      const dataDir = path.dirname(scanner4hFile);
+      const dateKey = String(req.query.date || '').trim();
+      const exported = await getScanner2DailyExcelExport({
+        dateKey,
+        dataDir,
+        exportsDir: path.join(dataDir, 'exports'),
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${exported.fileName}"`
+      );
+      res.send(exported.buffer);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   const guardAdminDelete = (req, res, next) =>
     enforceClientAuth ? requireAdmin(req, res, next) : next();

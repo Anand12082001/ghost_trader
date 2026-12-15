@@ -15,5 +15,6 @@ server/dist/
 .netlify/
 .vercel/
 
-# Logs
+# Logs & Runtime Exports
 *.log
+server/data/exports/

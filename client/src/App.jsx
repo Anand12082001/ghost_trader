@@ -1216,6 +1216,9 @@ export default function App() {
           onSelectSymbol={handleSelectSymbol}
           onAskAi={handleAskAiSymbol}
           onSnapshotUpdated={setMomentumSnapshot}
+          scannerData={scannerData}
+          scanner4hData={scanner4hData}
+          onOpenScanner={() => handleTabSelect('scanner')}
         />
       )}
 
