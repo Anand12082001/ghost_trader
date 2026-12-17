@@ -451,6 +451,15 @@ export default function CornerMomentumMonitor({
                 <div className="mt-2 flex items-baseline justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
+                      {isScannerFirstTouch && (
+                        <span className="inline-flex h-5 w-5 shrink-0 overflow-hidden rounded-md border border-emerald-400/70 bg-black/80 shadow-[0_0_10px_rgba(16,185,129,0.45)]">
+                          <img
+                            src="/logos/ghost-trader-candlestick.jpg"
+                            alt="Ghost Trader Today Touch"
+                            className="h-full w-full object-cover"
+                          />
+                        </span>
+                      )}
                       <span className="text-base font-extrabold tracking-tight text-white">
                         {alert.symbol}
                       </span>
@@ -853,6 +862,13 @@ export default function CornerMomentumMonitor({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex h-4 w-4 shrink-0 overflow-hidden rounded border border-emerald-400/70 bg-black/80">
+                              <img
+                                src="/logos/ghost-trader-candlestick.jpg"
+                                alt="Ghost Trader"
+                                className="h-full w-full object-cover"
+                              />
+                            </span>
                             <span className="text-xs font-extrabold text-white">{alert.symbol}</span>
                             <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">
                               {alert.preset === '4h_1h' ? 'Scanner 2 (4H→1H)' : 'Scanner 1 (1H→15m)'}

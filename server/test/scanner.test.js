@@ -851,3 +851,151 @@ test('Second scanner preset (4H -> 1H) evaluates Rule 1=4H, Rule 2=1H, Rule 3=1H
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Scanner 1 & 2 identify touchedToday accurately vs yesterday touches and pin today stocks first', async () => {
+  const istFmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const step15m = 900;
+  const todayStartSec = nowSec - 33 * step15m;
+  const oldStartSec = nowSec - 3 * 86_400 - 33 * step15m;
+
+  const bullToday15m = buildBullishTrendCandles({
+    startSec: todayStartSec,
+    stepSec: step15m,
+    basePrice: 1200,
+    touchLatest: true,
+    liveOffsetPct: 0.4,
+  });
+  // Touched 3 days ago and rebounded well above Supertrend so live quote is NOT touching today
+  const bullYesterday15m = buildBullishTrendCandles({
+    startSec: oldStartSec,
+    stepSec: step15m,
+    basePrice: 1200,
+    touchEarlier: true,
+    touchLatest: false,
+  });
+  const bullYesterdayLatestTouch = buildBullishTrendCandles({
+    startSec: oldStartSec,
+    stepSec: step15m,
+    basePrice: 1200,
+    touchLatest: true,
+    liveOffsetPct: 0.02,
+  });
+
+  const bull1hToday = buildBullishTrendCandles({
+    startSec: nowSec - 33 * 3600,
+    stepSec: 3600,
+    basePrice: 1200,
+    touchLatest: true,
+    liveOffsetPct: 0.4,
+  });
+  const bull1hOld = buildBullishTrendCandles({
+    startSec: nowSec - 3 * 86_400 - 33 * 3600,
+    stepSec: 3600,
+    basePrice: 1200,
+    touchEarlier: true,
+    touchLatest: false,
+  });
+  const bull4h = buildBullishTrendCandles({
+    startSec: nowSec - 33 * 14_400,
+    stepSec: 14_400,
+    basePrice: 1200,
+  });
+
+  const todayDateKey = istFmt.format(new Date(bullToday15m.candles[bullToday15m.candles.length - 1][0] * 1000));
+
+  // Direct unit check: yesterday lastBarTouched with isLiveSessionToday=false (pre-open) must NOT mark touchedToday=true
+  const preOpenOldTouch = evaluateSupertrendTouchRule3({
+    st15Series: bullYesterdayLatestTouch.st,
+    livePrice: bullYesterdayLatestTouch.st.value,
+    tolerancePct: 0.1,
+    dateKey: todayDateKey,
+    isLiveSessionToday: false,
+    nowSec,
+  });
+  assert.equal(preOpenOldTouch.passed, true);
+  assert.equal(preOpenOldTouch.touchingNow, true);
+  assert.equal(preOpenOldTouch.touchedToday, false);
+  assert.equal(preOpenOldTouch.touchCountToday, 0);
+
+  // Direct unit check: live quote touch during active today session sets touchedToday=true immediately
+  const liveOpenTodayTouch = evaluateSupertrendTouchRule3({
+    st15Series: bullYesterdayLatestTouch.st,
+    livePrice: bullYesterdayLatestTouch.st.value,
+    tolerancePct: 0.1,
+    dateKey: todayDateKey,
+    isLiveSessionToday: true,
+    nowSec,
+  });
+  assert.equal(liveOpenTodayTouch.touchedToday, true);
+  assert.equal(liveOpenTodayTouch.touchCountToday, 1);
+  assert.ok(liveOpenTodayTouch.touchedTodayTimeIst.includes('(Live)'));
+
+  const mockFetch = async (url) => {
+    const str = String(url);
+    const is4h = str.includes('interval=4h');
+    const is1h = str.includes('interval=60m') || str.includes('interval=1h');
+    if (str.includes('TODAY_EQ')) {
+      const c = is4h ? bull4h.candles : is1h ? bull1hToday.candles : bullToday15m.candles;
+      const ltp = c[c.length - 1][4];
+      return makeYahooChartResponse(c, ltp);
+    }
+    if (str.includes('OLD_EQ')) {
+      const c = is4h ? bull4h.candles : is1h ? bull1hOld.candles : bullYesterday15m.candles;
+      const ltp = c[c.length - 1][4];
+      return makeYahooChartResponse(c, ltp);
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-scanner-today-'));
+  try {
+    // Verify BOTH Scanner 1 (1h_15m) & Scanner 2 (4h_1h) pin TODAY_EQ before OLD_EQ and clear stale dates
+    for (const preset of ['1h_15m', '4h_1h']) {
+      const file = path.join(tmpDir, `scanner-${preset}.json`);
+      const res = await runNifty50SupertrendScanner({
+        preset,
+        force: true,
+        includeMcx: false,
+        symbols: ['OLD_EQ', 'TODAY_EQ'],
+        fetchImpl: mockFetch,
+        scannerFile: file,
+        isMarketOpenFn: () => true,
+      });
+
+      assert.equal(res.finalMatches.length, 2, `${preset} should return both Rule 3 matches`);
+      assert.equal(res.summary.touchedTodayCount, 1, `${preset} summary.touchedTodayCount`);
+      assert.equal(res.finalMatches[0].symbol, 'TODAY_EQ', `${preset} must sort TODAY_EQ first`);
+      assert.equal(res.finalMatches[0].touchedToday, true);
+      assert.ok(res.finalMatches[0].touchCountToday >= 1);
+      assert.equal(res.finalMatches[1].symbol, 'OLD_EQ');
+      assert.equal(res.finalMatches[1].touchedToday, false);
+      assert.equal(res.finalMatches[1].touchCountToday, 0);
+
+      // Simulate a stale saved snapshot from a previous day when served while market is closed
+      const staleSaved = JSON.parse(await fs.readFile(file, 'utf8'));
+      staleSaved.dateKey = '2020-01-01';
+      await fs.writeFile(file, JSON.stringify(staleSaved), 'utf8');
+
+      const closedRes = await runNifty50SupertrendScanner({
+        preset,
+        force: false,
+        includeMcx: false,
+        symbols: ['OLD_EQ', 'TODAY_EQ'],
+        fetchImpl: mockFetch,
+        scannerFile: file,
+        isMarketOpenFn: () => false,
+      });
+      const oldFromClosed = closedRes.finalMatches.find((m) => m.symbol === 'OLD_EQ');
+      assert.equal(oldFromClosed.touchedToday, false);
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api.js';
 import { formatINR, formatNumber, formatPct } from '../utils/formatters.js';
-import { useOnNseRegularOpen } from '../utils/marketHours.js';
+import { getNseMarketState, useOnNseRegularOpen } from '../utils/marketHours.js';
 import SmcIndicatorStrip from './SmcIndicatorStrip.jsx';
 
 const DEFAULT_PARAMS = {
@@ -65,6 +65,44 @@ function getRefreshSeconds(data) {
 function formatStLevel(value) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
   return formatINR(value);
+}
+
+function GhostTraderTouchLogo({ size = 'md', pulse = false, title = 'Touched Today (IST)' }) {
+  const dimCls =
+    size === 'lg'
+      ? 'h-9 w-9 rounded-xl'
+      : size === 'sm'
+      ? 'h-4 w-4 rounded-[5px]'
+      : size === 'xs'
+      ? 'h-3.5 w-3.5 rounded-[4px]'
+      : 'h-7 w-7 rounded-lg';
+
+  return (
+    <span
+      title={title}
+      className={`relative inline-flex shrink-0 overflow-hidden border border-emerald-400/70 bg-black/80 shadow-[0_0_16px_rgba(16,185,129,0.5)] ${dimCls}`}
+    >
+      <img
+        src="/logos/ghost-trader-candlestick.jpg"
+        alt="Ghost Trader Today Touch"
+        className="h-full w-full object-cover"
+      />
+      {pulse && (
+        <span className="pointer-events-none absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+      )}
+    </span>
+  );
+}
+
+function isItemTouchedToday(item, payloadDateKey, currentIstDateKey) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.touchedToday && (item.touchedTodayDateKey || payloadDateKey) === currentIstDateKey) {
+    return true;
+  }
+  if (item.lastTouch?.candleDateKey && item.lastTouch.candleDateKey === currentIstDateKey) {
+    return true;
+  }
+  return false;
 }
 
 function playScannerEntryChime() {
@@ -127,13 +165,14 @@ export default function ScannerPage({
   const [countdownSec, setCountdownSec] = useState(AUTO_SCAN_OPEN_SEC);
 
   const [stageView, setStageView] = useState('final'); // 'final' | 'rule2' | 'rule1'
-  const [touchMode, setTouchMode] = useState('since_flip'); // 'since_flip' | 'touching_now'
+  const [touchMode, setTouchMode] = useState('since_flip'); // 'since_flip' | 'today' | 'touching_now'
   const [marketFilter, setMarketFilter] = useState('ALL'); // 'ALL' | 'NSE' | 'MCX'
   const [signalFilter, setSignalFilter] = useState('ALL'); // 'ALL' | 'BUY' | 'SELL'
-  const [sortBy, setSortBy] = useState('live_touch'); // 'live_touch' | 'most_prior' | 'fresh_touch'
+  const [sortBy, setSortBy] = useState('today_first'); // 'today_first' | 'live_touch' | 'most_prior' | 'fresh_touch'
   const [searchQuery, setSearchQuery] = useState('');
+  const [highlightedSymbol, setHighlightedSymbol] = useState('');
 
-  const inFlightPresetRef = useRef('');
+  const inFlightPresetsRef = useRef(new Set());
   const dataByPresetRef = useRef({ '1h_15m': null, '4h_1h': null });
   const activePresetRef = useRef('1h_15m');
   activePresetRef.current = activePreset;
@@ -143,8 +182,8 @@ export default function ScannerPage({
   const runScan = useCallback(
     async ({ force = false, params = appliedParams, silent = false, preset = activePresetRef.current } = {}) => {
       const targetPreset = preset === '4h_1h' ? '4h_1h' : '1h_15m';
-      if (inFlightPresetRef.current === targetPreset) return;
-      inFlightPresetRef.current = targetPreset;
+      if (inFlightPresetsRef.current.has(targetPreset)) return;
+      inFlightPresetsRef.current.add(targetPreset);
       if (!silent && !dataByPresetRef.current[targetPreset]) {
         setLoading(true);
       } else {
@@ -208,19 +247,20 @@ export default function ScannerPage({
       } catch (err) {
         setErrorMsg(err?.message || 'Unable to run NIFTY 50 & MCX Supertrend scanner.');
       } finally {
-        if (inFlightPresetRef.current === targetPreset) {
-          inFlightPresetRef.current = '';
+        inFlightPresetsRef.current.delete(targetPreset);
+        if (targetPreset === activePresetRef.current || inFlightPresetsRef.current.size === 0) {
+          setLoading(false);
+          setRefreshing(false);
         }
-        setLoading(false);
-        setRefreshing(false);
       }
     },
     [appliedParams, onScanUpdated, soundEnabled]
   );
 
-  // Run automatically as soon as Scanner page opens (and when switching presets for first time)
+  // Run automatically as soon as Scanner page opens (preload both Scanner 1 and Scanner 2)
   useEffect(() => {
     runScan({ force: false, params: appliedParams, preset: '1h_15m' });
+    runScan({ force: false, params: appliedParams, silent: true, preset: '4h_1h' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -277,16 +317,26 @@ export default function ScannerPage({
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       const curPreset = activePresetRef.current;
-      if (inFlightPresetRef.current === curPreset) return;
+      if (inFlightPresetsRef.current.has(curPreset)) return;
       setCountdownSec((prev) => {
         if (prev <= 1) {
           const currentData = dataByPresetRef.current[curPreset];
+          const otherPreset = curPreset === '4h_1h' ? '1h_15m' : '4h_1h';
+          const otherData = dataByPresetRef.current[otherPreset];
           runScan({
             force: Boolean(currentData?.marketOpen),
             params: appliedParams,
             silent: true,
             preset: curPreset,
           });
+          if (!inFlightPresetsRef.current.has(otherPreset)) {
+            runScan({
+              force: Boolean(otherData?.marketOpen || currentData?.marketOpen),
+              params: appliedParams,
+              silent: true,
+              preset: otherPreset,
+            });
+          }
           return getRefreshSeconds(currentData);
         }
         return prev - 1;
@@ -329,6 +379,7 @@ export default function ScannerPage({
   const summary = data?.summary || {};
   const activeParams = data?.params || appliedParams;
   const formattedTolPct = Number(activeParams?.tolerancePct ?? DEFAULT_PARAMS.tolerancePct).toFixed(2);
+  const currentIstDateKey = getNseMarketState().dateKey;
 
   const stageItems = useMemo(() => {
     if (!data) return [];
@@ -341,6 +392,13 @@ export default function ScannerPage({
     const q = searchQuery.trim().toUpperCase();
     const list = stageItems.filter((item) => {
       if (stageView === 'final' && touchMode === 'touching_now' && !item.touchingNow) {
+        return false;
+      }
+      if (
+        stageView === 'final' &&
+        touchMode === 'today' &&
+        !isItemTouchedToday(item, data?.dateKey, currentIstDateKey)
+      ) {
         return false;
       }
       if (marketFilter !== 'ALL' && (item.exchange || 'NSE') !== marketFilter) {
@@ -358,6 +416,20 @@ export default function ScannerPage({
       return true;
     });
 
+    if (sortBy === 'today_first') {
+      return [...list].sort((a, b) => {
+        const aToday = isItemTouchedToday(a, data?.dateKey, currentIstDateKey);
+        const bToday = isItemTouchedToday(b, data?.dateKey, currentIstDateKey);
+        if (aToday !== bToday) return aToday ? -1 : 1;
+        if (aToday && bToday) {
+          if (Boolean(a.touchingNow) !== Boolean(b.touchingNow)) return a.touchingNow ? -1 : 1;
+          const timeDiff = (b.touchedTodayTimeSec ?? 0) - (a.touchedTodayTimeSec ?? 0);
+          if (timeDiff !== 0) return timeDiff;
+        }
+        if (Boolean(a.touchingNow) !== Boolean(b.touchingNow)) return a.touchingNow ? -1 : 1;
+        return Math.abs(a.liveDistancePct ?? 999) - Math.abs(b.liveDistancePct ?? 999);
+      });
+    }
     if (sortBy === 'most_prior') {
       return [...list].sort(
         (a, b) =>
@@ -375,7 +447,7 @@ export default function ScannerPage({
       );
     }
     return list;
-  }, [stageItems, stageView, touchMode, marketFilter, signalFilter, sortBy, searchQuery]);
+  }, [stageItems, stageView, touchMode, marketFilter, signalFilter, sortBy, searchQuery, data?.dateKey, currentIstDateKey]);
 
   const notificationBatch = useMemo(() => {
     const raw = Array.isArray(data?.notificationBatch) ? data.notificationBatch : [];
@@ -394,11 +466,48 @@ export default function ScannerPage({
 
   const finalCounts = useMemo(() => {
     const finals = data?.finalMatches || [];
+    const todayMatches = finals
+      .filter((x) => isItemTouchedToday(x, data?.dateKey, currentIstDateKey))
+      .sort((a, b) => (b.touchedTodayTimeSec ?? 0) - (a.touchedTodayTimeSec ?? 0));
     return {
       sinceFlip: finals.length,
       touchingNow: finals.filter((x) => x.touchingNow).length,
+      touchedToday: todayMatches.length,
+      todayMatches,
     };
-  }, [data]);
+  }, [data, currentIstDateKey]);
+
+  const todayTouchedSymbolSet = useMemo(
+    () => new Set(finalCounts.todayMatches.map((x) => `${x.exchange || 'NSE'}:${x.symbol}`)),
+    [finalCounts.todayMatches]
+  );
+
+  const jumpToTodayStock = (item) => {
+    const sym = typeof item === 'string' ? item : item?.symbol;
+    if (!sym) return;
+    setStageView('final');
+    if (touchMode === 'touching_now') {
+      setTouchMode('today');
+    }
+    if (marketFilter !== 'ALL' && item?.exchange && (item.exchange || 'NSE') !== marketFilter) {
+      setMarketFilter('ALL');
+    }
+    if (signalFilter !== 'ALL' && item?.signal && item.signal !== signalFilter) {
+      setSignalFilter('ALL');
+    }
+    if (searchQuery.trim() && !sym.toUpperCase().includes(searchQuery.trim().toUpperCase())) {
+      setSearchQuery('');
+    }
+    setHighlightedSymbol(sym);
+    window.setTimeout(() => {
+      document
+        .getElementById(`scanner-card-${activePreset}-${sym}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    window.setTimeout(() => {
+      setHighlightedSymbol((prev) => (prev === sym ? '' : prev));
+    }, 3500);
+  };
 
   const handleSelectStage = (nextStage) => {
     setStageView(nextStage);
@@ -465,7 +574,13 @@ export default function ScannerPage({
               <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/75 p-1">
                 {SCANNER_TABS.map((tab) => {
                   const isActive = activePreset === tab.id;
-                  const tabFinalCount = dataByPreset[tab.id]?.summary?.finalCount;
+                  const tabPayload = dataByPreset[tab.id];
+                  const tabFinalCount = tabPayload?.summary?.finalCount;
+                  const tabTodayCount = Array.isArray(tabPayload?.finalMatches)
+                    ? tabPayload.finalMatches.filter((x) =>
+                        isItemTouchedToday(x, tabPayload?.dateKey, currentIstDateKey)
+                      ).length
+                    : 0;
                   return (
                     <button
                       key={tab.id}
@@ -484,6 +599,15 @@ export default function ScannerPage({
                       {Number.isFinite(Number(tabFinalCount)) && (
                         <span className="rounded-md bg-black/40 px-1.5 py-0.5 text-[10px] text-white tabular-nums">
                           {tabFinalCount}
+                        </span>
+                      )}
+                      {tabTodayCount > 0 && (
+                        <span
+                          title={`${tabTodayCount} stocks touched S/R today in ${tab.label}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-400/55 bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-black text-emerald-100 tabular-nums"
+                        >
+                          <GhostTraderTouchLogo size="xs" />
+                          <span>{tabTodayCount}</span>
                         </span>
                       )}
                     </button>
@@ -819,8 +943,14 @@ export default function ScannerPage({
             <span>Rule 3 · Final Matches</span>
             <Target className="h-4 w-4 text-emerald-300" />
           </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
             <span className="text-2xl font-black text-white">{summary.finalCount ?? 0}</span>
+            {finalCounts.touchedToday > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/55 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black text-emerald-100">
+                <GhostTraderTouchLogo size="xs" />
+                {finalCounts.touchedToday} today
+              </span>
+            )}
             <span className="text-[11px] font-bold text-cyan-200">
               ({summary.touchingNowCount ?? 0} touching now)
             </span>
@@ -836,8 +966,8 @@ export default function ScannerPage({
       {/* Filter & Touch-Mode Toolbar */}
       <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 p-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Rule 3 Mode Toggle: Touching Now vs Touched Since Flip */}
-          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/70 p-0.5">
+          {/* Rule 3 Mode Toggle: Touched Since Flip vs Today Touching (Logo) vs Touching Now */}
+          <div className="inline-flex flex-wrap rounded-xl border border-white/15 bg-slate-950/70 p-0.5">
             <button
               type="button"
               onClick={() => {
@@ -851,6 +981,21 @@ export default function ScannerPage({
               }`}
             >
               Touched Since Flip ({finalCounts.sinceFlip})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStageView('final');
+                setTouchMode('today');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                stageView === 'final' && touchMode === 'today'
+                  ? 'border border-emerald-400/50 bg-emerald-500/30 text-emerald-50 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
+                  : 'text-emerald-200/85 hover:bg-emerald-500/15 hover:text-white'
+              }`}
+            >
+              <GhostTraderTouchLogo size="sm" pulse={finalCounts.touchedToday > 0} />
+              <span>Today Touching ({finalCounts.touchedToday})</span>
             </button>
             <button
               type="button"
@@ -923,6 +1068,7 @@ export default function ScannerPage({
             onChange={(e) => setSortBy(e.target.value)}
             className="rounded-xl border border-white/15 bg-slate-950/70 px-2.5 py-1.5 text-xs font-semibold text-slate-200 focus:border-cyan-400 focus:outline-none"
           >
+            <option value="today_first">Sort: Today Touch Logo First</option>
             <option value="live_touch">Sort: Closest / Live</option>
             <option value="most_prior">Sort: Most Touched Before</option>
             <option value="fresh_touch">Sort: Fresh 1st Touch</option>
@@ -941,15 +1087,91 @@ export default function ScannerPage({
             Showing <strong className="text-white">{filteredItems.length}</strong> in{' '}
             <strong className="text-cyan-200">
               {stageView === 'final'
-                ? touchMode === 'touching_now'
+                ? touchMode === 'today'
+                  ? 'Final (Today Touching)'
+                  : touchMode === 'touching_now'
                   ? 'Final (Touching Now)'
                   : 'Final (Touched Since Flip)'
                 : stageView === 'rule2'
-                ? 'Rule 2 (1H + 15m)'
-                : 'Rule 1 (1H Only)'}
+                ? `Rule 2 (${rule1TfLabel} + ${rule2TfLabel})`
+                : `Rule 1 (${rule1TfLabel} Only)`}
             </strong>
           </span>
         </div>
+      </div>
+
+      {/* Today Touching Quick Spotlight Strip (with Ghost Trader Logo) */}
+      <div
+        className={`glass-panel rounded-2xl border px-3.5 py-3 text-xs transition ${
+          finalCounts.touchedToday > 0
+            ? 'border-emerald-400/55 bg-gradient-to-r from-emerald-500/[0.12] via-cyan-500/[0.08] to-slate-950/70 shadow-[0_0_24px_-6px_rgba(16,185,129,0.45)]'
+            : 'border-white/10 bg-slate-950/45'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <GhostTraderTouchLogo size="md" pulse={finalCounts.touchedToday > 0} />
+            <div>
+              <div className="flex flex-wrap items-center gap-2 font-extrabold text-white">
+                <span>
+                  Today&apos;s Touching Stocks · {activeTabMeta.label} ({finalCounts.touchedToday})
+                </span>
+                <span className="rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black text-emerald-100">
+                  {currentIstDateKey} IST
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                {finalCounts.touchedToday > 0
+                  ? 'Every stock that touched Rule 3 Support/Resistance today is tagged with the Ghost Trader logo and pinned first.'
+                  : 'Waiting for today’s first Rule 3 S/R touches — arriving stocks will automatically display the Ghost Trader logo and jump to the top.'}
+              </p>
+            </div>
+          </div>
+
+          {finalCounts.touchedToday > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setStageView('final');
+                setTouchMode((m) => (m === 'today' ? 'since_flip' : 'today'));
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-extrabold text-emerald-100 hover:bg-emerald-500/30"
+            >
+              <GhostTraderTouchLogo size="xs" />
+              {touchMode === 'today' ? 'Show All Flip Matches' : `Focus Only Today (${finalCounts.touchedToday})`}
+            </button>
+          )}
+        </div>
+
+        {finalCounts.todayMatches.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {finalCounts.todayMatches.map((m) => {
+              const isBuy = m.signal === 'BUY';
+              return (
+                <button
+                  key={`today-chip-${m.exchange || 'NSE'}-${m.symbol}`}
+                  type="button"
+                  onClick={() => jumpToTodayStock(m)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-extrabold transition hover:scale-[1.02] ${
+                    isBuy
+                      ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                      : 'border-rose-400/55 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
+                  }`}
+                >
+                  <GhostTraderTouchLogo size="sm" pulse={Boolean(m.touchingNow)} />
+                  <span>{m.symbol}</span>
+                  {m.exchange === 'MCX' && (
+                    <span className="rounded bg-amber-500/25 px-1 text-[9px] text-amber-200">MCX</span>
+                  )}
+                  <span className="text-[10px] opacity-90">{m.signal}</span>
+                  <span className="text-[10px] text-cyan-200">
+                    {(m.touchedTodayTimeIst || m.lastTouch?.timeIst || 'Today').replace(/^.*,\s*/, '').replace(' IST', '')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Live Entering Notification Batch Panel */}
@@ -1044,6 +1266,9 @@ export default function ScannerPage({
                           <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-300">
                             B#{entry.batchNumber || 1}
                           </span>
+                          {(entry.touchedToday || todayTouchedSymbolSet.has(`${entry.exchange || 'NSE'}:${entry.symbol}`)) && (
+                            <GhostTraderTouchLogo size="sm" pulse />
+                          )}
                           <span className="font-extrabold text-white">{entry.symbol}</span>
                           {isMcx && (
                             <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
@@ -1147,9 +1372,14 @@ export default function ScannerPage({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-white">
-                        {mon.symbol}
-                        {mon.exchange === 'MCX' ? ' (MCX)' : ''} · {mon.signal}
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-white">
+                        {todayTouchedSymbolSet.has(`${mon.exchange || 'NSE'}:${mon.symbol}`) && (
+                          <GhostTraderTouchLogo size="sm" />
+                        )}
+                        <span>
+                          {mon.symbol}
+                          {mon.exchange === 'MCX' ? ' (MCX)' : ''} · {mon.signal}
+                        </span>
                       </span>
                       <span
                         className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
@@ -1208,20 +1438,24 @@ export default function ScannerPage({
           <Target className="mx-auto h-9 w-9 text-cyan-300/70" />
           <h3 className="mt-2.5 text-sm font-extrabold text-white">
             {stageView === 'final'
-              ? touchMode === 'touching_now'
+              ? touchMode === 'today'
+                ? `No NIFTY 50 / MCX stock has touched ${rule2TfLabel} Supertrend S/R today (${currentIstDateKey}) yet`
+                : touchMode === 'touching_now'
                 ? `No NIFTY 50 / MCX item is actively touching ${rule2TfLabel} Supertrend Support/Resistance right now`
                 : `No NIFTY 50 / MCX item passed all 3 (${rule1TfLabel} → ${rule2TfLabel}) Supertrend touch rules yet`
               : `No stocks matched this ${stageView.toUpperCase()} filter`}
           </h3>
           <p className="mx-auto mt-1.5 max-w-xl text-xs text-slate-400">
-            {stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0
+            {stageView === 'final' && touchMode === 'today' && finalCounts.sinceFlip > 0
+              ? `${finalCounts.sinceFlip} instruments touched in prior sessions since their flip. Arriving today-touch stocks will display the Ghost Trader logo automatically, or switch back to "Touched Since Flip".`
+              : stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0
               ? `${finalCounts.sinceFlip} instruments already touched ${rule2TfLabel} Supertrend S/R earlier in this trend. Switch to "Touched Since Flip" above to review them.`
               : (summary.rule2Count ?? 0) > 0 && stageView === 'final'
               ? `${summary.rule2Count} instruments satisfy Rule 1 (${rule1TfLabel}) + Rule 2 (${rule2TfLabel} alignment) and are waiting for a ±${formattedTolPct}% pullback to ${rule2TfLabel} Supertrend. Click "Rule 2 · ${rule1TfLabel} + ${rule2TfLabel} Match" above to view them or adjust Tolerance %.`
               : 'Live scanner automatically re-evaluates all NIFTY 50 stocks & MCX commodities on each cycle.'}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            {stageView === 'final' && touchMode === 'touching_now' && finalCounts.sinceFlip > 0 && (
+            {stageView === 'final' && (touchMode === 'touching_now' || touchMode === 'today') && finalCounts.sinceFlip > 0 && (
               <button
                 type="button"
                 onClick={() => setTouchMode('since_flip')}
@@ -1249,12 +1483,19 @@ export default function ScannerPage({
             const isBuy = item.signal === 'BUY';
             const dayChangeNum = Number(item.dayChangePct);
             const changePositive = Number.isFinite(dayChangeNum) && dayChangeNum >= 0;
+            const touchedToday = isItemTouchedToday(item, data?.dateKey, currentIstDateKey);
+            const isHighlighted = highlightedSymbol && highlightedSymbol === item.symbol;
 
             return (
               <article
                 key={`${stageView}-${item.symbol}`}
+                id={`scanner-card-${activePreset}-${item.symbol}`}
                 className={`glass-panel rounded-2xl border p-4 transition ${
-                  isBuy
+                  isHighlighted
+                    ? 'border-amber-300 bg-emerald-500/[0.14] ring-2 ring-amber-300/75 shadow-[0_0_32px_rgba(251,191,36,0.5)]'
+                    : touchedToday
+                    ? 'border-emerald-400/75 bg-gradient-to-br from-emerald-500/[0.10] via-slate-950/75 to-cyan-500/[0.08] ring-1 ring-cyan-400/40 shadow-[0_0_26px_-6px_rgba(16,185,129,0.45)] hover:border-emerald-300'
+                    : isBuy
                     ? 'border-emerald-400/30 hover:border-emerald-400/60'
                     : 'border-rose-400/30 hover:border-rose-400/60'
                 }`}
@@ -1263,9 +1504,23 @@ export default function ScannerPage({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {touchedToday && (
+                        <GhostTraderTouchLogo
+                          size="md"
+                          pulse={Boolean(item.touchingNow)}
+                          title={`Touched Today (${item.touchedTodayTimeIst || currentIstDateKey})`}
+                        />
+                      )}
                       <h3 className="text-base font-black tracking-tight text-white">
                         {item.symbol}
                       </h3>
+                      {touchedToday && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/65 bg-emerald-500/25 px-2 py-0.5 text-[10px] font-black text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.35)]">
+                          <GhostTraderTouchLogo size="xs" />
+                          TODAY TOUCH
+                          {(item.touchCountToday ?? 0) > 1 ? ` (${item.touchCountToday}x)` : ''}
+                        </span>
+                      )}
                       {item.exchange === 'MCX' && (
                         <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2 py-0.5 text-[10px] font-extrabold text-amber-200">
                           MCX
@@ -1475,8 +1730,13 @@ export default function ScannerPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {item.lastTouch ? (
                       <div className="text-slate-300">
-                        <span className="font-bold text-emerald-300">Last Touch:</span>{' '}
-                        {item.lastTouch.timeIst || '—'} @ {formatStLevel(item.lastTouch.touchPrice, item)} vs ST{' '}
+                        <span className="font-bold text-emerald-300">
+                          {touchedToday ? 'Touched Today:' : 'Last Touch:'}
+                        </span>{' '}
+                        {touchedToday && item.touchedTodayTimeIst
+                          ? item.touchedTodayTimeIst
+                          : item.lastTouch.timeIst || '—'}{' '}
+                        @ {formatStLevel(item.lastTouch.touchPrice, item)} vs ST{' '}
                         {formatStLevel(item.lastTouch.supertrendAtTouch, item)}{' '}
                         <span className="text-slate-400">
                           ({formatNumber(item.lastTouch.distancePct, 2)}% gap)

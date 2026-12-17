@@ -4,6 +4,7 @@ import { getNiftyStockSector } from '../config/niftySectorMap.js';
 import { NIFTY_50_UNIVERSE } from '../config/niftyUniverse.js';
 import { fetchHistoricalCandles, fetchQuote } from './growwClient.js';
 import { createNonDropTick, getIstClock, isNseMarketOpen } from './historyService.js';
+import { isNseRegularSessionOpen } from './marketOpenScheduler.js';
 import { fetchGrowwCommoditySsrQuote, getMcxMarketHoursStatus } from './mcxCommodityService.js';
 import { docKeyFromFile, mongoStore } from './mongoStore.js';
 import {
@@ -398,6 +399,54 @@ function formatIstSec(epochSec) {
   return `${IST_DT_FMT.format(new Date(sec * 1000))} IST`;
 }
 
+function getIstDateKeyFromSec(epochSec) {
+  const sec = Number(epochSec || 0);
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  return IST_DATE_FMT.format(new Date(sec * 1000));
+}
+
+/**
+ * Ensures cached/saved scanner payloads do not show stale `touchedToday` flags
+ * when served on a subsequent trading day before a fresh live scan finishes.
+ */
+function normalizeSnapshotTodayTouches(doc, currentDateKey) {
+  if (!doc || !currentDateKey) return doc;
+  const isSameDay = doc.dateKey === currentDateKey;
+  const normalizeItem = (item) => {
+    if (!item || typeof item !== 'object') return item;
+    if (isSameDay && typeof item.touchedToday === 'boolean') {
+      return item;
+    }
+    const lastTouchDateKey =
+      item.lastTouch?.candleDateKey ||
+      (item.lastTouch?.candleTimeSec ? getIstDateKeyFromSec(item.lastTouch.candleTimeSec) : '');
+    const inferredToday = Boolean(lastTouchDateKey && lastTouchDateKey === currentDateKey);
+    return {
+      ...item,
+      touchedToday: inferredToday,
+      touchedTodayDateKey: currentDateKey,
+      touchCountToday: inferredToday ? Math.max(1, Number(item.touchCountToday || 1)) : 0,
+      touchedTodayTimeIst: inferredToday ? item.touchedTodayTimeIst || item.lastTouch?.timeIst || null : null,
+      touchedTodayTimeSec: inferredToday ? item.touchedTodayTimeSec || item.lastTouch?.candleTimeSec || 0 : 0,
+      todayTouches: inferredToday && Array.isArray(item.todayTouches) ? item.todayTouches : [],
+    };
+  };
+
+  const finalMatches = Array.isArray(doc.finalMatches) ? doc.finalMatches.map(normalizeItem) : [];
+  const rule2Matches = Array.isArray(doc.rule2Matches) ? doc.rule2Matches.map(normalizeItem) : [];
+  const rule1Matches = Array.isArray(doc.rule1Matches) ? doc.rule1Matches.map(normalizeItem) : [];
+  return {
+    ...doc,
+    finalMatches,
+    rule2Matches,
+    rule1Matches,
+    summary: {
+      ...(doc.summary || {}),
+      touchedTodayCount: finalMatches.filter((x) => x.touchedToday).length,
+    },
+  };
+}
+
 function formatGrowwTimestamp(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
     date.getDate()
@@ -665,12 +714,24 @@ export function evaluateSupertrendTouchRule3({
   st15Series,
   livePrice = null,
   tolerancePct = 0.1,
+  dateKey = null,
+  isLiveSessionToday = null,
+  nowSec = null,
 }) {
+  const targetDateKey = dateKey || getIstClock().dateKey;
   if (!st15Series?.series?.length || st15Series.value == null) {
     return {
       passed: false,
       touchingNow: false,
       touchedSinceFlip: false,
+      touchedToday: false,
+      touchedTodayDateKey: targetDateKey,
+      touchCountToday: 0,
+      touchedTodayTimeIst: null,
+      touchedTodayTimeSec: 0,
+      todayTouches: [],
+      isFirstTouchAfterSignal: false,
+      lastTouchBarAge: null,
       exactTouch: false,
       touchCount: 0,
       priorTouchCount: 0,
@@ -691,12 +752,16 @@ export function evaluateSupertrendTouchRule3({
   const flipIdx = st15Series.flipIndex;
   const flipStartLevel = round2(series[flipIdx]?.supertrend ?? activeSt);
   const cmp = Number(livePrice) > 0 ? Number(livePrice) : Number(lastBar.close);
+  const lastBarDateKey = getIstDateKeyFromSec(lastBar?.time);
+  const liveTodayAllowed =
+    typeof isLiveSessionToday === 'boolean' ? isLiveSessionToday : lastBarDateKey === targetDateKey;
 
   const touchEvents = [];
   for (let i = flipIdx + 1; i <= lastIdx; i += 1) {
     const row = series[i];
     const st = Number(row?.supertrend);
     if (!Number.isFinite(st) || st <= 0) continue;
+    const candleDateKey = getIstDateKeyFromSec(row.time);
 
     if (isBuy) {
       const exactTouch = row.low <= st;
@@ -706,6 +771,7 @@ export function evaluateSupertrendTouchRule3({
         touchEvents.push({
           barIndex: i,
           candleTimeSec: row.time,
+          candleDateKey,
           timeIst: formatIstSec(row.time),
           touchPrice: round2(row.low),
           supertrendAtTouch: round2(st),
@@ -722,6 +788,7 @@ export function evaluateSupertrendTouchRule3({
         touchEvents.push({
           barIndex: i,
           candleTimeSec: row.time,
+          candleDateKey,
           timeIst: formatIstSec(row.time),
           touchPrice: round2(row.high),
           supertrendAtTouch: round2(st),
@@ -742,14 +809,17 @@ export function evaluateSupertrendTouchRule3({
       : cmp <= activeSt * (1 + 0.0005) && cmp >= activeSt * (1 - tolFrac));
 
   const touchingNow = Boolean(lastBarTouched || liveTouchNearLine);
+  const effectiveLiveSec = Number(nowSec) > 0 && liveTodayAllowed ? Number(nowSec) : Number(lastBar?.time || 0);
+  const liveTouchTimeIst = `${formatIstSec(effectiveLiveSec)} (Live)`;
   if (liveTouchNearLine && !lastBarTouched) {
     const liveDist = isBuy
       ? round2(((cmp - activeSt) / activeSt) * 100)
       : round2(((activeSt - cmp) / activeSt) * 100);
     touchEvents.push({
       barIndex: lastIdx,
-      candleTimeSec: lastBar.time,
-      timeIst: `${formatIstSec(lastBar.time)} (Live)`,
+      candleTimeSec: effectiveLiveSec,
+      candleDateKey: liveTodayAllowed ? targetDateKey : lastBarDateKey,
+      timeIst: liveTouchTimeIst,
       touchPrice: round2(cmp),
       supertrendAtTouch: activeSt,
       distancePct: liveDist,
@@ -758,6 +828,45 @@ export function evaluateSupertrendTouchRule3({
       liveQuoteTouch: true,
     });
   }
+
+  const todayBarTouchEvents = touchEvents.filter((ev) => ev.candleDateKey === targetDateKey);
+  const liveTouchTodayBeyondBar = Boolean(
+    liveTouchNearLine && liveTodayAllowed && !todayBarTouchEvents.some((ev) => ev.isLatestBar)
+  );
+  const touchedToday = Boolean(todayBarTouchEvents.length > 0 || (liveTouchNearLine && liveTodayAllowed));
+  const touchCountToday = todayBarTouchEvents.length + (liveTouchTodayBeyondBar ? 1 : 0);
+  const lastTodayBarEv =
+    todayBarTouchEvents.length > 0 ? todayBarTouchEvents[todayBarTouchEvents.length - 1] : null;
+  const touchedTodayTimeSec = liveTouchTodayBeyondBar
+    ? effectiveLiveSec
+    : Number(lastTodayBarEv?.candleTimeSec || 0);
+  const touchedTodayTimeIst = liveTouchTodayBeyondBar
+    ? liveTouchTimeIst
+    : lastTodayBarEv?.timeIst || null;
+  const todayTouches = [
+    ...todayBarTouchEvents.map((ev) => ({
+      timeIst: ev.timeIst,
+      touchPrice: ev.touchPrice,
+      supertrendAtTouch: ev.supertrendAtTouch,
+      distancePct: ev.distancePct,
+      exactTouch: ev.exactTouch,
+      liveQuoteTouch: Boolean(ev.liveQuoteTouch),
+    })),
+    ...(liveTouchTodayBeyondBar
+      ? [
+          {
+            timeIst: liveTouchTimeIst,
+            touchPrice: round2(cmp),
+            supertrendAtTouch: activeSt,
+            distancePct: round2(
+              isBuy ? ((cmp - activeSt) / activeSt) * 100 : ((activeSt - cmp) / activeSt) * 100
+            ),
+            exactTouch: isBuy ? cmp <= activeSt : cmp >= activeSt,
+            liveQuoteTouch: true,
+          },
+        ]
+      : []),
+  ].slice(-5);
 
   const touchedSinceFlip = touchEvents.length > 0;
   const lastTouch = touchEvents.length > 0 ? touchEvents[touchEvents.length - 1] : null;
@@ -784,6 +893,12 @@ export function evaluateSupertrendTouchRule3({
     passed: touchedSinceFlip,
     touchingNow,
     touchedSinceFlip,
+    touchedToday,
+    touchedTodayDateKey: targetDateKey,
+    touchCountToday,
+    touchedTodayTimeIst,
+    touchedTodayTimeSec,
+    todayTouches,
     isFirstTouchAfterSignal,
     lastTouchBarAge,
     exactTouch,
@@ -1024,6 +1139,10 @@ export function updateScannerEntryLedger({
         supertrend15m: item.supertrend15m,
         touchingNow: Boolean(item.touchingNow),
         touchedSinceFlip: Boolean(item.touchedSinceFlip),
+        touchedToday: Boolean(item.touchedToday),
+        touchedTodayDateKey: item.touchedTodayDateKey || dateKey,
+        touchCountToday: item.touchCountToday ?? 0,
+        touchedTodayTimeIst: item.touchedTodayTimeIst || null,
         priorTouchCount: item.priorTouchCount ?? 0,
         touchCount: item.touchCount ?? 0,
         liveDistancePct: item.liveDistancePct ?? null,
@@ -1211,8 +1330,9 @@ export async function runNifty50SupertrendScanner({
     cachedEntry.key === cacheKey &&
     (!marketOpen || Date.now() - cachedEntry.timestamp < SCANNER_CACHE_TTL_MS)
   ) {
+    const normalizedCached = normalizeSnapshotTodayTouches(cachedEntry.payload, getIstClock().dateKey);
     return {
-      ...cachedEntry.payload,
+      ...normalizedCached,
       cached: true,
       newEntriesCount: 0,
       newEntries: [],
@@ -1251,8 +1371,9 @@ export async function runNifty50SupertrendScanner({
     (!symbols || resolvedScannerFile !== presetCfg.defaultFile) &&
     isSavedSnapshotValid
   ) {
+    const normalizedSaved = normalizeSnapshotTodayTouches(prevDoc, getIstClock().dateKey);
     return {
-      ...prevDoc,
+      ...normalizedSaved,
       marketOpen: false,
       marketClosed: true,
       nseMarketOpen,
@@ -1265,7 +1386,9 @@ export async function runNifty50SupertrendScanner({
 
   const startedAtMs = Date.now();
   const now = new Date();
+  const nowSec = Math.floor(now.getTime() / 1000);
   const clock = getIstClock(now);
+  const nseRegularSessionToday = isNseRegularSessionOpen(now);
   const { rule1Interval, rule1Label, rule2Interval, rule2Label } = presetCfg;
 
   // Stage 1: Scan all NIFTY 50 stocks & MCX commodities on Rule 1 timeframe (1H or 4H)
@@ -1465,10 +1588,15 @@ export async function runNifty50SupertrendScanner({
     }
 
     // Stage 3: Check Rule 2 Supertrend Support/Resistance touch after entering BUY/SELL
+    const isLiveInstrumentSessionToday =
+      itemRule1.exchange === 'MCX' ? mcxMarketOpen : nseRegularSessionToday;
     const touch = evaluateSupertrendTouchRule3({
       st15Series: stRule2,
       livePrice: evalPrice2,
       tolerancePct: safeTolerancePct,
+      dateKey: clock.dateKey,
+      isLiveSessionToday: isLiveInstrumentSessionToday,
+      nowSec,
     });
 
     return {
@@ -1491,6 +1619,12 @@ export async function runNifty50SupertrendScanner({
       rule3Passed: touch.passed,
       touchingNow: touch.touchingNow,
       touchedSinceFlip: touch.touchedSinceFlip,
+      touchedToday: touch.touchedToday,
+      touchedTodayDateKey: touch.touchedTodayDateKey,
+      touchCountToday: touch.touchCountToday,
+      touchedTodayTimeIst: touch.touchedTodayTimeIst,
+      touchedTodayTimeSec: touch.touchedTodayTimeSec,
+      todayTouches: touch.todayTouches,
       isFirstTouchAfterSignal: touch.isFirstTouchAfterSignal,
       lastTouchBarAge: touch.lastTouchBarAge,
       exactTouch: touch.exactTouch,
@@ -1573,7 +1707,12 @@ export async function runNifty50SupertrendScanner({
   }
 
   finalMatches.sort((a, b) => {
+    if (Boolean(a.touchedToday) !== Boolean(b.touchedToday)) return a.touchedToday ? -1 : 1;
     if (a.touchingNow !== b.touchingNow) return a.touchingNow ? -1 : 1;
+    if (a.touchedToday && b.touchedToday) {
+      const timeDiff = (b.touchedTodayTimeSec ?? 0) - (a.touchedTodayTimeSec ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+    }
     if (a.exactTouch !== b.exactTouch) return a.exactTouch ? -1 : 1;
     return Math.abs(a.liveDistancePct ?? 999) - Math.abs(b.liveDistancePct ?? 999);
   });
@@ -1618,6 +1757,10 @@ export async function runNifty50SupertrendScanner({
       supertrendRule2: item.supertrendRule2,
       supportOrResistanceLabel: item.supportOrResistanceLabel,
       touchingNow: Boolean(item.touchingNow),
+      touchedToday: Boolean(item.touchedToday),
+      touchedTodayDateKey: item.touchedTodayDateKey || clock.dateKey,
+      touchCountToday: item.touchCountToday ?? 0,
+      touchedTodayTimeIst: item.touchedTodayTimeIst || null,
       priorTouchCount: item.priorTouchCount ?? 0,
       touchCount: item.touchCount ?? 1,
       liveDistancePct: item.liveDistancePct ?? null,
@@ -1684,6 +1827,7 @@ export async function runNifty50SupertrendScanner({
       finalBuyCount: finalMatches.filter((x) => x.signal === 'BUY').length,
       finalSellCount: finalMatches.filter((x) => x.signal === 'SELL').length,
       touchingNowCount: finalMatches.filter((x) => x.touchingNow).length,
+      touchedTodayCount: finalMatches.filter((x) => x.touchedToday).length,
       firstTouchCount: radarFirstTouchAlerts.length,
       exactTouchCount: finalMatches.filter((x) => x.exactTouch).length,
       liveNotificationCount: ledgerUpdate.notificationBatch.length,
