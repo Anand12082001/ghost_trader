@@ -69,6 +69,7 @@ import {
   DEFAULT_GANN_INDEX_FILE,
   DEFAULT_GANN_INDEX_STATE_FILE,
   DEFAULT_GANN_STATE_FILE,
+  buildPausedGannNifty500Payload,
   calculateGannSquareOf9,
   resetGannSessionState,
   scanIndexOptionsGannEntries,
@@ -104,6 +105,7 @@ import {
 } from '../services/adminNotificationService.js';
 import {
   DEFAULT_EXCLUSIVE_NIFTY_FILE,
+  buildPausedExclusiveNiftyPayload,
   deleteExclusiveNiftyLogs,
   getExclusiveNiftySnapshot,
   resetExclusiveNiftyLedger,
@@ -129,6 +131,9 @@ export function createGrowwRouter({
   accountCallbackService = null,
   adminNotificationService = null,
   enforceClientAuth = false,
+  gannNifty500Paused = false,
+  exclusiveNiftyPaused = false,
+  scannerIncludeMcx = config.features?.scannerIncludeMcx ?? false,
 } = {}) {
   const router = express.Router();
   const liveMonitor = momentumMonitor || createLiveMomentumMonitor({ store, fetchImpl });
@@ -476,6 +481,11 @@ export function createGrowwRouter({
       timestamp: new Date().toISOString(),
       connected: Boolean(store.getAccessToken()),
       mongo,
+      pausedFeatures: {
+        gannNifty500: Boolean(gannNifty500Paused),
+        exclusiveNifty: Boolean(exclusiveNiftyPaused),
+        scannerMcxRemoved: !scannerIncludeMcx,
+      },
       ...(gann ? { gannScheduler: gann } : {}),
       ...(marketOpenStatus ? { marketOpenScheduler: marketOpenStatus } : {}),
     });
@@ -1090,6 +1100,9 @@ export function createGrowwRouter({
   async function handleGannUniverseScan(req, res, next) {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      if (gannNifty500Paused) {
+        return res.json(buildPausedGannNifty500Payload());
+      }
       const force = req.query.force === 'true' || req.query.refresh === 'true';
       const gannFile = resolveGannFilePath(sheetOptions.gannFile, DEFAULT_GANN_FILE, 'gann-nifty500.json');
       const gannStateFile = resolveGannFilePath(
@@ -1117,6 +1130,14 @@ export function createGrowwRouter({
 
   router.post('/gann/reset-state', async (_req, res, next) => {
     try {
+      if (gannNifty500Paused) {
+        return res.status(409).json({
+          ok: false,
+          paused: true,
+          code: 'FEATURE_PAUSED',
+          message: 'Gann NIFTY 500 stocks scanning is temporarily paused.',
+        });
+      }
       const gannStateFile = resolveGannFilePath(
         sheetOptions.gannStateFile,
         DEFAULT_GANN_STATE_FILE,
@@ -1183,6 +1204,9 @@ export function createGrowwRouter({
   router.get('/exclusive-nifty', async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      if (exclusiveNiftyPaused) {
+        return res.json(buildPausedExclusiveNiftyPayload());
+      }
       const force = req.query.force === 'true' || req.query.refresh === 'true';
       const tolerancePct =
         req.query.tolerancePct !== undefined ? Number(req.query.tolerancePct) : undefined;
@@ -1212,6 +1236,14 @@ export function createGrowwRouter({
 
   router.post('/exclusive-nifty/reset', guardAdminExclusive, async (req, res, next) => {
     try {
+      if (exclusiveNiftyPaused) {
+        return res.status(409).json({
+          ok: false,
+          paused: true,
+          code: 'FEATURE_PAUSED',
+          message: 'Exclusive Nifty page is temporarily paused until you prompt to start it.',
+        });
+      }
       const dataFile = resolveExclusiveNiftyFile();
       const resetRes = await resetExclusiveNiftyLedger({
         dataFile,
@@ -1491,7 +1523,9 @@ export function createGrowwRouter({
       const period = Number(req.query.period || 10);
       const multiplier = Number(req.query.multiplier || 3);
       const tolerancePct = Number(req.query.tolerancePct ?? 0.1);
-      const includeMcx = req.query.includeMcx !== 'false';
+      const includeMcx = sheetOptions.scannerMcxSymbols
+        ? req.query.includeMcx !== 'false'
+        : Boolean(scannerIncludeMcx);
       const data = await runNifty50SupertrendScanner({
         preset: presetCfg.id,
         period,
@@ -1712,7 +1746,11 @@ export function createGrowwRouter({
         history,
         riskProfile,
         accessToken: store.getAccessToken(),
-        sheetOptions,
+        sheetOptions: {
+          ...sheetOptions,
+          gannNifty500Paused: Boolean(gannNifty500Paused),
+          scannerIncludeMcx: Boolean(scannerIncludeMcx),
+        },
         fetchImpl,
       });
       return res.json(result);
@@ -1769,15 +1807,17 @@ export function createGrowwRouter({
             captureMode,
           })
         ),
-        scanNifty500GannEntries({
-          force: true,
-          accessToken: token,
-          dataFile: sheetOptions.dataFile || config.sheet.dataFile,
-          gannFile: gannNiftyFile,
-          gannStateFile: gannNiftyStateFile,
-          fetchImpl,
-          isMarketOpenFn: isNseMarketOpen,
-        }),
+        gannNifty500Paused
+          ? Promise.resolve({ paused: true })
+          : scanNifty500GannEntries({
+              force: true,
+              accessToken: token,
+              dataFile: sheetOptions.dataFile || config.sheet.dataFile,
+              gannFile: gannNiftyFile,
+              gannStateFile: gannNiftyStateFile,
+              fetchImpl,
+              isMarketOpenFn: isNseMarketOpen,
+            }),
         scanIndexOptionsGannEntries({
           force: true,
           gannFile: indexGannFile,
@@ -1785,12 +1825,14 @@ export function createGrowwRouter({
           fetchImpl,
           isMarketOpenFn: isNseMarketOpen,
         }),
-        getExclusiveNiftySnapshot({
-          force: true,
-          accessToken: token,
-          dataFile: exclusiveFilePath,
-          fetchImpl,
-        }),
+        exclusiveNiftyPaused
+          ? Promise.resolve({ paused: true })
+          : getExclusiveNiftySnapshot({
+              force: true,
+              accessToken: token,
+              dataFile: exclusiveFilePath,
+              fetchImpl,
+            }),
         runNifty50SupertrendScanner({
           preset: '1h_15m',
           force: true,
@@ -1798,6 +1840,7 @@ export function createGrowwRouter({
           fetchImpl,
           symbols: sheetOptions.scannerSymbols,
           mcxSymbols: sheetOptions.scannerMcxSymbols,
+          includeMcx: Boolean(scannerIncludeMcx),
           scannerFile: resolveScannerFile('1h_15m'),
         }),
         run4h1hSupertrendScanner({
@@ -1806,6 +1849,7 @@ export function createGrowwRouter({
           fetchImpl,
           symbols: sheetOptions.scannerSymbols,
           mcxSymbols: sheetOptions.scannerMcxSymbols,
+          includeMcx: Boolean(scannerIncludeMcx),
           scannerFile: resolveScannerFile('4h_1h'),
         }),
         getDailyTipsReport({
@@ -1832,9 +1876,9 @@ export function createGrowwRouter({
         captureMode,
         tasks: {
           biasHistory: jobs[0].status,
-          gannNifty500: jobs[1].status,
+          gannNifty500: gannNifty500Paused ? 'paused' : jobs[1].status,
           indexGann: jobs[2].status,
-          exclusiveNifty: jobs[3].status,
+          exclusiveNifty: exclusiveNiftyPaused ? 'paused' : jobs[3].status,
           scanner1_1h_15m: jobs[4].status,
           scanner2_4h_1h_excel: jobs[5].status,
           tipsReport: jobs[6].status,

@@ -166,7 +166,6 @@ export default function ScannerPage({
 
   const [stageView, setStageView] = useState('final'); // 'final' | 'rule2' | 'rule1'
   const [touchMode, setTouchMode] = useState('since_flip'); // 'since_flip' | 'today' | 'touching_now'
-  const [marketFilter, setMarketFilter] = useState('ALL'); // 'ALL' | 'NSE' | 'MCX'
   const [signalFilter, setSignalFilter] = useState('ALL'); // 'ALL' | 'BUY' | 'SELL'
   const [sortBy, setSortBy] = useState('today_first'); // 'today_first' | 'live_touch' | 'most_prior' | 'fresh_touch'
   const [searchQuery, setSearchQuery] = useState('');
@@ -198,7 +197,7 @@ export default function ScannerPage({
           period: params.period,
           multiplier: params.multiplier,
           tolerancePct: params.tolerancePct,
-          includeMcx: true,
+          includeMcx: false,
         });
         dataByPresetRef.current = {
           ...dataByPresetRef.current,
@@ -245,7 +244,7 @@ export default function ScannerPage({
           }
         }
       } catch (err) {
-        setErrorMsg(err?.message || 'Unable to run NIFTY 50 & MCX Supertrend scanner.');
+        setErrorMsg(err?.message || 'Unable to run NIFTY 50 Supertrend scanner.');
       } finally {
         inFlightPresetsRef.current.delete(targetPreset);
         if (targetPreset === activePresetRef.current || inFlightPresetsRef.current.size === 0) {
@@ -391,6 +390,9 @@ export default function ScannerPage({
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
     const list = stageItems.filter((item) => {
+      if ((item.exchange || 'NSE') === 'MCX') {
+        return false;
+      }
       if (stageView === 'final' && touchMode === 'touching_now' && !item.touchingNow) {
         return false;
       }
@@ -399,9 +401,6 @@ export default function ScannerPage({
         touchMode === 'today' &&
         !isItemTouchedToday(item, data?.dateKey, currentIstDateKey)
       ) {
-        return false;
-      }
-      if (marketFilter !== 'ALL' && (item.exchange || 'NSE') !== marketFilter) {
         return false;
       }
       if (signalFilter !== 'ALL' && item.signal !== signalFilter) {
@@ -447,25 +446,23 @@ export default function ScannerPage({
       );
     }
     return list;
-  }, [stageItems, stageView, touchMode, marketFilter, signalFilter, sortBy, searchQuery, data?.dateKey, currentIstDateKey]);
+  }, [stageItems, stageView, touchMode, signalFilter, sortBy, searchQuery, data?.dateKey, currentIstDateKey]);
 
   const notificationBatch = useMemo(() => {
     const raw = Array.isArray(data?.notificationBatch) ? data.notificationBatch : [];
-    if (marketFilter === 'ALL') return raw;
-    return raw.filter((item) => (item.exchange || 'NSE') === marketFilter);
-  }, [data, marketFilter]);
+    return raw.filter((item) => (item.exchange || 'NSE') !== 'MCX');
+  }, [data]);
 
   const latestBatchSummary = data?.latestEntryBatch || null;
   const freshSet = useMemo(() => new Set(freshEntryIds), [freshEntryIds]);
   const tradeSummary = data?.tradeSummary || {};
   const monitoredTrades = useMemo(() => {
     const raw = Array.isArray(data?.monitoredTrades) ? data.monitoredTrades : [];
-    if (marketFilter === 'ALL') return raw;
-    return raw.filter((item) => (item.exchange || 'NSE') === marketFilter);
-  }, [data, marketFilter]);
+    return raw.filter((item) => (item.exchange || 'NSE') !== 'MCX');
+  }, [data]);
 
   const finalCounts = useMemo(() => {
-    const finals = data?.finalMatches || [];
+    const finals = (data?.finalMatches || []).filter((x) => (x.exchange || 'NSE') !== 'MCX');
     const todayMatches = finals
       .filter((x) => isItemTouchedToday(x, data?.dateKey, currentIstDateKey))
       .sort((a, b) => (b.touchedTodayTimeSec ?? 0) - (a.touchedTodayTimeSec ?? 0));
@@ -488,9 +485,6 @@ export default function ScannerPage({
     setStageView('final');
     if (touchMode === 'touching_now') {
       setTouchMode('today');
-    }
-    if (marketFilter !== 'ALL' && item?.exchange && (item.exchange || 'NSE') !== marketFilter) {
-      setMarketFilter('ALL');
     }
     if (signalFilter !== 'ALL' && item?.signal && item.signal !== signalFilter) {
       setSignalFilter('ALL');
@@ -522,7 +516,7 @@ export default function ScannerPage({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide text-cyan-200 uppercase">
                 <Radio className="h-3.5 w-3.5 text-cyan-300" />
-                NIFTY 50 + MCX · Multi-Timeframe Scanner
+                NIFTY 50 · Multi-Timeframe Scanner
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
@@ -538,18 +532,13 @@ export default function ScannerPage({
                 />
                 {autoRefresh
                   ? refreshing
-                    ? 'Scanning NIFTY 50 + MCX...'
+                    ? 'Scanning NIFTY 50...'
                     : `Auto-Live (${countdownSec}s)`
                   : 'Auto-Scan Paused'}
               </span>
               {data?.marketClosed && (
                 <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
                   Markets Closed · Last Session Snapshot
-                </span>
-              )}
-              {!data?.nseMarketOpen && data?.mcxMarketOpen && (
-                <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold text-amber-100">
-                  MCX Evening Session Live
                 </span>
               )}
               {data?.cachedSnapshot && (
@@ -563,7 +552,7 @@ export default function ScannerPage({
               Live {rule1TfLabel} + {rule2TfLabel} Supertrend Support / Resistance Pullback Scanner
             </h2>
             <p className="max-w-3xl text-xs text-slate-300">
-              Automatically scans <strong className="text-white">50 NIFTY stocks &amp; MCX Commodities</strong> across 3 sequential rules:
+              Automatically scans <strong className="text-white">50 NIFTY stocks</strong> across 3 sequential rules:
               <span className="text-cyan-200"> Rule 1 ({rule1TfLabel} Supertrend BUY/SELL)</span> →
               <span className="text-indigo-200"> Rule 2 ({rule2TfLabel} Supertrend Match)</span> →
               <span className="text-emerald-200"> Rule 3 ({rule2TfLabel} Support / Resistance Touch ±{formattedTolPct}%)</span>.
@@ -701,7 +690,7 @@ export default function ScannerPage({
             <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
               <div className="text-[11px] font-extrabold text-cyan-300 uppercase">Rule 1 · {rule1TfLabel} Supertrend</div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                Scans all NIFTY 50 equities &amp; MCX commodities on <strong>{rule1TfLabel} candles</strong> using Supertrend ({activeParams.period},{' '}
+                Scans all NIFTY 50 equities on <strong>{rule1TfLabel} candles</strong> using Supertrend ({activeParams.period},{' '}
                 {activeParams.multiplier}) to identify active <strong>BUY</strong> or <strong>SELL</strong> trends.
               </p>
             </div>
@@ -877,10 +866,10 @@ export default function ScannerPage({
             <Layers className="h-4 w-4 text-slate-400" />
           </div>
           <div className="mt-1.5 text-2xl font-black text-white">
-            {summary.universeCount ?? 56}
+            {summary.niftyCount ?? summary.universeCount ?? 50}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            {summary.niftyCount ?? 50} NIFTY + {summary.mcxCount ?? 6} MCX · {summary.evaluated1hCount ?? 0} fetched
+            NIFTY 50 Equities · {summary.evaluated1hCount ?? 0} fetched
           </div>
         </div>
 
@@ -1011,30 +1000,6 @@ export default function ScannerPage({
             >
               Touching Now ({finalCounts.touchingNow})
             </button>
-          </div>
-
-          {/* Market Filter */}
-          <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/70 p-0.5">
-            {[
-              { id: 'ALL', label: 'ALL' },
-              { id: 'NSE', label: `NIFTY 50` },
-              { id: 'MCX', label: `MCX (${summary.finalMcxCount ?? 0})` },
-            ].map((mkt) => (
-              <button
-                key={mkt.id}
-                type="button"
-                onClick={() => setMarketFilter(mkt.id)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-extrabold transition ${
-                  marketFilter === mkt.id
-                    ? mkt.id === 'MCX'
-                      ? 'bg-amber-500/25 text-amber-200'
-                      : 'bg-indigo-500/25 text-indigo-100'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {mkt.label}
-              </button>
-            ))}
           </div>
 
           {/* Signal Filter */}
@@ -1200,7 +1165,7 @@ export default function ScannerPage({
             <button
               type="button"
               onClick={() => setSoundEnabled((v) => !v)}
-              title="Toggle subtle alert sound when a new stock or MCX enters live"
+              title="Toggle subtle alert sound when a new stock enters live"
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                 soundEnabled
                   ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
@@ -1238,7 +1203,7 @@ export default function ScannerPage({
           <div className="mt-2.5">
             {notificationBatch.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 bg-slate-950/50 px-3 py-2.5 text-xs text-slate-400">
-                Waiting for live entries today — stocks and MCX commodities satisfying all 3 rules will batch here automatically as they enter.
+                Waiting for live entries today — NIFTY 50 stocks satisfying all 3 rules will batch here automatically as they enter.
               </div>
             ) : (
               <div className="grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -1439,10 +1404,10 @@ export default function ScannerPage({
           <h3 className="mt-2.5 text-sm font-extrabold text-white">
             {stageView === 'final'
               ? touchMode === 'today'
-                ? `No NIFTY 50 / MCX stock has touched ${rule2TfLabel} Supertrend S/R today (${currentIstDateKey}) yet`
+                ? `No NIFTY 50 stock has touched ${rule2TfLabel} Supertrend S/R today (${currentIstDateKey}) yet`
                 : touchMode === 'touching_now'
-                ? `No NIFTY 50 / MCX item is actively touching ${rule2TfLabel} Supertrend Support/Resistance right now`
-                : `No NIFTY 50 / MCX item passed all 3 (${rule1TfLabel} → ${rule2TfLabel}) Supertrend touch rules yet`
+                ? `No NIFTY 50 stock is actively touching ${rule2TfLabel} Supertrend Support/Resistance right now`
+                : `No NIFTY 50 stock passed all 3 (${rule1TfLabel} → ${rule2TfLabel}) Supertrend touch rules yet`
               : `No stocks matched this ${stageView.toUpperCase()} filter`}
           </h3>
           <p className="mx-auto mt-1.5 max-w-xl text-xs text-slate-400">
@@ -1452,7 +1417,7 @@ export default function ScannerPage({
               ? `${finalCounts.sinceFlip} instruments already touched ${rule2TfLabel} Supertrend S/R earlier in this trend. Switch to "Touched Since Flip" above to review them.`
               : (summary.rule2Count ?? 0) > 0 && stageView === 'final'
               ? `${summary.rule2Count} instruments satisfy Rule 1 (${rule1TfLabel}) + Rule 2 (${rule2TfLabel} alignment) and are waiting for a ±${formattedTolPct}% pullback to ${rule2TfLabel} Supertrend. Click "Rule 2 · ${rule1TfLabel} + ${rule2TfLabel} Match" above to view them or adjust Tolerance %.`
-              : 'Live scanner automatically re-evaluates all NIFTY 50 stocks & MCX commodities on each cycle.'}
+              : 'Live scanner automatically re-evaluates all NIFTY 50 stocks on each cycle.'}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {stageView === 'final' && (touchMode === 'touching_now' || touchMode === 'today') && finalCounts.sinceFlip > 0 && (

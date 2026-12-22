@@ -23,6 +23,9 @@ export function createApp({
   accountCallbackService = null,
   adminNotificationService = null,
   enforceClientAuth = false,
+  gannNifty500Paused = false,
+  exclusiveNiftyPaused = false,
+  scannerIncludeMcx = config.features?.scannerIncludeMcx ?? false,
 } = {}) {
   const app = express();
   app.set('trust proxy', 1);
@@ -61,6 +64,9 @@ export function createApp({
       accountCallbackService,
       adminNotificationService,
       enforceClientAuth,
+      gannNifty500Paused,
+      exclusiveNiftyPaused,
+      scannerIncludeMcx,
     })
   );
 

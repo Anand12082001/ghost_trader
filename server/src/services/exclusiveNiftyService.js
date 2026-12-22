@@ -2110,7 +2110,33 @@ export async function deleteExclusiveNiftyLogs({
 }
 
 /**
- * Fetches live 1-hour candles for both NIFTY Spot Index and NIFTY Near Future,
+ * Returns a clean structured payload when Exclusive Nifty PRO page is temporarily paused.
+ */
+export function buildPausedExclusiveNiftyPayload() {
+  const now = new Date();
+  return {
+    paused: true,
+    pausedFeature: 'EXCLUSIVE_NIFTY',
+    pausedMessage: 'Exclusive Nifty page is temporarily paused until you prompt to start it.',
+    generatedAt: now.toISOString(),
+    todayDateKey: getIstClock(now).dateKey,
+    marketClosed: true,
+    source: 'paused',
+    tips: [],
+    exitedTips: [],
+    notedHits: [],
+    allNotedCount: 0,
+    todayNotedCount: 0,
+    activeHoldingHitsCount: 0,
+    optionsPool: { cePool: [], pePool: [] },
+    underlying: null,
+    indicators: null,
+    gannSatisfiedForTips: false,
+  };
+}
+
+/**
+ * Generates live Exclusive Nifty PRO payload, persists confirmed tips + noted audit ledger,
  * 15m/Daily candles, India VIX, and Current-Week NIFTY Option Chain, runs V2 Signal & Safety Engine,
  * syncs Origin 5 EOD tracker, and records point-in-time OOS DB observations into MongoDB.
  */
@@ -2431,13 +2457,15 @@ export function startExclusiveNiftyScheduler({
   dataFile = DEFAULT_EXCLUSIVE_NIFTY_FILE,
   startupDelayMs = 32_000,
   intervalMs = 120_000,
+  paused = false,
   isMarketOpenFn = isNseMarketOpen,
   fetchImpl = fetch,
   storeImpl = mongoStore,
 } = {}) {
-  let enabled = true;
+  let enabled = !paused;
 
   async function executeTick() {
+    if (!enabled) return null;
     try {
       const marketOpen = Boolean(isMarketOpenFn());
       if (!marketOpen) {
@@ -2459,9 +2487,9 @@ export function startExclusiveNiftyScheduler({
 
   const tick = createNonDropTick(executeTick, { isEnabledFn: () => enabled });
 
-  const startupTimer = startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
+  const startupTimer = !paused && startupDelayMs > 0 ? setTimeout(() => void tick(), startupDelayMs) : null;
   startupTimer?.unref?.();
-  const intervalTimer = intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : null;
+  const intervalTimer = !paused && intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : null;
   intervalTimer?.unref?.();
 
   return {

@@ -56,8 +56,9 @@ import StrategyBuilderPage from './components/StrategyBuilderPage.jsx';
 import SummaryCards from './components/SummaryCards.jsx';
 import TipsReportPage from './components/TipsReportPage.jsx';
 import { api, setClientToken } from './services/api.js';
+import { PAUSED_FEATURES } from './config/pausedFeatures.js';
 import { formatDateTime } from './utils/formatters.js';
-import { useMcxMarketOpen, useNseMarketOpen, useOnNseRegularOpen } from './utils/marketHours.js';
+import { useNseMarketOpen, useOnNseRegularOpen } from './utils/marketHours.js';
 
 export default function App() {
   const [bgTheme, setBgTheme] = useState(() => {
@@ -175,7 +176,6 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const marketOpen = useNseMarketOpen();
-  const mcxMarketOpen = useMcxMarketOpen();
 
   const openClientAuth = useCallback((mode = 'login', { nextTab = null, reason = '' } = {}) => {
     setClientAuthModal({
@@ -216,12 +216,14 @@ export default function App() {
         setActiveTab('overview');
       } else {
         Promise.all([
-          api.getGannNifty500(false).catch(() => null),
+          PAUSED_FEATURES.gannNifty500
+            ? Promise.resolve(null)
+            : api.getGannNifty500(false).catch(() => null),
           api.getGannIndexOptions(false).catch(() => null),
           api.getLiveMomentumMonitor(false).catch(() => null),
           api.getUserNotifications().catch(() => null),
-          api.getScanner({ preset: '1h_15m', force: false }).catch(() => null),
-          api.getScanner({ preset: '4h_1h', force: false }).catch(() => null),
+          api.getScanner({ preset: '1h_15m', force: false, includeMcx: false }).catch(() => null),
+          api.getScanner({ preset: '4h_1h', force: false, includeMcx: false }).catch(() => null),
         ])
           .then(([gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes]) => {
             if (gannRes) setGannNifty500Data(gannRes);
@@ -317,13 +319,19 @@ export default function App() {
       if (document.visibilityState === 'hidden') return;
       try {
         const shouldPollMarketGann = marketOpen && activeTab !== 'gann';
-        const shouldPollScanner = (marketOpen || mcxMarketOpen) && activeTab !== 'scanner';
+        const shouldPollScanner = marketOpen && activeTab !== 'scanner';
         const [admNotifRes, gannRes, idxRes, scanRes, scan4hRes] = await Promise.all([
           api.getUserNotifications().catch(() => null),
-          shouldPollMarketGann ? api.getGannNifty500(false).catch(() => null) : Promise.resolve(null),
+          shouldPollMarketGann && !PAUSED_FEATURES.gannNifty500
+            ? api.getGannNifty500(false).catch(() => null)
+            : Promise.resolve(null),
           shouldPollMarketGann ? api.getGannIndexOptions(false).catch(() => null) : Promise.resolve(null),
-          shouldPollScanner ? api.getScanner({ preset: '1h_15m', force: false }).catch(() => null) : Promise.resolve(null),
-          shouldPollScanner ? api.getScanner({ preset: '4h_1h', force: false }).catch(() => null) : Promise.resolve(null),
+          shouldPollScanner
+            ? api.getScanner({ preset: '1h_15m', force: false, includeMcx: false }).catch(() => null)
+            : Promise.resolve(null),
+          shouldPollScanner
+            ? api.getScanner({ preset: '4h_1h', force: false, includeMcx: false }).catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (!cancelled && Array.isArray(admNotifRes?.items)) {
           setAdminNotifications(admNotifRes.items);
@@ -342,7 +350,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [marketOpen, mcxMarketOpen, clientUser, activeTab]);
+  }, [marketOpen, clientUser, activeTab]);
 
   const notificationFeed = useMemo(
     () =>
@@ -394,12 +402,14 @@ export default function App() {
     setNotificationsRefreshing(true);
     try {
       const [gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes] = await Promise.all([
-        api.getGannNifty500(marketOpen).catch(() => null),
+        PAUSED_FEATURES.gannNifty500
+          ? Promise.resolve(null)
+          : api.getGannNifty500(marketOpen).catch(() => null),
         api.getGannIndexOptions(marketOpen).catch(() => null),
         api.getLiveMomentumMonitor(marketOpen).catch(() => null),
         api.getUserNotifications().catch(() => null),
-        api.getScanner({ preset: '1h_15m', force: Boolean(marketOpen || mcxMarketOpen) }).catch(() => null),
-        api.getScanner({ preset: '4h_1h', force: Boolean(marketOpen || mcxMarketOpen) }).catch(() => null),
+        api.getScanner({ preset: '1h_15m', force: Boolean(marketOpen), includeMcx: false }).catch(() => null),
+        api.getScanner({ preset: '4h_1h', force: Boolean(marketOpen), includeMcx: false }).catch(() => null),
       ]);
       if (gannRes) setGannNifty500Data(gannRes);
       if (idxRes) setGannIndexData(idxRes);
@@ -411,7 +421,7 @@ export default function App() {
     } finally {
       setNotificationsRefreshing(false);
     }
-  }, [clientUser, marketOpen, mcxMarketOpen]);
+  }, [clientUser, marketOpen]);
 
   // Immediately kick off Gann Sq 9, Excel NIFTY 50 Bias, and Scanner services when NSE regular session opens @ 9:15 AM IST
   useOnNseRegularOpen(() => {
@@ -934,8 +944,14 @@ export default function App() {
                   >
                     <Crown className="h-3.5 w-3.5 text-amber-300" />
                     <span>Exclusive Nifty</span>
-                    <span className="rounded bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-1.5 py-0.5 text-[9px] font-black tracking-wider text-slate-950 uppercase shadow-sm">
-                      PRO
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-black tracking-wider uppercase shadow-sm ${
+                        PAUSED_FEATURES.exclusiveNifty
+                          ? 'bg-slate-700 text-amber-200'
+                          : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-slate-950'
+                      }`}
+                    >
+                      {PAUSED_FEATURES.exclusiveNifty ? 'PAUSED' : 'PRO'}
                     </span>
                     {!clientUser && <Lock className="h-2.5 w-2.5 text-amber-300/90" />}
                   </button>
@@ -1165,7 +1181,7 @@ export default function App() {
             niftyBias={niftyBias}
             authStatus={authStatus}
             marketOpen={marketOpen}
-            mcxMarketOpen={mcxMarketOpen}
+            mcxMarketOpen={false}
             isAdmin={isAdmin}
             onRefresh={refreshAllNotifications}
             onMarkRead={markNotificationRead}

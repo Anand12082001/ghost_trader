@@ -923,6 +923,7 @@ export function updateScannerEntryLedger({
   latestByKey = {},
   dateKey,
   presetCfg = SCANNER_PRESETS['1h_15m'],
+  includeMcx = true,
   now = new Date(),
 }) {
   const idTag = presetCfg?.id === '4h_1h' ? '4H1H-' : '';
@@ -939,10 +940,20 @@ export function updateScannerEntryLedger({
         liveEntryBatches: [],
       };
 
-  const seenByKey = { ...(prevLedger.seenByKey || {}) };
-  const tradeMonitors = { ...(prevLedger.tradeMonitors || {}) };
-  const prevBatchList = Array.isArray(prevLedger.notificationBatch) ? prevLedger.notificationBatch : [];
-  const prevBatches = Array.isArray(prevLedger.liveEntryBatches) ? prevLedger.liveEntryBatches : [];
+  const keepKey = (symKey = '', entry = null) =>
+    includeMcx || (!String(symKey).startsWith('MCX:') && entry?.exchange !== 'MCX');
+  const seenByKey = Object.fromEntries(
+    Object.entries(prevLedger.seenByKey || {}).filter(([k, v]) => keepKey(k, v))
+  );
+  const tradeMonitors = Object.fromEntries(
+    Object.entries(prevLedger.tradeMonitors || {}).filter(([k, v]) => keepKey(k, v))
+  );
+  const prevBatchList = (Array.isArray(prevLedger.notificationBatch) ? prevLedger.notificationBatch : []).filter(
+    (item) => includeMcx || item?.exchange !== 'MCX'
+  );
+  const prevBatches = (Array.isArray(prevLedger.liveEntryBatches) ? prevLedger.liveEntryBatches : []).filter(
+    (b) => includeMcx || (Array.isArray(b?.items) ? b.items.some((x) => x?.exchange !== 'MCX') : true)
+  );
   const nextBatchNum = prevBatches.length + 1;
   const nowIso = now.toISOString();
   const nowIst = `${IST_DT_FMT.format(now)} IST`;
@@ -1225,7 +1236,7 @@ export function updateScannerEntryLedger({
   };
 }
 
-function buildScannerUniverse({ symbols = null, includeMcx = true, mcxSymbols = null }) {
+function buildScannerUniverse({ symbols = null, includeMcx = false, mcxSymbols = null }) {
   const eqSymbols =
     Array.isArray(symbols) && symbols.length > 0
       ? symbols.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
@@ -1242,7 +1253,7 @@ function buildScannerUniverse({ symbols = null, includeMcx = true, mcxSymbols = 
   }));
 
   let mcxItems = [];
-  if (Array.isArray(mcxSymbols) && mcxSymbols.length > 0) {
+  if (includeMcx && Array.isArray(mcxSymbols) && mcxSymbols.length > 0) {
     mcxItems = mcxSymbols
       .map((raw) => {
         if (raw && typeof raw === 'object' && raw.symbol) {
@@ -1279,7 +1290,7 @@ function buildScannerUniverse({ symbols = null, includeMcx = true, mcxSymbols = 
 }
 
 /**
- * Runs the 3-rule NIFTY 50 & MCX Commodities Supertrend Live Scanner.
+ * Runs the 3-rule NIFTY 50 Supertrend Live Scanner (with optional MCX when explicitly enabled).
  * Supports two timeframe presets cleanly using the exact same rules:
  *   - `'1h_15m'` (default): Rule 1 = 1H, Rule 2 = 15m, Rule 3 = 15m S/R Touch
  *   - `'4h_1h'`          : Rule 1 = 4H, Rule 2 = 1H,  Rule 3 = 1H S/R Touch
@@ -1294,7 +1305,7 @@ export async function runNifty50SupertrendScanner({
   fetchImpl = fetch,
   symbols = null,
   mcxSymbols = null,
-  includeMcx = true,
+  includeMcx = Boolean(config.features?.scannerIncludeMcx),
   scannerFile = null,
   isMarketOpenFn = isNseMarketOpen,
   isMcxOpenFn = () => getMcxMarketHoursStatus('NON_AGRI').isOpen,
@@ -1315,12 +1326,12 @@ export async function runNifty50SupertrendScanner({
     fetchImpl === fetch &&
     !symbols &&
     !mcxSymbols &&
-    includeMcx === true &&
+    includeMcx === Boolean(config.features?.scannerIncludeMcx) &&
     resolvedScannerFile === presetCfg.defaultFile;
   const nseMarketOpen = Boolean(isMarketOpenFn());
   const mcxMarketOpen = hasMcx ? Boolean(isMcxOpenFn()) : false;
   const marketOpen = nseMarketOpen || mcxMarketOpen;
-  const cacheKey = `${presetCfg.id}:${safePeriod}:${safeMultiplier}:${safeTolerancePct}:${niftyUniverseCount}:${mcxUniverseCount}`;
+  const cacheKey = `${presetCfg.id}:${safePeriod}:${safeMultiplier}:${safeTolerancePct}:${niftyUniverseCount}:${mcxUniverseCount}:${hasMcx ? 'mcx' : 'nse'}`;
   const cachedEntry = scannerCacheByPreset.get(presetCfg.id);
 
   if (
@@ -1352,18 +1363,21 @@ export async function runNifty50SupertrendScanner({
   const isSavedSnapshotValid =
     prevDoc?.schemaVersion === SCANNER_SCHEMA_VERSION &&
     (prevDoc?.preset || '1h_15m') === presetCfg.id &&
+    Boolean(prevDoc?.params?.includeMcx) === hasMcx &&
     prevDoc?.params?.period === safePeriod &&
     prevDoc?.params?.multiplier === safeMultiplier &&
     prevDoc?.params?.tolerancePct === safeTolerancePct &&
     Array.isArray(prevDoc?.rule1Matches) &&
     (!symbols || prevDoc?.summary?.universeCount === universeItems.length) &&
-    (!hasMcx ||
-      (prevDoc.rule1Matches.some((m) => m.exchange === 'MCX') &&
+    (hasMcx
+      ? prevDoc.rule1Matches.some((m) => m.exchange === 'MCX') &&
         prevDoc.rule1Matches.every(
           (m) =>
             m.exchange !== 'MCX' ||
             (m.priceCurrency === 'INR' && m.feedSource !== 'mcx_benchmark_chart')
-        )));
+        )
+      : !prevDoc.rule1Matches.some((m) => m.exchange === 'MCX') &&
+        !(prevDoc.finalMatches || []).some((m) => m.exchange === 'MCX'));
 
   if (
     !force &&
@@ -1728,6 +1742,7 @@ export async function runNifty50SupertrendScanner({
     latestByKey,
     dateKey: clock.dateKey,
     presetCfg,
+    includeMcx: hasMcx,
     now,
   });
 
@@ -1894,20 +1909,21 @@ export function startScannerAutoScheduler({
   getAccessToken = () => '',
   startupDelayMs = 25_000,
   intervalMs = 180_000,
+  includeMcx = Boolean(config.features?.scannerIncludeMcx),
 } = {}) {
   const presetCfg = resolveScannerPreset(preset);
   let enabled = true;
 
   const executeTick = async () => {
     const nseOpen = isNseMarketOpen();
-    const mcxOpen = getMcxMarketHoursStatus('NON_AGRI').isOpen;
+    const mcxOpen = includeMcx ? getMcxMarketHoursStatus('NON_AGRI').isOpen : false;
     if (!nseOpen && !mcxOpen) return null;
     try {
       return await runNifty50SupertrendScanner({
         preset: presetCfg.id,
         force: true,
         accessToken: typeof getAccessToken === 'function' ? getAccessToken() : '',
-        includeMcx: true,
+        includeMcx,
       });
     } catch {
       return null;

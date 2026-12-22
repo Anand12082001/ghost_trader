@@ -13,6 +13,7 @@ import {
   Search,
 } from 'lucide-react';
 import { api } from '../services/api.js';
+import { PAUSED_FEATURES } from '../config/pausedFeatures.js';
 import {
   formatDateTime,
   formatINR,
@@ -37,10 +38,15 @@ export default function GannSq9Section({
   onIndexScanUpdated = null,
   initialSubView = 'stocks',
 }) {
+  const isNifty500Paused = PAUSED_FEATURES.gannNifty500;
   const [activeSubView, setActiveSubView] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#gann-nifty500') {
+      return 'stocks';
+    }
     if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#gann-index-options') {
       return 'index-options';
     }
+    if (isNifty500Paused) return 'index-options';
     return initialSubView === 'index-options' ? 'index-options' : 'stocks';
   });
   const [scanData, setScanData] = useState(null);
@@ -179,6 +185,10 @@ export default function GannSq9Section({
 
   const loadScan = useCallback(
     async (force = false) => {
+      if (isNifty500Paused) {
+        setLoading(false);
+        return;
+      }
       try {
         setError('');
         const res = await api.getGannNifty500(force);
@@ -209,7 +219,7 @@ export default function GannSq9Section({
         setLoading(false);
       }
     },
-    [marketOpen, onScanUpdated]
+    [isNifty500Paused, marketOpen, onScanUpdated]
   );
 
   const loadIndexScan = useCallback(
@@ -250,9 +260,13 @@ export default function GannSq9Section({
   );
 
   useEffect(() => {
-    loadScan(false);
+    if (!isNifty500Paused) {
+      loadScan(false);
+    } else {
+      setLoading(false);
+    }
     loadIndexScan(false);
-  }, [loadScan, loadIndexScan]);
+  }, [isNifty500Paused, loadScan, loadIndexScan]);
 
   useEffect(() => {
     if (marketOpen) {
@@ -262,18 +276,22 @@ export default function GannSq9Section({
     if (!autoRefresh || !marketOpen) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadScan(activeSubView === 'stocks');
+        if (!isNifty500Paused) {
+          loadScan(activeSubView === 'stocks');
+        }
         loadIndexScan(true);
       }
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, marketOpen, activeSubView, loadScan, loadIndexScan]);
+  }, [autoRefresh, marketOpen, activeSubView, isNifty500Paused, loadScan, loadIndexScan]);
 
   useOnNseRegularOpen(() => {
     if (!autoRefresh) return;
     eodCatchupTriggeredRef.current = false;
     indexEodCatchupTriggeredRef.current = false;
-    void loadScan(true);
+    if (!isNifty500Paused) {
+      void loadScan(true);
+    }
     void loadIndexScan(true);
   });
 
@@ -426,10 +444,16 @@ export default function GannSq9Section({
           >
             <Grid3x3 className="h-3.5 w-3.5 text-emerald-300" />
             <span>NIFTY 500 Stocks Scan</span>
-            {stockAccurateCount > 0 && (
-              <span className="inline-flex h-4.5 min-w-[1.15rem] items-center justify-center rounded-full bg-amber-400 px-1.5 text-[10px] font-black text-slate-950 tabular-nums">
-                {stockAccurateCount}
+            {isNifty500Paused ? (
+              <span className="rounded-full border border-amber-400/45 bg-amber-500/20 px-2 py-0.5 text-[9px] font-black tracking-wider text-amber-200 uppercase">
+                PAUSED
               </span>
+            ) : (
+              stockAccurateCount > 0 && (
+                <span className="inline-flex h-4.5 min-w-[1.15rem] items-center justify-center rounded-full bg-amber-400 px-1.5 text-[10px] font-black text-slate-950 tabular-nums">
+                  {stockAccurateCount}
+                </span>
+              )
             )}
           </a>
 
@@ -486,6 +510,32 @@ export default function GannSq9Section({
           toasts={indexToasts}
           onDismissToast={(id) => setIndexToasts((prev) => prev.filter((t) => t.id !== id))}
         />
+      ) : isNifty500Paused ? (
+        <div className="glass-panel-glow rounded-3xl border border-amber-400/40 bg-gradient-to-br from-amber-500/10 via-slate-950/80 to-cyan-500/10 p-6 sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/45 bg-amber-500/20 px-3 py-1 text-[11px] font-black tracking-wider text-amber-200 uppercase">
+                <Clock className="h-3.5 w-3.5" />
+                Temporarily Paused
+              </div>
+              <h2 className="text-lg font-extrabold text-white sm:text-xl">
+                Gann Square of 9 — NIFTY 500 Stocks Scanning Paused
+              </h2>
+              <p className="max-w-2xl text-xs leading-relaxed text-slate-300 sm:text-sm">
+                Live automated scanning of all 500 NIFTY 500 equities has been paused cleanly across background schedulers, cron jobs, and the UI until you prompt to resume it.
+                <strong> Index Options (6 Scripts)</strong> and the manual <strong>7×7 Gann Calculator</strong> below remain active.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSelectSubView('index-options')}
+              className="btn-electric inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Open Active Index Options Monitor
+            </button>
+          </div>
+        </div>
       ) : (
         <>
           {/* Header & Summary Strip */}

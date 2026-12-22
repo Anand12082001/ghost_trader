@@ -15,6 +15,8 @@ import {
   runNifty50SupertrendScanner,
   updateScannerEntryLedger,
 } from '../src/services/scannerService.js';
+import { startExclusiveNiftyScheduler } from '../src/services/exclusiveNiftyService.js';
+import { startGannAutoScheduler } from '../src/services/gannSq9Service.js';
 import { createSessionStore } from '../src/services/sessionStore.js';
 import { calcSupertrend, calcSupertrendSeries } from '../src/services/technicalIndicators.js';
 
@@ -554,6 +556,7 @@ test('Scanner includes MCX commodities (benchmark + Groww INR LTP) and emits ded
   try {
     const scanRes = await runNifty50SupertrendScanner({
       symbols: ['SCANMIXEQ'],
+      includeMcx: true,
       mcxSymbols: [
         {
           symbol: 'TESTCRUDE',
@@ -607,6 +610,7 @@ test('Scanner includes MCX commodities (benchmark + Groww INR LTP) and emits ded
     );
     const refreshed = await runNifty50SupertrendScanner({
       symbols: ['SCANMIXEQ'],
+      includeMcx: true,
       mcxSymbols: [
         {
           symbol: 'TESTCRUDE',
@@ -994,6 +998,165 @@ test('Scanner 1 & 2 identify touchedToday accurately vs yesterday touches and pi
       });
       const oldFromClosed = closedRes.finalMatches.find((m) => m.symbol === 'OLD_EQ');
       assert.equal(oldFromClosed.touchedToday, false);
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Scanner 1 & 2 exclude MCX by default and Gann 500 + Exclusive Nifty respect temporary pause flags', async () => {
+  const eq1h = buildBullishTrendCandles({ startSec: 1764000000, stepSec: 3600, basePrice: 1100 });
+  const eq15m = buildBullishTrendCandles({
+    startSec: 1764080000,
+    stepSec: 900,
+    basePrice: 1100,
+    touchLatest: true,
+  });
+  const eq4h = buildBullishTrendCandles({ startSec: 1763600000, stepSec: 14400, basePrice: 1100 });
+
+  let fetchCalls = 0;
+  const mockFetch = async (url) => {
+    fetchCalls += 1;
+    const str = String(url);
+    if (str.includes('interval=4h')) {
+      return makeYahooChartResponse(eq4h.candles, eq4h.candles.at(-1)[4]);
+    }
+    if (str.includes('interval=60m') || str.includes('interval=1h')) {
+      return makeYahooChartResponse(eq1h.candles, eq1h.candles.at(-1)[4]);
+    }
+    return makeYahooChartResponse(eq15m.candles, eq15m.candles.at(-1)[4]);
+  };
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-pause-no-mcx-'));
+  try {
+    // 1) Stale MCX snapshot is replaced with pure NIFTY 50 equities in Scanner 1 & 2
+    const scan1File = path.join(tmpDir, 'scanner-1h.json');
+    await fs.writeFile(
+      scan1File,
+      JSON.stringify({
+        schemaVersion: 'mcx-inr-v3',
+        preset: '1h_15m',
+        params: { period: 10, multiplier: 3, tolerancePct: 0.1, includeMcx: true },
+        summary: { universeCount: 56, mcxCount: 6 },
+        rule1Matches: [{ symbol: 'GOLD', exchange: 'MCX', priceCurrency: 'INR' }],
+        finalMatches: [{ symbol: 'GOLD', exchange: 'MCX', priceCurrency: 'INR' }],
+      }),
+      'utf8'
+    );
+
+    const noMcxRes = await runNifty50SupertrendScanner({
+      preset: '1h_15m',
+      force: false,
+      symbols: ['PUREEQ'],
+      scannerFile: scan1File,
+      fetchImpl: mockFetch,
+      isMarketOpenFn: () => false,
+    });
+    assert.equal(noMcxRes.universe, 'NIFTY 50');
+    assert.equal(noMcxRes.summary.mcxCount, 0);
+    assert.equal(noMcxRes.summary.finalMcxCount, 0);
+    assert.equal(noMcxRes.params.includeMcx, false);
+    assert.ok(noMcxRes.finalMatches.every((m) => m.exchange !== 'MCX'));
+
+    // 2) startGannAutoScheduler pauses stocks scan while keeping indexScanFn active
+    let stockScans = 0;
+    let indexScans = 0;
+    const gannSched = startGannAutoScheduler({
+      stocksScanPaused: true,
+      startupDelayMs: 0,
+      intervalMs: 0,
+      isMarketOpenFn: () => true,
+      scanFn: async () => {
+        stockScans += 1;
+        return { stocks: [] };
+      },
+      indexScanFn: async () => {
+        indexScans += 1;
+        return { stocks: [], fetchedAt: new Date().toISOString() };
+      },
+    });
+    await gannSched.tick();
+    assert.equal(stockScans, 0);
+    assert.equal(indexScans, 1);
+    const gannStatus = await gannSched.getStatus();
+    assert.equal(gannStatus.stocksScanPaused, true);
+    gannSched.stop();
+
+    // 3) startExclusiveNiftyScheduler paused mode performs zero scans
+    const exclSched = startExclusiveNiftyScheduler({
+      paused: true,
+      startupDelayMs: 0,
+      intervalMs: 0,
+      isMarketOpenFn: () => true,
+      dataFile: path.join(tmpDir, 'exclusive.json'),
+      fetchImpl: mockFetch,
+    });
+    assert.equal(await exclSched.tick(), null);
+    exclSched.stop();
+
+    // 4) Express routes honor pause flags cleanly & Scanner routes ignore MCX even if query passes includeMcx=true
+    const prevSecret = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = 'pause_cron_secret_1';
+    const app = createApp({
+      store: createSessionStore(),
+      enforceClientAuth: false,
+      fetchImpl: mockFetch,
+      gannNifty500Paused: true,
+      exclusiveNiftyPaused: true,
+      scannerIncludeMcx: false,
+      sheetOptions: {
+        scannerSymbols: ['PUREEQ'],
+        scannerFile: scan1File,
+        scanner4h1hFile: path.join(tmpDir, 'scanner-4h.json'),
+      },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const beforeFetchCalls = fetchCalls;
+      const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json());
+      assert.deepEqual(health.pausedFeatures, {
+        gannNifty500: true,
+        exclusiveNifty: true,
+        scannerMcxRemoved: true,
+      });
+
+      const g500 = await fetch(`http://127.0.0.1:${port}/api/gann/nifty500?force=true`).then((r) => r.json());
+      assert.equal(g500.paused, true);
+      assert.deepEqual(g500.stocks, []);
+
+      const excl = await fetch(`http://127.0.0.1:${port}/api/exclusive-nifty?force=true`).then((r) => r.json());
+      assert.equal(excl.paused, true);
+      assert.deepEqual(excl.tips, []);
+
+      // Zero outbound market fetches were made by paused Gann 500 or Exclusive Nifty endpoints
+      assert.equal(fetchCalls, beforeFetchCalls);
+
+      // Scanner routes strip MCX even when ?includeMcx=true is sent
+      const s1Http = await fetch(`http://127.0.0.1:${port}/api/scanner?preset=1h_15m&includeMcx=true&force=true`).then((r) =>
+        r.json()
+      );
+      assert.equal(s1Http.summary.mcxCount, 0);
+      assert.equal(s1Http.params.includeMcx, false);
+
+      const s2Http = await fetch(`http://127.0.0.1:${port}/api/scanner/4h-1h?includeMcx=true&force=true`).then((r) =>
+        r.json()
+      );
+      assert.equal(s2Http.summary.mcxCount, 0);
+      assert.equal(s2Http.params.includeMcx, false);
+
+      const cronRes = await fetch(`http://127.0.0.1:${port}/api/cron/tick?force=true`, {
+        headers: { Authorization: 'Bearer pause_cron_secret_1' },
+      }).then((r) => r.json());
+      assert.equal(cronRes.tasks.gannNifty500, 'paused');
+      assert.equal(cronRes.tasks.exclusiveNifty, 'paused');
+      assert.notEqual(cronRes.tasks.scanner1_1h_15m, 'rejected');
+      assert.notEqual(cronRes.tasks.scanner2_4h_1h_excel, 'rejected');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      if (prevSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevSecret;
     }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

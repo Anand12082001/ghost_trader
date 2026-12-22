@@ -354,7 +354,7 @@ export const api = {
     period = 10,
     multiplier = 3,
     tolerancePct = 0.1,
-    includeMcx = true,
+    includeMcx = false,
   } = {}) => {
     const params = new URLSearchParams({
       preset: String(preset || '1h_15m'),

@@ -1618,14 +1618,19 @@ export async function analyzeChatQuery({
     const scanRes = await runNifty50SupertrendScanner({
       accessToken,
       fetchImpl,
+      includeMcx: sheetOptions.scannerMcxSymbols ? true : Boolean(sheetOptions.scannerIncludeMcx),
       ...(scannerFile ? { scannerFile } : {}),
       ...(sheetOptions.scannerSymbols ? { symbols: sheetOptions.scannerSymbols } : {}),
       ...(sheetOptions.scannerMcxSymbols ? { mcxSymbols: sheetOptions.scannerMcxSymbols } : {}),
     });
     const finals = scanRes.finalMatches || [];
+    const mcxCountLabel =
+      (scanRes.summary?.mcxCount ?? 0) > 0
+        ? ` (NIFTY ${scanRes.summary?.finalNiftyCount ?? 0} + MCX ${scanRes.summary?.finalMcxCount ?? 0})`
+        : '';
     const lines = [
-      `Live **${scanRes.universe || 'NIFTY 50 + MCX'} Supertrend Scanner** (1H → 15m Aligned → 15m Support/Resistance Touch):`,
-      `• **Rule 1 (1H Supertrend)**: ${scanRes.summary?.rule1Count ?? 0} | **Rule 2 (1H+15m Match)**: ${scanRes.summary?.rule2Count ?? 0} | **Rule 3 (Final Touch Matches)**: ${finals.length} (NIFTY ${scanRes.summary?.finalNiftyCount ?? 0} + MCX ${scanRes.summary?.finalMcxCount ?? 0})`,
+      `Live **${scanRes.universe || 'NIFTY 50'} Supertrend Scanner** (1H → 15m Aligned → 15m Support/Resistance Touch):`,
+      `• **Rule 1 (1H Supertrend)**: ${scanRes.summary?.rule1Count ?? 0} | **Rule 2 (1H+15m Match)**: ${scanRes.summary?.rule2Count ?? 0} | **Rule 3 (Final Touch Matches)**: ${finals.length}${mcxCountLabel}`,
       ...(finals.length > 0
         ? finals.slice(0, 8).map(
             (s) =>
@@ -1635,7 +1640,7 @@ export async function analyzeChatQuery({
                 s.smc?.available ? ` · 1H ${s.smc.signal}` : ''
               } · ${s.priorTouchCount ?? 0} prior touch${(s.priorTouchCount ?? 0) === 1 ? '' : 'es'})`
           )
-        : ['• No NIFTY 50 or MCX instruments currently satisfy all 3 Supertrend touch conditions right now.']),
+        : ['• No NIFTY 50 instruments currently satisfy all 3 Supertrend touch conditions right now.']),
     ];
 
     return {
@@ -1654,6 +1659,18 @@ export async function analyzeChatQuery({
 
   // 5. Gann Square of 9 queries
   if (parsed.mode === 'gann_scan' || parsed.mode === 'gann_symbol') {
+    if (sheetOptions.gannNifty500Paused && parsed.mode === 'gann_scan') {
+      return {
+        timestamp: now.toISOString(),
+        intent: parsed,
+        resolvedSymbol: preserveSymbol,
+        assistantEngine: 'ok_jaanu_ai',
+        replyText:
+          'Gann Square of 9 NIFTY 500 stocks scanning is currently **paused** until you ask to resume it. You can still use **Index Options (6 Scripts)** or the manual **7x7 Gann Calculator**.\n_Educational analysis, not investment advice. Consult a SEBI-registered adviser._',
+        structured: { mode: 'general_ai', topic: 'Gann Sq 9 Paused' },
+        riskProfile: effectiveRisk,
+      };
+    }
     const gannFile =
       sheetOptions.gannFile ||
       (sheetOptions.dataFile ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-nifty100.json') : undefined);

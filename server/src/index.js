@@ -109,6 +109,7 @@ const gannScheduler = isServerlessRuntime
   ? null
   : startGannAutoScheduler({
       getAccessToken: () => sessionStore.getAccessToken(),
+      stocksScanPaused: config.features.gannNifty500Paused,
       startupDelayMs: 12_000,
       intervalMs: 180_000,
     });
@@ -117,6 +118,7 @@ const exclusiveScheduler = isServerlessRuntime
   ? null
   : startExclusiveNiftyScheduler({
       getAccessToken: () => sessionStore.getAccessToken(),
+      paused: config.features.exclusiveNiftyPaused,
       startupDelayMs: 45_000,
       intervalMs: 180_000,
     });
@@ -126,6 +128,7 @@ const scanner1Scheduler = isServerlessRuntime
   : startScannerAutoScheduler({
       preset: '1h_15m',
       getAccessToken: () => sessionStore.getAccessToken(),
+      includeMcx: config.features.scannerIncludeMcx,
       startupDelayMs: 20_000,
       intervalMs: 180_000,
     });
@@ -134,11 +137,12 @@ const scanner2Scheduler = isServerlessRuntime
   ? null
   : startScanner2AutoScheduler({
       getAccessToken: () => sessionStore.getAccessToken(),
+      includeMcx: config.features.scannerIncludeMcx,
       startupDelayMs: 30_000,
       intervalMs: 180_000,
     });
 
-// Exact 09:15:02 AM IST weekday Market-Open Orchestrator: launches ALL engines together at market open
+// Exact 09:15:02 AM IST weekday Market-Open Orchestrator: launches ALL active engines together at market open
 const marketOpenScheduler = isServerlessRuntime
   ? null
   : startMarketOpenOrchestrator({
@@ -149,13 +153,18 @@ const marketOpenScheduler = isServerlessRuntime
           run: () => historyScheduler?.tick({ forceOpenCapture: true }),
         },
         {
+          // Respects stocksScanPaused (runs Index Options while Gann NIFTY 500 stocks scan is paused)
           name: 'gannSq9',
           run: () => gannScheduler?.tick({ forceOpen: true }),
         },
-        {
-          name: 'exclusiveNifty',
-          run: () => exclusiveScheduler?.tick({ forceOpen: true }),
-        },
+        ...(!config.features.exclusiveNiftyPaused
+          ? [
+              {
+                name: 'exclusiveNifty',
+                run: () => exclusiveScheduler?.tick({ forceOpen: true }),
+              },
+            ]
+          : []),
         {
           name: 'scanner1_1h_15m',
           run: () => scanner1Scheduler?.tick({ forceOpen: true }),
@@ -196,6 +205,9 @@ const coreApp = createApp({
   marketOpenScheduler,
   clientAuthService,
   enforceClientAuth: true,
+  gannNifty500Paused: config.features.gannNifty500Paused,
+  exclusiveNiftyPaused: config.features.exclusiveNiftyPaused,
+  scannerIncludeMcx: config.features.scannerIncludeMcx,
 });
 
 function buildServerlessApp() {

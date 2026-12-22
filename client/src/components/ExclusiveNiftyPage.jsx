@@ -19,6 +19,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { api } from '../services/api.js';
+import { PAUSED_FEATURES } from '../config/pausedFeatures.js';
 import { formatDateTime, formatINR, formatNumber } from '../utils/formatters.js';
 import { useNseMarketOpen, useOnNseRegularOpen } from '../utils/marketHours.js';
 
@@ -234,8 +235,9 @@ function Underlying1HGannCard({ title, subtitle, instrumentData, accent = 'amber
 
 export default function ExclusiveNiftyPage({ isAdmin = false }) {
   const marketOpen = useNseMarketOpen();
+  const isFeaturePaused = PAUSED_FEATURES.exclusiveNifty;
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isFeaturePaused);
   const [refreshing, setRefreshing] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [deletingLog, setDeletingLog] = useState(false);
@@ -259,6 +261,11 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
       deltaOnly = useDeltaBandOnly,
       lookbackDays = days,
     } = {}) => {
+      if (isFeaturePaused) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       try {
         setError('');
         const res = await api.getExclusiveNifty({
@@ -276,10 +283,14 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
         setRefreshing(false);
       }
     },
-    [bandMode, tolerancePct, useDeltaBandOnly, days]
+    [isFeaturePaused, bandMode, tolerancePct, useDeltaBandOnly, days]
   );
 
   useEffect(() => {
+    if (isFeaturePaused) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     loadSnapshot({
       force: false,
@@ -288,19 +299,19 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
       deltaOnly: useDeltaBandOnly,
       lookbackDays: days,
     });
-  }, [bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
+  }, [isFeaturePaused, bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
 
   useEffect(() => {
-    if (auditTab !== 'audit-events') return undefined;
+    if (isFeaturePaused || auditTab !== 'audit-events') return undefined;
     api
       .getExclusiveAuditLog(40)
       .then((res) => setAuditEvents(res?.events || []))
       .catch(() => {});
     return undefined;
-  }, [auditTab, data?.generatedAt]);
+  }, [isFeaturePaused, auditTab, data?.generatedAt]);
 
   useEffect(() => {
-    if (!autoRefresh || !marketOpen) return undefined;
+    if (isFeaturePaused || !autoRefresh || !marketOpen) return undefined;
     const id = window.setInterval(() => {
       loadSnapshot({
         force: true,
@@ -311,10 +322,10 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
       });
     }, 60_000);
     return () => window.clearInterval(id);
-  }, [autoRefresh, marketOpen, bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
+  }, [isFeaturePaused, autoRefresh, marketOpen, bandMode, tolerancePct, useDeltaBandOnly, days, loadSnapshot]);
 
   useOnNseRegularOpen(() => {
-    if (!autoRefresh) return;
+    if (isFeaturePaused || !autoRefresh) return;
     void loadSnapshot({
       force: true,
       mode: bandMode,
@@ -439,6 +450,33 @@ export default function ExclusiveNiftyPage({ isAdmin = false }) {
     [data?.indicators?.technicalDirection]
   );
   const BiasIcon = indicatorBiasMeta.Icon;
+
+  if (isFeaturePaused) {
+    return (
+      <section className="mx-auto max-w-4xl">
+        <div className="glass-panel-glow relative overflow-hidden rounded-3xl border border-amber-400/45 bg-gradient-to-br from-[#19102e]/95 via-[#1f1325]/92 to-[#091224]/95 p-6 shadow-[0_0_55px_-12px_rgba(245,158,11,0.35)] sm:p-8">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 px-3 py-1 text-[11px] font-black tracking-wider text-slate-950 uppercase">
+                <Crown className="h-3.5 w-3.5" />
+                Exclusive Nifty
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/20 px-3 py-1 text-[11px] font-black tracking-wider text-amber-200 uppercase">
+                <Clock className="h-3.5 w-3.5" />
+                Temporarily Paused
+              </span>
+            </div>
+            <h2 className="text-xl font-extrabold text-white">
+              Exclusive Nifty Page is Temporarily Paused
+            </h2>
+            <p className="text-xs leading-relaxed text-slate-300 sm:text-sm">
+              1H Gann NIFTY &amp; NIFTY FUT signals, ₹70–₹120 option chain scanning, background schedulers, and live polling are paused until you give the prompt to start it again.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-6">

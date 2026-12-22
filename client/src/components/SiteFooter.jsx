@@ -1,14 +1,5 @@
-import {
-  AlertTriangle,
-  Award,
-  Code2,
-  ExternalLink,
-  KeyRound,
-  Lock,
-  PhoneCall,
-  ShieldCheck,
-  UserPlus,
-} from 'lucide-react';
+import { ShieldCheck, Lock, PhoneCall, KeyRound, UserPlus, ExternalLink, Award, Code2, AlertTriangle } from 'lucide-react';
+import { PAUSED_FEATURES } from '../config/pausedFeatures.js';
 
 export default function SiteFooter({
   clientUser = null,
@@ -25,7 +16,10 @@ export default function SiteFooter({
     { id: 'market', label: 'Watchlist' },
     { id: 'builder', label: 'Strategy Builder' },
     { id: 'scanner', label: 'Scanner' },
-    { id: 'exclusive-nifty', label: 'Exclusive Nifty (PRO)' },
+    {
+      id: 'exclusive-nifty',
+      label: PAUSED_FEATURES.exclusiveNifty ? 'Exclusive Nifty (Paused)' : 'Exclusive Nifty (PRO)',
+    },
     { id: 'notifications', label: 'Notifications' },
     { id: 'ai', label: 'OK JAANU' },
     ...(isAdmin

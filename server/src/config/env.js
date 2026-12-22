@@ -174,5 +174,10 @@ export const config = {
     dailyMaxLossInr: Number(process.env.MYVIEW_DAILY_MAX_LOSS_INR ?? -10000),
     eventDatesCsv: (process.env.MYVIEW_EVENT_DATES || '').trim(),
   },
+  features: {
+    gannNifty500Paused: process.env.PAUSE_GANN_NIFTY500 ? process.env.PAUSE_GANN_NIFTY500 !== 'false' : true,
+    exclusiveNiftyPaused: process.env.PAUSE_EXCLUSIVE_NIFTY ? process.env.PAUSE_EXCLUSIVE_NIFTY !== 'false' : true,
+    scannerIncludeMcx: process.env.SCANNER_INCLUDE_MCX === 'true',
+  },
 };
 

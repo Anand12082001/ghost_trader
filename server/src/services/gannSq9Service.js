@@ -1503,6 +1503,35 @@ async function runGannScan({
 }
 
 /**
+ * Returns a clean structured payload when Gann NIFTY 500 stocks scanning is temporarily paused.
+ */
+export function buildPausedGannNifty500Payload() {
+  const now = new Date();
+  return {
+    paused: true,
+    pausedFeature: 'GANN_NIFTY_500',
+    pausedMessage: 'Gann Square of 9 NIFTY 500 stocks scanning is temporarily paused until you prompt to start it.',
+    dateKey: getIstClock(now).dateKey,
+    fetchedAt: now.toISOString(),
+    source: 'paused',
+    universe: 'NIFTY 500 (PAUSED)',
+    totalTracked: 0,
+    stocks: [],
+    suggestedStocks: [],
+    buySuggested: [],
+    sellSuggested: [],
+    removedStocks: [],
+    summary: {
+      accurateEntryCount: 0,
+      sellTriggeredCount: 0,
+      buyTriggeredCount: 0,
+      removedCount: 0,
+      tolerancePct: 0.002,
+    },
+  };
+}
+
+/**
  * Fetches all 500 NIFTY 500 live quotes & computes Gann Recommendation Resistance-High (SELL)
  * and Support-Low (BUY) entries, removing stocks immediately once kept High/Low is crossed.
  */
@@ -1825,6 +1854,7 @@ export function startGannAutoScheduler(options = {}) {
     storeImpl = mongoStore,
     intervalMs = 60_000,
     startupDelayMs = 2_000,
+    stocksScanPaused = false,
     isMarketOpenFn = isNseMarketOpen,
     getClockFn = getIstClock,
     symbols = NIFTY_500_SYMBOLS,
@@ -1833,6 +1863,7 @@ export function startGannAutoScheduler(options = {}) {
 
   const state = {
     enabled: true,
+    stocksScanPaused: Boolean(stocksScanPaused),
     scheduleIst: 'Every 1m (09:00–15:35 IST Mon–Fri) + Auto-EOD (15:35+ IST)',
     lastScanAt: null,
     lastCaptureMode: null,
@@ -1875,7 +1906,9 @@ export function startGannAutoScheduler(options = {}) {
       ]);
       if (saved) cachedSavedSnap = toStatusMeta(saved);
       if (savedIndex) cachedSavedIndexSnap = toStatusMeta(savedIndex);
-      const needsStocksScan = marketOpen || savedNeedsEodCatchup(saved, clock) || !saved?.stocks?.length;
+      const needsStocksScan =
+        !stocksScanPaused &&
+        (marketOpen || savedNeedsEodCatchup(saved, clock) || !saved?.stocks?.length);
       const needsIndexScan =
         typeof indexScanFn === 'function' &&
         (marketOpen || savedNeedsEodCatchup(savedIndex, clock) || !savedIndex?.stocks?.length);
