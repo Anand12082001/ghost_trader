@@ -40,7 +40,7 @@
       "requestMethod": "GET"
     },
     "nse-market-tick": {
-      "schedule": "*/15 9-16 * * 1-5",
+      "schedule": "*/30 10-15 * * 1-5",
       "timezone": "Asia/Kolkata",
       "path": "/api/cron/tick",
       "requestMethod": "GET"

@@ -44,22 +44,57 @@ const SCANNER_TABS = [
     label: 'Scanner 1 · 1H → 15m',
     rule1Label: '1H',
     rule2Label: '15m',
-    subtitle: 'Rule 1 (1H) → Rule 2 (15m) → Rule 3 (15m S/R Touch)',
+    shortUniverseLabel: 'NIFTY 50',
+    universeLabel: '50 NIFTY stocks',
+    defaultUniverseCount: 50,
+    openRefreshSec: 60,
+    hasExcel: false,
+    subtitle: 'NIFTY 50 · Rule 1 (1H) → Rule 2 (15m) → Rule 3 (15m S/R Touch)',
   },
   {
     id: '4h_1h',
     label: 'Scanner 2 · 4H → 1H',
     rule1Label: '4H',
     rule2Label: '1H',
-    subtitle: 'Rule 1 (4H) → Rule 2 (1H) → Rule 3 (1H S/R Touch)',
+    shortUniverseLabel: 'NSE F&O',
+    universeLabel: '218 NSE F&O stocks',
+    defaultUniverseCount: 218,
+    openRefreshSec: 180,
+    hasExcel: true,
+    excelTitle: 'Scanner 2 Daily Auto-Saved Excel (.xlsx)',
+    excelPrefix: 'scanner2-4h-1h',
+    subtitle: 'All NSE F&O (218) · Rule 1 (4H) → Rule 2 (1H) → Rule 3 (1H S/R Touch)',
+  },
+  {
+    id: '1d_4h',
+    label: 'Scanner 3 · 1D → 4H',
+    rule1Label: '1D',
+    rule2Label: '4H',
+    shortUniverseLabel: 'NSE F&O',
+    universeLabel: '218 NSE F&O stocks',
+    defaultUniverseCount: 218,
+    openRefreshSec: 300,
+    hasExcel: true,
+    excelTitle: 'Scanner 3 Daily Auto-Saved Excel (.xlsx)',
+    excelPrefix: 'scanner3-1d-4h',
+    subtitle: 'All NSE F&O (218) · Rule 1 (1D) → Rule 2 (4H) → Rule 3 (4H S/R Touch)',
   },
 ];
 
-const AUTO_SCAN_OPEN_SEC = 15;
-const AUTO_SCAN_CLOSED_SEC = 60;
+const AUTO_SCAN_OPEN_SEC = 60;
+const AUTO_SCAN_CLOSED_SEC = 180;
 
-function getRefreshSeconds(data) {
-  return data?.marketOpen ? AUTO_SCAN_OPEN_SEC : AUTO_SCAN_CLOSED_SEC;
+function normalizePresetId(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === '4h_1h' || clean === '4h-1h') return '4h_1h';
+  if (clean === '1d_4h' || clean === '1d-4h') return '1d_4h';
+  return '1h_15m';
+}
+
+function getRefreshSeconds(data, presetId = '1h_15m') {
+  if (!data?.marketOpen) return AUTO_SCAN_CLOSED_SEC;
+  const tab = SCANNER_TABS.find((t) => t.id === presetId);
+  return tab?.openRefreshSec || AUTO_SCAN_OPEN_SEC;
 }
 
 function formatStLevel(value) {
@@ -130,12 +165,20 @@ function playScannerEntryChime() {
 }
 
 export default function ScannerPage({
+  activePreset: activePresetProp = null,
+  onPresetChange = null,
+  siteKilled = false,
+  killSwitch = null,
   onSelectSymbol = null,
   onScanUpdated = null,
   onOpenNotifications = null,
 }) {
-  const [activePreset, setActivePreset] = useState('1h_15m'); // '1h_15m' | '4h_1h'
-  const [dataByPreset, setDataByPreset] = useState({ '1h_15m': null, '4h_1h': null });
+  const [activePreset, setActivePreset] = useState(() => normalizePresetId(activePresetProp));
+  const [dataByPreset, setDataByPreset] = useState({
+    '1h_15m': null,
+    '4h_1h': null,
+    '1d_4h': null,
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -144,6 +187,7 @@ export default function ScannerPage({
   const activeTabMeta = SCANNER_TABS.find((t) => t.id === activePreset) || SCANNER_TABS[0];
   const rule1TfLabel = data?.rule1Timeframe || activeTabMeta.rule1Label;
   const rule2TfLabel = data?.rule2Timeframe || activeTabMeta.rule2Label;
+  const universeShortLabel = data?.universe || activeTabMeta.shortUniverseLabel;
 
   const [appliedParams, setAppliedParams] = useState(DEFAULT_PARAMS);
   const [periodInput, setPeriodInput] = useState(String(DEFAULT_PARAMS.period));
@@ -154,8 +198,16 @@ export default function ScannerPage({
   const [showFailed, setShowFailed] = useState(false);
   const [showBatchFeed, setShowBatchFeed] = useState(true);
   const [showTradeMonitors, setShowTradeMonitors] = useState(true);
-  const [dailyExcelDates, setDailyExcelDates] = useState([]);
-  const [selectedExcelDate, setSelectedExcelDate] = useState('');
+  const [dailyExcelDatesByPreset, setDailyExcelDatesByPreset] = useState({
+    '4h_1h': [],
+    '1d_4h': [],
+  });
+  const [selectedExcelDateByPreset, setSelectedExcelDateByPreset] = useState({
+    '4h_1h': '',
+    '1d_4h': '',
+  });
+  const dailyExcelDates = dailyExcelDatesByPreset[activePreset] || [];
+  const selectedExcelDate = selectedExcelDateByPreset[activePreset] || '';
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [downloadingMaster, setDownloadingMaster] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -172,20 +224,33 @@ export default function ScannerPage({
   const [highlightedSymbol, setHighlightedSymbol] = useState('');
 
   const inFlightPresetsRef = useRef(new Set());
-  const dataByPresetRef = useRef({ '1h_15m': null, '4h_1h': null });
-  const activePresetRef = useRef('1h_15m');
+  const dataByPresetRef = useRef({ '1h_15m': null, '4h_1h': null, '1d_4h': null });
+  const activePresetRef = useRef(activePreset);
   activePresetRef.current = activePreset;
-  const seenNotificationIdsByPresetRef = useRef({ '1h_15m': new Set(), '4h_1h': new Set() });
-  const firstScanDoneByPresetRef = useRef({ '1h_15m': false, '4h_1h': false });
+  const seenNotificationIdsByPresetRef = useRef({
+    '1h_15m': new Set(),
+    '4h_1h': new Set(),
+    '1d_4h': new Set(),
+  });
+  const firstScanDoneByPresetRef = useRef({
+    '1h_15m': false,
+    '4h_1h': false,
+    '1d_4h': false,
+  });
 
   const runScan = useCallback(
     async ({ force = false, params = appliedParams, silent = false, preset = activePresetRef.current } = {}) => {
-      const targetPreset = preset === '4h_1h' ? '4h_1h' : '1h_15m';
+      if (siteKilled && force) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      const targetPreset = normalizePresetId(preset);
       if (inFlightPresetsRef.current.has(targetPreset)) return;
       inFlightPresetsRef.current.add(targetPreset);
       if (!silent && !dataByPresetRef.current[targetPreset]) {
         setLoading(true);
-      } else {
+      } else if (targetPreset === activePresetRef.current) {
         setRefreshing(true);
       }
       if (!silent) setErrorMsg('');
@@ -207,19 +272,27 @@ export default function ScannerPage({
           ...prev,
           [targetPreset]: res,
         }));
-        setCountdownSec(getRefreshSeconds(res));
+        if (targetPreset === activePresetRef.current) {
+          setCountdownSec(getRefreshSeconds(res, targetPreset));
+        }
         setErrorMsg('');
         onScanUpdated?.(res, targetPreset);
 
-        if (targetPreset === '4h_1h' && res?.dailyExcelExport) {
+        if ((targetPreset === '4h_1h' || targetPreset === '1d_4h') && res?.dailyExcelExport) {
           const av = Array.isArray(res.dailyExcelExport.availableDates)
             ? res.dailyExcelExport.availableDates
             : [];
           if (av.length > 0) {
-            setDailyExcelDates(av);
-            setSelectedExcelDate((prev) => prev || res.dailyExcelExport.dateKey || av[0]?.dateKey || '');
+            setDailyExcelDatesByPreset((prev) => ({ ...prev, [targetPreset]: av }));
+            setSelectedExcelDateByPreset((prev) => ({
+              ...prev,
+              [targetPreset]: prev[targetPreset] || res.dailyExcelExport.dateKey || av[0]?.dateKey || '',
+            }));
           } else if (res.dailyExcelExport.dateKey) {
-            setSelectedExcelDate((prev) => prev || res.dailyExcelExport.dateKey);
+            setSelectedExcelDateByPreset((prev) => ({
+              ...prev,
+              [targetPreset]: prev[targetPreset] || res.dailyExcelExport.dateKey,
+            }));
           }
         }
 
@@ -244,7 +317,9 @@ export default function ScannerPage({
           }
         }
       } catch (err) {
-        setErrorMsg(err?.message || 'Unable to run NIFTY 50 Supertrend scanner.');
+        if (!silent || targetPreset === activePresetRef.current) {
+          setErrorMsg(err?.message || 'Unable to run Supertrend scanner.');
+        }
       } finally {
         inFlightPresetsRef.current.delete(targetPreset);
         if (targetPreset === activePresetRef.current || inFlightPresetsRef.current.size === 0) {
@@ -253,46 +328,79 @@ export default function ScannerPage({
         }
       }
     },
-    [appliedParams, onScanUpdated, soundEnabled]
+    [appliedParams, onScanUpdated, siteKilled, soundEnabled]
   );
 
-  // Run automatically as soon as Scanner page opens (preload both Scanner 1 and Scanner 2)
-  useEffect(() => {
-    runScan({ force: false, params: appliedParams, preset: '1h_15m' });
-    runScan({ force: false, params: appliedParams, silent: true, preset: '4h_1h' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const loadExcelLogsForPreset = useCallback((targetPreset) => {
+    const clean = normalizePresetId(targetPreset);
+    if (clean !== '4h_1h' && clean !== '1d_4h') return;
+    api
+      .getScannerExcelDailyLogs(clean)
+      .then((logs) => {
+        if (Array.isArray(logs?.dates) && logs.dates.length > 0) {
+          setDailyExcelDatesByPreset((prev) => ({ ...prev, [clean]: logs.dates }));
+          setSelectedExcelDateByPreset((prev) => ({
+            ...prev,
+            [clean]: prev[clean] || logs.dates[0].dateKey,
+          }));
+        } else if (logs?.todayDateKey) {
+          setSelectedExcelDateByPreset((prev) => ({
+            ...prev,
+            [clean]: prev[clean] || logs.todayDateKey,
+          }));
+        }
+      })
+      .catch(() => {});
   }, []);
 
-  const handleSelectPreset = (nextPreset) => {
-    const clean = nextPreset === '4h_1h' ? '4h_1h' : '1h_15m';
-    setActivePreset(clean);
-    setErrorMsg('');
-    if (clean === '4h_1h') {
-      api
-        .getScanner2DailyLogs()
-        .then((logs) => {
-          if (Array.isArray(logs?.dates) && logs.dates.length > 0) {
-            setDailyExcelDates(logs.dates);
-            setSelectedExcelDate((prev) => prev || logs.dates[0].dateKey);
-          } else if (logs?.todayDateKey) {
-            setSelectedExcelDate((prev) => prev || logs.todayDateKey);
-          }
-        })
-        .catch(() => {});
+  // Load last scanned snapshots once on mount even when killed (and re-sync cleanly on Restart)
+  useEffect(() => {
+    const initial = activePresetRef.current;
+    runScan({ force: false, params: appliedParams, preset: initial });
+    loadExcelLogsForPreset(initial);
+    for (const tab of SCANNER_TABS) {
+      if (tab.id !== initial) {
+        runScan({ force: false, params: appliedParams, silent: true, preset: tab.id });
+      }
     }
-    if (!dataByPresetRef.current[clean]) {
-      setLoading(true);
-      runScan({ force: false, params: appliedParams, preset: clean });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteKilled]);
+
+  const handleSelectPreset = useCallback(
+    (nextPreset, notifyParent = true) => {
+      const clean = normalizePresetId(nextPreset);
+      setActivePreset(clean);
+      setErrorMsg('');
+      if (notifyParent) {
+        onPresetChange?.(clean);
+      }
+      loadExcelLogsForPreset(clean);
+      const cached = dataByPresetRef.current[clean];
+      setCountdownSec(getRefreshSeconds(cached, clean));
+      if (!cached) {
+        setLoading(true);
+        runScan({ force: false, params: appliedParams, preset: clean });
+      }
+    },
+    [appliedParams, loadExcelLogsForPreset, onPresetChange, runScan]
+  );
+
+  // Sync external dropdown selection from App navbar into ScannerPage
+  useEffect(() => {
+    if (!activePresetProp) return;
+    const cleanProp = normalizePresetId(activePresetProp);
+    if (cleanProp !== activePresetRef.current) {
+      handleSelectPreset(cleanProp, false);
     }
-  };
+  }, [activePresetProp, handleSelectPreset]);
 
   const handleDownloadDailyExcel = async () => {
     setDownloadingExcel(true);
     setErrorMsg('');
     try {
-      await api.downloadScanner2DailyExcel(selectedExcelDate || data?.dateKey || '');
+      await api.downloadScannerDailyExcel(activePreset, selectedExcelDate || data?.dateKey || '');
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to download Scanner 2 daily Excel sheet.');
+      setErrorMsg(err?.message || `Unable to download ${activeTabMeta.label} daily Excel sheet.`);
     } finally {
       setDownloadingExcel(false);
     }
@@ -302,17 +410,17 @@ export default function ScannerPage({
     setDownloadingMaster(true);
     setErrorMsg('');
     try {
-      await api.downloadScanner2MasterExcel();
+      await api.downloadScannerMasterExcel(activePreset);
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to download Scanner 2 Master Excel workbook.');
+      setErrorMsg(err?.message || `Unable to download ${activeTabMeta.label} Master Excel workbook.`);
     } finally {
       setDownloadingMaster(false);
     }
   };
 
-  // Live automatic rescan timer with visibility guard
+  // Live automatic rescan timer with visibility guard (paused completely when Master Kill Switch ON)
   useEffect(() => {
-    if (!autoRefresh) return undefined;
+    if (!autoRefresh || siteKilled) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       const curPreset = activePresetRef.current;
@@ -320,34 +428,25 @@ export default function ScannerPage({
       setCountdownSec((prev) => {
         if (prev <= 1) {
           const currentData = dataByPresetRef.current[curPreset];
-          const otherPreset = curPreset === '4h_1h' ? '1h_15m' : '4h_1h';
-          const otherData = dataByPresetRef.current[otherPreset];
           runScan({
-            force: Boolean(currentData?.marketOpen),
+            force: false,
             params: appliedParams,
             silent: true,
             preset: curPreset,
           });
-          if (!inFlightPresetsRef.current.has(otherPreset)) {
-            runScan({
-              force: Boolean(otherData?.marketOpen || currentData?.marketOpen),
-              params: appliedParams,
-              silent: true,
-              preset: otherPreset,
-            });
-          }
-          return getRefreshSeconds(currentData);
+          return getRefreshSeconds(currentData, curPreset);
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, appliedParams, runScan]);
+  }, [autoRefresh, appliedParams, runScan, siteKilled]);
 
   useOnNseRegularOpen(() => {
-    if (!autoRefresh) return;
-    void runScan({ force: true, params: appliedParams, silent: false, preset: '1h_15m' });
-    void runScan({ force: true, params: appliedParams, silent: true, preset: '4h_1h' });
+    if (!autoRefresh || siteKilled) return;
+    void runScan({ force: true, params: appliedParams, silent: activePresetRef.current !== '1h_15m', preset: '1h_15m' });
+    void runScan({ force: true, params: appliedParams, silent: activePresetRef.current !== '4h_1h', preset: '4h_1h' });
+    void runScan({ force: true, params: appliedParams, silent: activePresetRef.current !== '1d_4h', preset: '1d_4h' });
   });
 
   const handleApplyParams = (e) => {
@@ -453,7 +552,7 @@ export default function ScannerPage({
     return raw.filter((item) => (item.exchange || 'NSE') !== 'MCX');
   }, [data]);
 
-  const latestBatchSummary = data?.latestEntryBatch || null;
+  const latestBatchSummary = data?.latestEntryBatch || data?.liveEntryBatches?.[0] || null;
   const freshSet = useMemo(() => new Set(freshEntryIds), [freshEntryIds]);
   const tradeSummary = data?.tradeSummary || {};
   const monitoredTrades = useMemo(() => {
@@ -516,7 +615,7 @@ export default function ScannerPage({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-extrabold tracking-wide text-cyan-200 uppercase">
                 <Radio className="h-3.5 w-3.5 text-cyan-300" />
-                NIFTY 50 · Multi-Timeframe Scanner
+                {universeShortLabel} · Multi-Timeframe Scanner
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
@@ -532,7 +631,7 @@ export default function ScannerPage({
                 />
                 {autoRefresh
                   ? refreshing
-                    ? 'Scanning NIFTY 50...'
+                    ? `Scanning ${universeShortLabel}...`
                     : `Auto-Live (${countdownSec}s)`
                   : 'Auto-Scan Paused'}
               </span>
@@ -552,15 +651,15 @@ export default function ScannerPage({
               Live {rule1TfLabel} + {rule2TfLabel} Supertrend Support / Resistance Pullback Scanner
             </h2>
             <p className="max-w-3xl text-xs text-slate-300">
-              Automatically scans <strong className="text-white">50 NIFTY stocks</strong> across 3 sequential rules:
+              Automatically scans <strong className="text-white">{summary.universeCount ?? activeTabMeta.defaultUniverseCount} {universeShortLabel} stocks</strong> across 3 sequential rules:
               <span className="text-cyan-200"> Rule 1 ({rule1TfLabel} Supertrend BUY/SELL)</span> →
               <span className="text-indigo-200"> Rule 2 ({rule2TfLabel} Supertrend Match)</span> →
               <span className="text-emerald-200"> Rule 3 ({rule2TfLabel} Support / Resistance Touch ±{formattedTolPct}%)</span>.
             </p>
 
-            {/* Dual Scanner Preset Switcher (1H -> 15m & 4H -> 1H) */}
+            {/* Triple Scanner Preset Switcher (Scanner 1: 1H->15m, Scanner 2: 4H->1H, Scanner 3: 1D->4H F&O) */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <div className="inline-flex rounded-xl border border-white/15 bg-slate-950/75 p-1">
+              <div className="inline-flex flex-wrap rounded-xl border border-white/15 bg-slate-950/75 p-1">
                 {SCANNER_TABS.map((tab) => {
                   const isActive = activePreset === tab.id;
                   const tabPayload = dataByPreset[tab.id];
@@ -578,9 +677,11 @@ export default function ScannerPage({
                       title={tab.subtitle}
                       className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
                         isActive
-                          ? tab.id === '4h_1h'
-                            ? 'bg-gradient-to-r from-amber-500/35 to-orange-500/35 text-amber-100 ring-1 ring-amber-400/50'
-                            : 'bg-gradient-to-r from-cyan-500/35 to-indigo-500/35 text-cyan-100 ring-1 ring-cyan-400/50'
+                          ? tab.id === '1d_4h'
+                            ? 'bg-gradient-to-r from-fuchsia-500/35 to-purple-500/35 text-fuchsia-100 ring-1 ring-fuchsia-400/50'
+                            : tab.id === '4h_1h'
+                              ? 'bg-gradient-to-r from-amber-500/35 to-orange-500/35 text-amber-100 ring-1 ring-amber-400/50'
+                              : 'bg-gradient-to-r from-cyan-500/35 to-indigo-500/35 text-cyan-100 ring-1 ring-cyan-400/50'
                           : 'text-slate-400 hover:bg-white/5 hover:text-white'
                       }`}
                     >
@@ -675,11 +776,11 @@ export default function ScannerPage({
           )}
           <span>
             Evaluated: <strong className="text-slate-200">{summary.evaluated1hCount ?? 0}</strong> /{' '}
-            {summary.universeCount ?? 50} stocks
+            {summary.universeCount ?? activeTabMeta.defaultUniverseCount} stocks
           </span>
           {data?.cached && (
             <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-              Cached 10s
+              Cached
             </span>
           )}
         </div>
@@ -690,7 +791,7 @@ export default function ScannerPage({
             <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
               <div className="text-[11px] font-extrabold text-cyan-300 uppercase">Rule 1 · {rule1TfLabel} Supertrend</div>
               <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                Scans all NIFTY 50 equities on <strong>{rule1TfLabel} candles</strong> using Supertrend ({activeParams.period},{' '}
+                Scans all {universeShortLabel} equities on <strong>{rule1TfLabel} candles</strong> using Supertrend ({activeParams.period},{' '}
                 {activeParams.multiplier}) to identify active <strong>BUY</strong> or <strong>SELL</strong> trends.
               </p>
             </div>
@@ -782,7 +883,12 @@ export default function ScannerPage({
       </div>
 
       {/* Error Alert */}
-      {errorMsg && (
+      {siteKilled && (
+        <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-100">
+          Showing last scanned results (read-only). Live auto-scanning is paused by Master Kill Switch ({killSwitch?.reasonLabel || 'Market Closed'}).
+        </div>
+      )}
+      {errorMsg && !siteKilled && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" />
@@ -798,8 +904,8 @@ export default function ScannerPage({
         </div>
       )}
 
-      {/* Scanner 2 Auto-Saved Daily Dated Excel Export Strip */}
-      {activePreset === '4h_1h' && (
+      {/* Scanner 2 & Scanner 3 Auto-Saved Daily Dated Excel Export Strip */}
+      {activeTabMeta.hasExcel && (
         <div className="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/30 bg-emerald-500/[0.06] px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/20 text-emerald-200">
@@ -807,13 +913,15 @@ export default function ScannerPage({
             </span>
             <div>
               <div className="flex flex-wrap items-center gap-2 font-extrabold text-white">
-                <span>Scanner 2 Daily Auto-Saved Excel (.xlsx)</span>
+                <span>{activeTabMeta.excelTitle}</span>
                 <span className="rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black text-emerald-200">
-                  {data?.dailyExcelExport?.scripsCount ?? summary.finalCount ?? 0} scrips saved · {data?.dailyExcelExport?.fileName || `scanner2-4h-1h-${data?.dateKey || 'daily'}.xlsx`}
+                  {data?.dailyExcelExport?.scripsCount ?? summary.finalCount ?? 0} scrips saved ·{' '}
+                  {data?.dailyExcelExport?.fileName ||
+                    `${activeTabMeta.excelPrefix}-${data?.dateKey || 'daily'}.xlsx`}
                 </span>
               </div>
               <p className="mt-0.5 text-[11px] text-slate-300">
-                Automatically collects end-to-end Rule 3 telemetry (4H &amp; 1H Supertrend, touches, 0.5% SL / 1.0% Target, Hit Monitor, POP % &amp; 1H SMC) daily with date stamps.
+                Automatically collects end-to-end Rule 3 telemetry ({rule1TfLabel} &amp; {rule2TfLabel} Supertrend, touches, 0.5% SL / 1.0% Target, Hit Monitor, POP % &amp; 1H SMC) daily with date stamps.
               </p>
             </div>
           </div>
@@ -823,7 +931,12 @@ export default function ScannerPage({
               <select
                 aria-label="Select Dated Excel Export"
                 value={selectedExcelDate || dailyExcelDates[0]?.dateKey || ''}
-                onChange={(e) => setSelectedExcelDate(e.target.value)}
+                onChange={(e) =>
+                  setSelectedExcelDateByPreset((prev) => ({
+                    ...prev,
+                    [activePreset]: e.target.value,
+                  }))
+                }
                 className="rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-xs font-bold text-slate-100 outline-none focus:border-emerald-400"
               >
                 {dailyExcelDates.map((d) => (
@@ -866,10 +979,10 @@ export default function ScannerPage({
             <Layers className="h-4 w-4 text-slate-400" />
           </div>
           <div className="mt-1.5 text-2xl font-black text-white">
-            {summary.niftyCount ?? summary.universeCount ?? 50}
+            {summary.universeCount ?? summary.niftyCount ?? activeTabMeta.defaultUniverseCount}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            NIFTY 50 Equities · {summary.evaluated1hCount ?? 0} fetched
+            {universeShortLabel} Equities · {summary.evaluated1hCount ?? 0} fetched
           </div>
         </div>
 
@@ -1203,7 +1316,7 @@ export default function ScannerPage({
           <div className="mt-2.5">
             {notificationBatch.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/10 bg-slate-950/50 px-3 py-2.5 text-xs text-slate-400">
-                Waiting for live entries today — NIFTY 50 stocks satisfying all 3 rules will batch here automatically as they enter.
+                Waiting for live entries today — {universeShortLabel} stocks satisfying all 3 rules will batch here automatically as they enter.
               </div>
             ) : (
               <div className="grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -1404,10 +1517,10 @@ export default function ScannerPage({
           <h3 className="mt-2.5 text-sm font-extrabold text-white">
             {stageView === 'final'
               ? touchMode === 'today'
-                ? `No NIFTY 50 stock has touched ${rule2TfLabel} Supertrend S/R today (${currentIstDateKey}) yet`
+                ? `No ${universeShortLabel} stock has touched ${rule2TfLabel} Supertrend S/R today (${currentIstDateKey}) yet`
                 : touchMode === 'touching_now'
-                ? `No NIFTY 50 stock is actively touching ${rule2TfLabel} Supertrend Support/Resistance right now`
-                : `No NIFTY 50 stock passed all 3 (${rule1TfLabel} → ${rule2TfLabel}) Supertrend touch rules yet`
+                ? `No ${universeShortLabel} stock is actively touching ${rule2TfLabel} Supertrend Support/Resistance right now`
+                : `No ${universeShortLabel} stock passed all 3 (${rule1TfLabel} → ${rule2TfLabel}) Supertrend touch rules yet`
               : `No stocks matched this ${stageView.toUpperCase()} filter`}
           </h3>
           <p className="mx-auto mt-1.5 max-w-xl text-xs text-slate-400">
@@ -1417,7 +1530,7 @@ export default function ScannerPage({
               ? `${finalCounts.sinceFlip} instruments already touched ${rule2TfLabel} Supertrend S/R earlier in this trend. Switch to "Touched Since Flip" above to review them.`
               : (summary.rule2Count ?? 0) > 0 && stageView === 'final'
               ? `${summary.rule2Count} instruments satisfy Rule 1 (${rule1TfLabel}) + Rule 2 (${rule2TfLabel} alignment) and are waiting for a ±${formattedTolPct}% pullback to ${rule2TfLabel} Supertrend. Click "Rule 2 · ${rule1TfLabel} + ${rule2TfLabel} Match" above to view them or adjust Tolerance %.`
-              : 'Live scanner automatically re-evaluates all NIFTY 50 stocks on each cycle.'}
+              : `Live scanner automatically re-evaluates all ${activeTabMeta.universeLabel} on each cycle.`}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {stageView === 'final' && (touchMode === 'touching_now' || touchMode === 'today') && finalCounts.sinceFlip > 0 && (
@@ -1592,14 +1705,14 @@ export default function ScannerPage({
                 {(() => {
                   const r1Tf = item.rule1Timeframe || rule1TfLabel;
                   const r2Tf = item.rule2Timeframe || rule2TfLabel;
-                  const r1Signal = item.signalRule1 || item.signal4h || item.signal1h;
-                  const r1Level = item.supertrendRule1 ?? (r1Tf === '4H' ? item.supertrend4h : item.supertrend1h);
-                  const r1FlipIst = item.flipTimeRule1Ist || (r1Tf === '4H' ? item.flipTime4hIst : item.flipTime1hIst);
-                  const r1Bars = item.barsInTrendRule1 ?? (r1Tf === '4H' ? item.barsInTrend4h : item.barsInTrend1h);
-                  const r2Signal = item.signalRule2 || (r2Tf === '1H' ? item.signal1h : item.signal15m);
-                  const r2Level = item.supertrendRule2 ?? (r2Tf === '1H' ? item.supertrend1h : item.supertrend15m);
-                  const r2FlipIst = item.flipTimeRule2Ist || (r2Tf === '1H' ? item.flipTime1hIst : item.flipTime15mIst);
-                  const r2Bars = item.barsInTrendRule2 ?? (r2Tf === '1H' ? item.barsInTrend1h : item.barsInTrend15m);
+                  const r1Signal = item.signalRule1 || (r1Tf === '1D' ? item.signal1d : r1Tf === '4H' ? item.signal4h : item.signal1h);
+                  const r1Level = item.supertrendRule1 ?? (r1Tf === '1D' ? item.supertrend1d : r1Tf === '4H' ? item.supertrend4h : item.supertrend1h);
+                  const r1FlipIst = item.flipTimeRule1Ist || (r1Tf === '1D' ? item.flipTime1dIst : r1Tf === '4H' ? item.flipTime4hIst : item.flipTime1hIst);
+                  const r1Bars = item.barsInTrendRule1 ?? (r1Tf === '1D' ? item.barsInTrend1d : r1Tf === '4H' ? item.barsInTrend4h : item.barsInTrend1h);
+                  const r2Signal = item.signalRule2 || (r2Tf === '4H' ? item.signal4h : r2Tf === '1H' ? item.signal1h : item.signal15m);
+                  const r2Level = item.supertrendRule2 ?? (r2Tf === '4H' ? item.supertrend4h : r2Tf === '1H' ? item.supertrend1h : item.supertrend15m);
+                  const r2FlipIst = item.flipTimeRule2Ist || (r2Tf === '4H' ? item.flipTime4hIst : r2Tf === '1H' ? item.flipTime1hIst : item.flipTime15mIst);
+                  const r2Bars = item.barsInTrendRule2 ?? (r2Tf === '4H' ? item.barsInTrend4h : r2Tf === '1H' ? item.barsInTrend1h : item.barsInTrend15m);
                   return (
                     <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5">
@@ -1684,7 +1797,7 @@ export default function ScannerPage({
                 {item.rule3Passed && item.smc?.available && (
                   <div>
                     <div className="mt-2 text-[9px] font-extrabold tracking-wider text-cyan-300/90 uppercase">
-                      1H Candles Smart Money Concepts (Rule 3 Match)
+                      {item.smc?.timeframe || '1H'} Candles Smart Money Concepts (Rule 3 Match)
                     </div>
                     <SmcIndicatorStrip smc={item.smc} />
                   </div>

@@ -19,6 +19,7 @@ export function createApp({
   momentumMonitor = null,
   gannScheduler = null,
   marketOpenScheduler = null,
+  killSwitchService = null,
   clientAuthService = null,
   accountCallbackService = null,
   adminNotificationService = null,
@@ -60,6 +61,7 @@ export function createApp({
       momentumMonitor,
       gannScheduler,
       marketOpenScheduler,
+      killSwitchService,
       clientAuthService,
       accountCallbackService,
       adminNotificationService,
@@ -70,12 +72,14 @@ export function createApp({
     })
   );
 
-  const clientDist = path.resolve(__dirname, '../../client/dist');
-  if (fs.existsSync(clientDist)) {
-    app.use(express.static(clientDist));
-    app.get(/^(?!\/api).*/, (_req, res) => {
-      res.sendFile(path.join(clientDist, 'index.html'));
-    });
+  if (!config.vercel?.isVercel) {
+    const clientDist = path.resolve(__dirname, '../../client/dist');
+    if (fs.existsSync(clientDist)) {
+      app.use(express.static(clientDist));
+      app.get(/^(?!\/api).*/, (_req, res) => {
+        res.sendFile(path.join(clientDist, 'index.html'));
+      });
+    }
   }
 
   app.use((err, _req, res, _next) => {

@@ -128,6 +128,8 @@ function mergeLiveTickIntoCandles(prevCandles, tick, intervalMinutes) {
 export default function MarketExplorer({
   initialSymbol = 'RELIANCE',
   isSamplePreview = false,
+  siteKilled = false,
+  killSwitch = null,
 }) {
   const [symbol, setSymbol] = useState(initialSymbol);
   const [inputSymbol, setInputSymbol] = useState(initialSymbol);
@@ -136,7 +138,7 @@ export default function MarketExplorer({
   const [interval, setIntervalState] = useState(15);
   const [chartType, setChartType] = useState('candles');
   const [liveEnabled, setLiveEnabled] = useState(true);
-  const [pollSeconds, setPollSeconds] = useState(5);
+  const [pollSeconds, setPollSeconds] = useState(15);
   const marketOpen = useNseMarketOpen();
 
   const [marketData, setMarketData] = useState(null);
@@ -220,10 +222,10 @@ export default function MarketExplorer({
       if (isSamplePreview) return;
       setWatchlistLoading(true);
       try {
-        const res = await api.getWatchlist(targetSymbols.join(','), force);
+        const res = await api.getWatchlist(targetSymbols.join(','), siteKilled ? false : force);
         if (Array.isArray(res?.items)) {
           setWatchlistItems(res.items);
-          setWatchlistSyncedAt(new Date().toISOString());
+          setWatchlistSyncedAt(res.updatedAt || new Date().toISOString());
         }
       } catch {
         // keep previous quotes visible on transient poll failure
@@ -231,7 +233,7 @@ export default function MarketExplorer({
         setWatchlistLoading(false);
       }
     },
-    [isSamplePreview, watchlistSymbols]
+    [isSamplePreview, watchlistSymbols, siteKilled]
   );
 
   useEffect(() => {
@@ -340,6 +342,10 @@ export default function MarketExplorer({
 
   const loadMarketData = useCallback(
     async (sym = symbol, exch = exchange, seg = segment, intv = interval) => {
+      if (siteKilled && !isSamplePreview) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setErrorMsg('');
       setTickStatus('');
@@ -379,17 +385,21 @@ export default function MarketExplorer({
         setLoading(false);
       }
     },
-    [isSamplePreview, symbol, exchange, segment, interval]
+    [isSamplePreview, symbol, exchange, segment, interval, siteKilled]
   );
 
   // Full chart + quote fetch on symbol/exchange/segment/interval change
   useEffect(() => {
+    if (siteKilled && !isSamplePreview) {
+      setLoading(false);
+      return;
+    }
     loadMarketData(symbol, exchange, segment, interval);
-  }, [symbol, exchange, segment, interval, isSamplePreview, loadMarketData]);
+  }, [symbol, exchange, segment, interval, isSamplePreview, loadMarketData, siteKilled]);
 
-  // Fast live price & active candle polling (paused automatically after market close)
+  // Fast live price & active candle polling (paused automatically after market close or Master Kill Switch)
   useEffect(() => {
-    if (!liveEnabled || isSamplePreview || !marketOpen) return undefined;
+    if (!liveEnabled || isSamplePreview || !marketOpen || siteKilled) return undefined;
 
     let cancelled = false;
     const pollTick = async () => {
@@ -402,7 +412,7 @@ export default function MarketExplorer({
             tradingSymbol: symbol,
           }),
           watchlistSymbols.length > 0
-            ? api.getWatchlist(watchlistSymbols.join(','), true).catch(() => null)
+            ? api.getWatchlist(watchlistSymbols.join(','), false).catch(() => null)
             : Promise.resolve(null),
         ]);
         if (cancelled) return;
@@ -444,7 +454,7 @@ export default function MarketExplorer({
       window.clearInterval(timerId);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [liveEnabled, isSamplePreview, marketOpen, symbol, exchange, segment, interval, pollSeconds, watchlistSymbols, triggerPriceFlash]);
+  }, [liveEnabled, isSamplePreview, marketOpen, siteKilled, symbol, exchange, segment, interval, pollSeconds, watchlistSymbols, triggerPriceFlash]);
 
   const handleSearch = (e) => {
     e.preventDefault();

@@ -277,11 +277,11 @@ export default function GannSq9Section({
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         if (!isNifty500Paused) {
-          loadScan(activeSubView === 'stocks');
+          loadScan(false);
         }
-        loadIndexScan(true);
+        loadIndexScan(false);
       }
-    }, 10_000);
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, marketOpen, activeSubView, isNifty500Paused, loadScan, loadIndexScan]);
 
@@ -587,7 +587,7 @@ export default function GannSq9Section({
                   }`}
                 >
                   <Clock className="h-3.5 w-3.5" />
-                  {!marketOpen ? 'Market Closed · Saved Scan' : autoRefresh ? 'Live Track (10s)' : 'Auto Paused'}
+                  {!marketOpen ? 'Market Closed · Saved Scan' : autoRefresh ? 'Live Track (60s)' : 'Auto Paused'}
                 </button>
 
                 <button

@@ -275,6 +275,8 @@ function NiftyBiasCard({ biasData, source }) {
 
 export default function BuySellBiasSection({
   compact = false,
+  siteKilled = false,
+  killSwitch = null,
   onOpenFullBias,
   onBiasUpdated,
 }) {
@@ -331,11 +333,13 @@ export default function BuySellBiasSection({
 
   const loadBias = useCallback(
     async (refresh = true, intv = indicatorInterval) => {
+      const effectiveRefresh = siteKilled ? false : refresh;
       setErrorMsg('');
       try {
-        const data = await api.getBias(refresh, intv);
+        const data = await api.getBias(effectiveRefresh, intv);
         applyServerBias(data);
         if (
+          !siteKilled &&
           !upgradedSchemaRef.current &&
           data?.weights?.indicators &&
           data.weights.indicators.schemaVersion !== 2
@@ -350,10 +354,11 @@ export default function BuySellBiasSection({
         setLoading(false);
       }
     },
-    [indicatorInterval, applyServerBias]
+    [indicatorInterval, applyServerBias, siteKilled]
   );
 
   const handleManualSync = async () => {
+    if (siteKilled) return;
     setSyncing(true);
     setErrorMsg('');
     try {
@@ -367,21 +372,21 @@ export default function BuySellBiasSection({
   };
 
   useEffect(() => {
-    loadBias(marketOpen, indicatorInterval);
-  }, [loadBias, indicatorInterval, marketOpen]);
+    loadBias(!siteKilled && marketOpen, indicatorInterval);
+  }, [loadBias, indicatorInterval, marketOpen, siteKilled]);
 
   useEffect(() => {
-    if (!autoSync || compact || !marketOpen) return undefined;
+    if (!autoSync || compact || !marketOpen || siteKilled) return undefined;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadBias(true, indicatorInterval);
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [autoSync, compact, indicatorInterval, loadBias, marketOpen]);
+  }, [autoSync, compact, indicatorInterval, loadBias, marketOpen, siteKilled]);
 
   useOnNseRegularOpen(() => {
-    if (autoSync && !compact) {
+    if (autoSync && !compact && !siteKilled) {
       loadBias(true, indicatorInterval);
     }
   });

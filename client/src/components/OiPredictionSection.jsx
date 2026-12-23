@@ -93,7 +93,7 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
       if (document.visibilityState === 'visible') {
         loadOi(false);
       }
-    }, 15000);
+    }, 60_000);
     return () => clearInterval(timer);
   }, [autoRefresh, marketOpen, loadOi]);
 
@@ -325,7 +325,7 @@ export default function OiPredictionSection({ compact = false, onOpenFull = null
               }`}
             >
               <Clock className="h-3.5 w-3.5" />
-              {!marketOpen ? 'Market Closed · Saved OI' : autoRefresh ? 'Auto-Refresh (15s)' : 'Auto-Refresh Off'}
+              {!marketOpen ? 'Market Closed · Saved OI' : autoRefresh ? 'Auto-Refresh (60s)' : 'Auto-Refresh Off'}
             </button>
 
             <button

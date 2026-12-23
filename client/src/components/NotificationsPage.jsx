@@ -45,6 +45,7 @@ export function buildAllNotifications({
   momentumSnapshot = null,
   scannerData = null,
   scanner4hData = null,
+  scanner1dData = null,
   adminNotifications = [],
 }) {
   const scannerItems = [];
@@ -66,6 +67,13 @@ export function buildAllNotifications({
           _tfPair: `${e.rule1Timeframe || '4H'}→${e.rule2Timeframe || '1H'}`,
         }))
       : []),
+    ...(Array.isArray(scanner1dData?.notificationBatch)
+      ? scanner1dData.notificationBatch.map((e) => ({
+          ...e,
+          _scannedAt: scanner1dData?.scannedAt,
+          _tfPair: `${e.rule1Timeframe || '1D'}→${e.rule2Timeframe || '4H'}`,
+        }))
+      : []),
   ];
 
   for (const entry of combinedBatches) {
@@ -73,8 +81,12 @@ export function buildAllNotifications({
     const isMcx = entry.exchange === 'MCX';
     const isTargetHit = entry.eventType === 'TARGET_HIT';
     const isSlHit = entry.eventType === 'SL_HIT';
-    const r1Tf = entry.rule1Timeframe || (entry.preset === '4h_1h' ? '4H' : '1H');
-    const r2Tf = entry.rule2Timeframe || (entry.preset === '4h_1h' ? '1H' : '15m');
+    const r1Tf =
+      entry.rule1Timeframe ||
+      (entry.preset === '1d_4h' ? '1D' : entry.preset === '4h_1h' ? '4H' : '1H');
+    const r2Tf =
+      entry.rule2Timeframe ||
+      (entry.preset === '1d_4h' ? '4H' : entry.preset === '4h_1h' ? '1H' : '15m');
     const tfPair = entry._tfPair || `${r1Tf}→${r2Tf}`;
     const tsMs = toEpochMs(entry.enteredAt || entry._scannedAt);
     const badge = isTargetHit
@@ -106,7 +118,7 @@ export function buildAllNotifications({
       category: 'scanner',
       subType: isMcx
         ? `${tfPair} · MCX${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`
-        : `${tfPair} · NIFTY 50${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`,
+        : `${tfPair} · ${entry.preset === '1d_4h' || entry.preset === '4h_1h' ? 'NSE F&O' : 'NIFTY 50'}${entry.batchNumber ? ` #B${entry.batchNumber}` : ''}`,
       symbol: entry.symbol,
       badge,
       tone,
@@ -507,7 +519,7 @@ export default function NotificationsPage({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-400">
-                Live Scanner entering batches (NIFTY 50 &amp; MCX), Gann Sq 9 triggers, Admin announcements, and momentum radar alerts
+                Live Scanner entering batches (Scanner 1, 2 &amp; 3 · NIFTY 50 &amp; NSE F&amp;O), Gann Sq 9 triggers, Admin announcements, and momentum radar alerts
                 {lastSyncedAt
                   ? ` · Synced ${new Date(lastSyncedAt).toLocaleTimeString('en-IN', {
                       hour12: false,

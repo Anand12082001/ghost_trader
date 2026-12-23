@@ -18,9 +18,13 @@ import {
   LogIn,
   Mail,
   MapPin,
+  PauseCircle,
   Phone,
   PhoneCall,
+  Play,
+  Power,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -35,7 +39,12 @@ export default function AdminPanelPage({
   onOpenTab,
   onOpenApiSettings,
   onNotificationsUpdated = null,
+  killSwitch = null,
+  killSwitchBusy = false,
+  onKillSwitchAction = null,
 }) {
+  const [adminKillSwitch, setAdminKillSwitch] = useState(null);
+  const effectiveKillSwitch = adminKillSwitch || killSwitch;
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -87,12 +96,14 @@ export default function AdminPanelPage({
     setLoading(true);
     setErrorMsg('');
     try {
-      const [clientsRes, mailRes, callbacksRes, notifRes] = await Promise.all([
+      const [clientsRes, mailRes, callbacksRes, notifRes, ksRes] = await Promise.all([
         api.getAdminClients(),
         api.getAdminMailConfig().catch(() => null),
         api.getAdminAccountCallbacks().catch(() => null),
         api.getAdminNotifications().catch(() => null),
+        api.getAdminKillSwitch().catch(() => null),
       ]);
+      if (ksRes) setAdminKillSwitch(ksRes);
       setData(clientsRes);
       if (clientsRes?.serverNow) {
         const parsedServerMs = Date.parse(clientsRes.serverNow);
@@ -702,6 +713,129 @@ export default function AdminPanelPage({
                   Refresh Data
                 </button>
               </div>
+            </div>
+
+            {/* Master Kill Switch Control Panel (Admin Only) */}
+            <div
+              className={`mt-5 rounded-2xl border p-4 sm:p-5 ${
+                effectiveKillSwitch?.killed
+                  ? 'border-rose-400/50 bg-gradient-to-r from-rose-950/65 via-slate-950/75 to-amber-950/45'
+                  : 'border-emerald-400/40 bg-gradient-to-r from-emerald-950/50 via-slate-950/75 to-cyan-950/40'
+              }`}
+            >
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-black tracking-wider uppercase ${
+                        effectiveKillSwitch?.killed
+                          ? 'border-rose-400/60 bg-rose-500/25 text-rose-100'
+                          : 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                      }`}
+                    >
+                      <Power className="h-3 w-3" />
+                      {effectiveKillSwitch?.killed ? 'Master Kill Switch: PAUSED / OFF' : 'Master Kill Switch: LIVE / RUNNING'}
+                    </span>
+                    <span className="rounded-full border border-white/15 bg-black/40 px-2.5 py-0.5 text-[10px] font-bold text-slate-200">
+                      Mode: {effectiveKillSwitch?.mode || 'AUTO'}
+                    </span>
+                    {effectiveKillSwitch?.nextHoliday && (
+                      <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                        Next Holiday: {effectiveKillSwitch.nextHoliday.dateKey} ({effectiveKillSwitch.nextHoliday.name})
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-sm font-extrabold text-white sm:text-base">
+                    {effectiveKillSwitch?.reasonLabel || 'Auto Schedule Active (09:15 AM – 04:00 PM IST)'}
+                  </h3>
+                  <p className="text-[11px] text-slate-300">
+                    Controls <strong>All Scanners (1, 2 &amp; 3), NIFTY Bias, Watchlist, Notifications &amp; Live Radar</strong>. Automatically starts at <strong>09:15 AM IST</strong> on market days, turns OFF after <strong>04:00 PM IST</strong>, and stays OFF on weekends &amp; NSE holidays.
+                  </p>
+                  <p className="text-[11px] text-cyan-200">
+                    {effectiveKillSwitch?.nextTransitionLabel || '09:15 AM – 04:00 PM IST (Mon–Fri, excl. NSE Holidays)'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={killSwitchBusy}
+                    onClick={async () => {
+                      await onKillSwitchAction?.('pause');
+                      const fresh = await api.getAdminKillSwitch().catch(() => null);
+                      if (fresh) setAdminKillSwitch(fresh);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/60 bg-rose-500/25 px-3.5 py-2 text-xs font-extrabold text-rose-100 transition hover:bg-rose-500/35 disabled:opacity-50"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5" />
+                    Pause Website Now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={killSwitchBusy}
+                    onClick={async () => {
+                      await onKillSwitchAction?.('restart');
+                      const fresh = await api.getAdminKillSwitch().catch(() => null);
+                      if (fresh) setAdminKillSwitch(fresh);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/60 bg-emerald-500/25 px-3.5 py-2 text-xs font-extrabold text-emerald-100 transition hover:bg-emerald-500/35 disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Restart Website Now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={killSwitchBusy}
+                    onClick={async () => {
+                      await onKillSwitchAction?.('auto');
+                      const fresh = await api.getAdminKillSwitch().catch(() => null);
+                      if (fresh) setAdminKillSwitch(fresh);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-100 transition hover:bg-cyan-500/25 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Auto (09:15–16:00)
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-3.5 flex flex-wrap gap-2">
+                {[
+                  { key: 'scanners', label: 'Scanners 1, 2 & 3' },
+                  { key: 'niftyBias', label: 'NIFTY Bias' },
+                  { key: 'watchlist', label: 'Watchlist' },
+                  { key: 'notifications', label: 'Notifications' },
+                  { key: 'liveRadar', label: 'Live Radar' },
+                ].map((sc) => {
+                  const active = Boolean(effectiveKillSwitch?.scopes?.[sc.key] ?? !effectiveKillSwitch?.killed);
+                  return (
+                    <span
+                      key={sc.key}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-bold ${
+                        active
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                          : 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-400' : 'bg-rose-400'}`}
+                      />
+                      {sc.label}: {active ? 'LIVE' : 'PAUSED'}
+                    </span>
+                  );
+                })}
+              </div>
+
+              {Array.isArray(effectiveKillSwitch?.history) && effectiveKillSwitch.history.length > 0 && (
+                <div className="mt-3 border-t border-white/10 pt-2.5 text-[10px] text-slate-300">
+                  <span className="font-bold text-slate-400 uppercase">Recent Switch Log:</span>{' '}
+                  {effectiveKillSwitch.history.slice(0, 3).map((h, i) => (
+                    <span key={`${h.at}-${i}`} className="mr-3 inline-block">
+                      <strong className="text-white">{h.action}</strong> ({h.atIst} by {h.actor})
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Command Center Activity Links Grid */}

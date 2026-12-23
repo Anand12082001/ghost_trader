@@ -1,3 +1,5 @@
+import { createBoundedCache } from './boundedCache.js';
+
 const YAHOO_SYMBOL_ALIASES = {
   NIFTY: '^NSEI',
   NIFTY50: '^NSEI',
@@ -20,8 +22,9 @@ const INTERVAL_MAP = {
 
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 
-// In-memory resilience cache used ONLY when upstream public endpoints transiently fail
-const lastGoodCache = new Map();
+// Bounded LRU+TTL resilience cache used ONLY when upstream public endpoints transiently fail
+// Keeps Vercel Fluid Compute heap lean even across 218+ F&O multi-timeframe scans
+const lastGoodCache = createBoundedCache({ maxEntries: 120, ttlMs: 15 * 60_000 });
 
 export function toYahooSymbol(tradingSymbol, exchange = 'NSE') {
   const clean = String(tradingSymbol || '')
@@ -133,7 +136,7 @@ async function fetchYahooChartRaw(yahooSymbol, interval, range, fetchImpl = fetc
   throw lastError || new Error(`Failed to reach market feed for ${yahooSymbol}`);
 }
 
-function buildQuoteFromResults({ primaryResult, intradayResult, candles, exchange }) {
+function buildQuoteFromResults({ primaryResult, intradayResult, candles, exchange, cfgInterval = '' }) {
   const meta = intradayResult?.meta || primaryResult?.meta || {};
   const fallbackMeta = primaryResult?.meta || {};
   const intradayCandles = intradayResult ? extractCandlesFromYahooResult(intradayResult) : [];
@@ -144,10 +147,16 @@ function buildQuoteFromResults({ primaryResult, intradayResult, candles, exchang
       (candles.length ? candles[candles.length - 1][4] : 0)
   );
 
-  // Prefer previousClose (yesterday's close) over chartPreviousClose (which can be 5d/6mo ago)
+  // Prefer previousClose (yesterday's close); on daily bars without a separate intraday fetch,
+  // use the prior daily candle's close before falling back to 1Y chartPreviousClose.
+  const priorDailyClose =
+    !intradayResult && cfgInterval === '1d' && candles.length >= 2
+      ? candles[candles.length - 2][4]
+      : null;
   const prevClose = Number(
     meta.previousClose ??
       fallbackMeta.previousClose ??
+      priorDailyClose ??
       meta.chartPreviousClose ??
       fallbackMeta.chartPreviousClose ??
       lastPrice
@@ -221,7 +230,7 @@ function buildQuoteFromResults({ primaryResult, intradayResult, candles, exchang
 }
 
 export async function fetchPublicMarketChart(
-  { tradingSymbol = 'RELIANCE', exchange = 'NSE', intervalInMinutes = 15 },
+  { tradingSymbol = 'RELIANCE', exchange = 'NSE', intervalInMinutes = 15, includeIntraday = true },
   fetchImpl = fetch
 ) {
   const yahooSymbol = toYahooSymbol(tradingSymbol, exchange);
@@ -229,7 +238,7 @@ export async function fetchPublicMarketChart(
   const cacheKey = `${yahooSymbol}:${cfg.interval}`;
 
   try {
-    const needSeparateIntraday = cfg.range !== '1d';
+    const needSeparateIntraday = Boolean(includeIntraday) && cfg.range !== '1d';
     const [primaryRes, intradayRes] = await Promise.all([
       fetchYahooChartRaw(yahooSymbol, cfg.interval, cfg.range, fetchImpl),
       needSeparateIntraday
@@ -243,6 +252,7 @@ export async function fetchPublicMarketChart(
       intradayResult: intradayRes || (cfg.range === '1d' ? primaryRes : null),
       candles,
       exchange,
+      cfgInterval: cfg.interval,
     });
 
     const data = {
@@ -252,10 +262,14 @@ export async function fetchPublicMarketChart(
       staleFallback: false,
       fetchedAt: new Date().toISOString(),
     };
-    lastGoodCache.set(cacheKey, data);
+    const cachedCandles = candles.length > 260 ? candles.slice(-260) : candles;
+    lastGoodCache.set(cacheKey, {
+      ...data,
+      candles: cachedCandles,
+    });
     return data;
   } catch (err) {
-    const cached = lastGoodCache.get(cacheKey);
+    const cached = lastGoodCache.get(cacheKey, { ignoreTtl: true });
     if (cached) {
       return {
         ...cached,

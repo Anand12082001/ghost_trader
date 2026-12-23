@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -17,6 +17,7 @@ import {
   LogOut,
   Palette,
   PhoneCall,
+  Power,
   Radio,
   RefreshCw,
   Scale,
@@ -30,31 +31,33 @@ import {
   X,
 } from 'lucide-react';
 import AccessibilityMenu from './components/AccessibilityMenu.jsx';
-import AdminPanelPage from './components/AdminPanelPage.jsx';
-import AuthPanel from './components/AuthPanel.jsx';
 import BuySellBiasSection from './components/BuySellBiasSection.jsx';
 import ClientAuthModal from './components/ClientAuthModal.jsx';
 import CornerMomentumMonitor from './components/CornerMomentumMonitor.jsx';
-import ExclusiveNiftyPage from './components/ExclusiveNiftyPage.jsx';
 import FreeTradingAccountModal from './components/FreeTradingAccountModal.jsx';
-import GannSq9Section from './components/GannSq9Section.jsx';
-import HistoryPage from './components/HistoryPage.jsx';
 import LandingShowcase from './components/LandingShowcase.jsx';
+import KillSwitchBanner from './components/KillSwitchBanner.jsx';
 import MarginsPanel from './components/MarginsPanel.jsx';
 import MarketBackground3D, {
   DEFAULT_BG_THEME,
   THEME_PRESETS,
 } from './components/MarketBackground3D.jsx';
-import MarketChatbot from './components/MarketChatbot.jsx';
-import MarketExplorer from './components/MarketExplorer.jsx';
 import NotificationsPage, { buildAllNotifications } from './components/NotificationsPage.jsx';
-import ScannerPage from './components/ScannerPage.jsx';
 import OiPredictionSection from './components/OiPredictionSection.jsx';
-import RawJsonInspector from './components/RawJsonInspector.jsx';
 import SiteFooter from './components/SiteFooter.jsx';
-import StrategyBuilderPage from './components/StrategyBuilderPage.jsx';
 import SummaryCards from './components/SummaryCards.jsx';
-import TipsReportPage from './components/TipsReportPage.jsx';
+
+const AdminPanelPage = lazy(() => import('./components/AdminPanelPage.jsx'));
+const AuthPanel = lazy(() => import('./components/AuthPanel.jsx'));
+const ExclusiveNiftyPage = lazy(() => import('./components/ExclusiveNiftyPage.jsx'));
+const GannSq9Section = lazy(() => import('./components/GannSq9Section.jsx'));
+const HistoryPage = lazy(() => import('./components/HistoryPage.jsx'));
+const MarketChatbot = lazy(() => import('./components/MarketChatbot.jsx'));
+const MarketExplorer = lazy(() => import('./components/MarketExplorer.jsx'));
+const RawJsonInspector = lazy(() => import('./components/RawJsonInspector.jsx'));
+const ScannerPage = lazy(() => import('./components/ScannerPage.jsx'));
+const StrategyBuilderPage = lazy(() => import('./components/StrategyBuilderPage.jsx'));
+const TipsReportPage = lazy(() => import('./components/TipsReportPage.jsx'));
 import { api, setClientToken } from './services/api.js';
 import { PAUSED_FEATURES } from './config/pausedFeatures.js';
 import { formatDateTime } from './utils/formatters.js';
@@ -104,6 +107,11 @@ export default function App() {
   const [momentumSnapshot, setMomentumSnapshot] = useState(null);
   const [scannerData, setScannerData] = useState(null);
   const [scanner4hData, setScanner4hData] = useState(null);
+  const [scanner1dData, setScanner1dData] = useState(null);
+  const [selectedScannerPreset, setSelectedScannerPreset] = useState('1h_15m');
+  const [killSwitch, setKillSwitch] = useState(null);
+  const [killSwitchBusy, setKillSwitchBusy] = useState(false);
+  const siteKilled = Boolean(killSwitch?.killed);
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [notificationsRefreshing, setNotificationsRefreshing] = useState(false);
   const [notificationsSyncedAt, setNotificationsSyncedAt] = useState(null);
@@ -136,17 +144,25 @@ export default function App() {
   });
   const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [showProductsMenu, setShowProductsMenu] = useState(false);
+  const [showScannerMenu, setShowScannerMenu] = useState(false);
   const productsMenuRef = useRef(null);
+  const scannerMenuRef = useRef(null);
 
   useEffect(() => {
-    if (!showProductsMenu) return undefined;
+    if (!showProductsMenu && !showScannerMenu) return undefined;
     const onDocClick = (e) => {
       if (productsMenuRef.current && !productsMenuRef.current.contains(e.target)) {
         setShowProductsMenu(false);
       }
+      if (scannerMenuRef.current && !scannerMenuRef.current.contains(e.target)) {
+        setShowScannerMenu(false);
+      }
     };
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setShowProductsMenu(false);
+      if (e.key === 'Escape') {
+        setShowProductsMenu(false);
+        setShowScannerMenu(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     window.addEventListener('keydown', onKeyDown);
@@ -154,7 +170,7 @@ export default function App() {
       document.removeEventListener('mousedown', onDocClick);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [showProductsMenu]);
+  }, [showProductsMenu, showScannerMenu]);
 
   const openFreeAccountModal = useCallback(() => {
     setShowFreeAccountModal(true);
@@ -190,9 +206,15 @@ export default function App() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [clientRes, status, wl, biasRes] = await Promise.all([
+      const [clientRes, status, ksRes] = await Promise.all([
         api.getClientAuthStatus().catch(() => ({ authenticated: false, user: null })),
         api.getAuthStatus().catch(() => ({ connected: false })),
+        api.getKillSwitchStatus().catch(() => null),
+      ]);
+      const isKilledNow = Boolean(ksRes?.killed);
+      if (ksRes) setKillSwitch(ksRes);
+
+      const [wl, biasRes] = await Promise.all([
         api.getWatchlist().catch(() => ({ items: [] })),
         api.getBias(false).catch(() => null),
       ]);
@@ -212,6 +234,7 @@ export default function App() {
         setMomentumSnapshot(null);
         setScannerData(null);
         setScanner4hData(null);
+        setScanner1dData(null);
         setAdminNotifications([]);
         setActiveTab('overview');
       } else {
@@ -222,16 +245,18 @@ export default function App() {
           api.getGannIndexOptions(false).catch(() => null),
           api.getLiveMomentumMonitor(false).catch(() => null),
           api.getUserNotifications().catch(() => null),
-          api.getScanner({ preset: '1h_15m', force: false, includeMcx: false }).catch(() => null),
-          api.getScanner({ preset: '4h_1h', force: false, includeMcx: false }).catch(() => null),
+          api.getScanner({ preset: '1h_15m', force: false, includeMcx: false, compact: true }).catch(() => null),
+          api.getScanner({ preset: '4h_1h', force: false, includeMcx: false, compact: true }).catch(() => null),
+          api.getScanner({ preset: '1d_4h', force: false, includeMcx: false, compact: true }).catch(() => null),
         ])
-          .then(([gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes]) => {
+          .then(([gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes, scan1dRes]) => {
             if (gannRes) setGannNifty500Data(gannRes);
             if (idxRes) setGannIndexData(idxRes);
             if (momRes) setMomentumSnapshot(momRes);
             if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
             if (scanRes) setScannerData(scanRes);
             if (scan4hRes) setScanner4hData(scan4hRes);
+            if (scan1dRes) setScanner1dData(scan1dRes);
             setNotificationsSyncedAt(new Date().toISOString());
           })
           .catch(() => {
@@ -262,6 +287,35 @@ export default function App() {
     loadData(false);
   }, [loadData]);
 
+  // Listen for Master Kill Switch 503 updates & poll lightweight status every 30s
+  useEffect(() => {
+    const onKillSwitchEvent = (evt) => {
+      if (evt?.detail) setKillSwitch(evt.detail);
+    };
+    window.addEventListener('gt:kill-switch-update', onKillSwitchEvent);
+    const pollKillSwitch = () => {
+      if (document.visibilityState === 'hidden') return;
+      api
+        .getKillSwitchStatus()
+        .then((next) => {
+          if (next) {
+            setKillSwitch((prev) => {
+              if (prev?.killed && !next.killed) {
+                window.setTimeout(() => void loadData(false), 50);
+              }
+              return next;
+            });
+          }
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(pollKillSwitch, 120_000);
+    return () => {
+      window.removeEventListener('gt:kill-switch-update', onKillSwitchEvent);
+      window.clearInterval(timer);
+    };
+  }, [loadData]);
+
   // Listen for API 401 CLIENT_AUTH_REQUIRED events cleanly
   useEffect(() => {
     const onAuthRequired = () => {
@@ -281,9 +335,9 @@ export default function App() {
     return () => window.removeEventListener('gt:client-auth-required', onAuthRequired);
   }, [openClientAuth]);
 
-  // Auto-refresh Overview watchlist & NIFTY Bias every 10s while visible & market is open
+  // Auto-refresh Overview watchlist & NIFTY Bias every 10s while visible & market is open (and not killed)
   useEffect(() => {
-    if (!marketOpen || isSamplePreview || activeTab !== 'overview') return undefined;
+    if (!marketOpen || isSamplePreview || activeTab !== 'overview' || siteKilled) return undefined;
     let cancelled = false;
 
     const refreshOverviewFeeds = async () => {
@@ -291,7 +345,7 @@ export default function App() {
       try {
         const [wl, biasRes] = await Promise.all([
           api.getWatchlist().catch(() => null),
-          api.getBias(Boolean(clientUser)).catch(() => null),
+          api.getBias(false).catch(() => null),
         ]);
         if (!cancelled && Array.isArray(wl?.items) && wl.items.length > 0) {
           setWatchlist(wl.items);
@@ -304,33 +358,36 @@ export default function App() {
       }
     };
 
-    const timerId = window.setInterval(refreshOverviewFeeds, 10_000);
+    const timerId = window.setInterval(refreshOverviewFeeds, 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [marketOpen, isSamplePreview, activeTab, clientUser]);
+  }, [marketOpen, isSamplePreview, activeTab, clientUser, siteKilled]);
 
-  // Refresh Admin notifications (plus Gann & Scanner batches while markets are open) every 30s
+  // Refresh Admin notifications (plus Gann & Scanner batches while markets are open & not killed) every 30s
   useEffect(() => {
-    if (!clientUser) return undefined;
+    if (!clientUser || siteKilled) return undefined;
     let cancelled = false;
     const refreshBackgroundNotifications = async () => {
       if (document.visibilityState === 'hidden') return;
       try {
         const shouldPollMarketGann = marketOpen && activeTab !== 'gann';
         const shouldPollScanner = marketOpen && activeTab !== 'scanner';
-        const [admNotifRes, gannRes, idxRes, scanRes, scan4hRes] = await Promise.all([
+        const [admNotifRes, gannRes, idxRes, scanRes, scan4hRes, scan1dRes] = await Promise.all([
           api.getUserNotifications().catch(() => null),
           shouldPollMarketGann && !PAUSED_FEATURES.gannNifty500
             ? api.getGannNifty500(false).catch(() => null)
             : Promise.resolve(null),
           shouldPollMarketGann ? api.getGannIndexOptions(false).catch(() => null) : Promise.resolve(null),
           shouldPollScanner
-            ? api.getScanner({ preset: '1h_15m', force: false, includeMcx: false }).catch(() => null)
+            ? api.getScanner({ preset: '1h_15m', force: false, includeMcx: false, compact: true }).catch(() => null)
             : Promise.resolve(null),
           shouldPollScanner
-            ? api.getScanner({ preset: '4h_1h', force: false, includeMcx: false }).catch(() => null)
+            ? api.getScanner({ preset: '4h_1h', force: false, includeMcx: false, compact: true }).catch(() => null)
+            : Promise.resolve(null),
+          shouldPollScanner
+            ? api.getScanner({ preset: '1d_4h', force: false, includeMcx: false, compact: true }).catch(() => null)
             : Promise.resolve(null),
         ]);
         if (!cancelled && Array.isArray(admNotifRes?.items)) {
@@ -340,17 +397,18 @@ export default function App() {
         if (!cancelled && idxRes) setGannIndexData(idxRes);
         if (!cancelled && scanRes) setScannerData(scanRes);
         if (!cancelled && scan4hRes) setScanner4hData(scan4hRes);
+        if (!cancelled && scan1dRes) setScanner1dData(scan1dRes);
         if (!cancelled) setNotificationsSyncedAt(new Date().toISOString());
       } catch {
         // Non-blocking notification refresh
       }
     };
-    const timerId = window.setInterval(refreshBackgroundNotifications, 30_000);
+    const timerId = window.setInterval(refreshBackgroundNotifications, 120_000);
     return () => {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [marketOpen, clientUser, activeTab]);
+  }, [marketOpen, clientUser, activeTab, siteKilled]);
 
   const notificationFeed = useMemo(
     () =>
@@ -360,9 +418,18 @@ export default function App() {
         momentumSnapshot,
         scannerData,
         scanner4hData,
+        scanner1dData,
         adminNotifications,
       }),
-    [gannNifty500Data, gannIndexData, momentumSnapshot, scannerData, scanner4hData, adminNotifications]
+    [
+      gannNifty500Data,
+      gannIndexData,
+      momentumSnapshot,
+      scannerData,
+      scanner4hData,
+      scanner1dData,
+      adminNotifications,
+    ]
   );
 
   const unreadNotificationCount = useMemo(() => {
@@ -398,18 +465,19 @@ export default function App() {
   }, [notificationFeed]);
 
   const refreshAllNotifications = useCallback(async () => {
-    if (!clientUser) return;
+    if (!clientUser || siteKilled) return;
     setNotificationsRefreshing(true);
     try {
-      const [gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes] = await Promise.all([
+      const [gannRes, idxRes, momRes, admNotifRes, scanRes, scan4hRes, scan1dRes] = await Promise.all([
         PAUSED_FEATURES.gannNifty500
           ? Promise.resolve(null)
           : api.getGannNifty500(marketOpen).catch(() => null),
         api.getGannIndexOptions(marketOpen).catch(() => null),
         api.getLiveMomentumMonitor(marketOpen).catch(() => null),
         api.getUserNotifications().catch(() => null),
-        api.getScanner({ preset: '1h_15m', force: Boolean(marketOpen), includeMcx: false }).catch(() => null),
-        api.getScanner({ preset: '4h_1h', force: Boolean(marketOpen), includeMcx: false }).catch(() => null),
+        api.getScanner({ preset: '1h_15m', force: Boolean(marketOpen), includeMcx: false, compact: true }).catch(() => null),
+        api.getScanner({ preset: '4h_1h', force: Boolean(marketOpen), includeMcx: false, compact: true }).catch(() => null),
+        api.getScanner({ preset: '1d_4h', force: Boolean(marketOpen), includeMcx: false, compact: true }).catch(() => null),
       ]);
       if (gannRes) setGannNifty500Data(gannRes);
       if (idxRes) setGannIndexData(idxRes);
@@ -417,11 +485,12 @@ export default function App() {
       if (Array.isArray(admNotifRes?.items)) setAdminNotifications(admNotifRes.items);
       if (scanRes) setScannerData(scanRes);
       if (scan4hRes) setScanner4hData(scan4hRes);
+      if (scan1dRes) setScanner1dData(scan1dRes);
       setNotificationsSyncedAt(new Date().toISOString());
     } finally {
       setNotificationsRefreshing(false);
     }
-  }, [clientUser, marketOpen]);
+  }, [clientUser, marketOpen, siteKilled]);
 
   // Immediately kick off Gann Sq 9, Excel NIFTY 50 Bias, and Scanner services when NSE regular session opens @ 9:15 AM IST
   useOnNseRegularOpen(() => {
@@ -452,6 +521,7 @@ export default function App() {
 
   const handleTabSelect = (tabId) => {
     setShowProductsMenu(false);
+    setShowScannerMenu(false);
     if (tabId !== 'overview' && !clientUser) {
       openClientAuth('login', {
         nextTab: tabId,
@@ -460,6 +530,21 @@ export default function App() {
       return;
     }
     setActiveTab(tabId);
+  };
+
+  const handleSelectScannerPreset = (presetId = '1h_15m') => {
+    const clean = presetId === '4h_1h' || presetId === '1d_4h' ? presetId : '1h_15m';
+    setShowProductsMenu(false);
+    setShowScannerMenu(false);
+    setSelectedScannerPreset(clean);
+    if (!clientUser) {
+      openClientAuth('login', {
+        nextTab: 'scanner',
+        reason: 'Only the Homepage is public. Please log in or sign up to unlock the Live Scanners.',
+      });
+      return;
+    }
+    setActiveTab('scanner');
   };
 
   const handleToggleSamplePreview = async () => {
@@ -500,6 +585,29 @@ export default function App() {
 
   const isAdmin = clientUser?.role === 'admin';
 
+  const handleAdminKillSwitchAction = useCallback(
+    async (action, note = '') => {
+      if (!isAdmin) return;
+      setKillSwitchBusy(true);
+      setErrorMsg('');
+      try {
+        const res = await api.setAdminKillSwitch({ action, note });
+        const nextStatus = res?.status || res?.killSwitch || null;
+        if (nextStatus) {
+          setKillSwitch(nextStatus);
+          if (!nextStatus.killed) {
+            await loadData(false);
+          }
+        }
+      } catch (err) {
+        setErrorMsg(err?.message || 'Unable to update Master Kill Switch.');
+      } finally {
+        setKillSwitchBusy(false);
+      }
+    },
+    [isAdmin, loadData]
+  );
+
   const handleClientAuthenticated = async (user) => {
     const nextTab = clientAuthModal.nextTab;
     setClientUser(user);
@@ -524,6 +632,9 @@ export default function App() {
     setGannNifty500Data(null);
     setGannIndexData(null);
     setMomentumSnapshot(null);
+    setScannerData(null);
+    setScanner4hData(null);
+    setScanner1dData(null);
     setAdminNotifications([]);
     setIsSamplePreview(false);
     setShowAuthModal(false);
@@ -558,6 +669,32 @@ export default function App() {
     },
   ];
   const isProductActive = productItems.some((p) => p.id === activeTab);
+
+  const scannerMenuItems = [
+    {
+      id: '1h_15m',
+      label: 'Scanner 1 · 1H → 15m',
+      shortTag: '1H→15m',
+      subtitle: 'NIFTY 50 · 1H Trend + 15m Match + S/R Touch',
+      payload: scannerData,
+    },
+    {
+      id: '4h_1h',
+      label: 'Scanner 2 · 4H → 1H',
+      shortTag: '4H→1H F&O',
+      subtitle: 'All 218 NSE F&O · 4H Trend + 1H Match + Daily Excel',
+      payload: scanner4hData,
+    },
+    {
+      id: '1d_4h',
+      label: 'Scanner 3 · 1D → 4H',
+      shortTag: '1D→4H F&O',
+      subtitle: 'All 218 NSE F&O · 1D Trend + 4H Match + Excel',
+      payload: scanner1dData,
+    },
+  ];
+  const activeScannerMenuItem =
+    scannerMenuItems.find((s) => s.id === selectedScannerPreset) || scannerMenuItems[0];
 
   const statusPill = authStatus?.connected
     ? {
@@ -754,6 +891,35 @@ export default function App() {
 
                 {isAdmin && (
                   <>
+                    {killSwitch && (
+                      <button
+                        type="button"
+                        disabled={killSwitchBusy}
+                        onClick={() =>
+                          handleAdminKillSwitchAction(killSwitch.killed ? 'restart' : 'pause')
+                        }
+                        title={
+                          killSwitch.killed
+                            ? 'Admin Master Kill Switch: Click to Restart Website'
+                            : 'Admin Master Kill Switch: Click to Pause Website'
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-50 ${
+                          killSwitch.killed
+                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                            : 'border-rose-400/55 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30'
+                        }`}
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        <span>
+                          {killSwitchBusy
+                            ? 'Updating...'
+                            : killSwitch.killed
+                              ? 'Restart Site'
+                              : 'Kill Switch · LIVE'}
+                        </span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => handleTabSelect('admin')}
@@ -919,7 +1085,95 @@ export default function App() {
                   </div>
 
                   {renderNavTab({ id: 'market', label: 'Watchlist', icon: CandlestickChart })}
-                  {renderNavTab({ id: 'scanner', label: 'Scanner', icon: Radio })}
+
+                  {/* Scanner Dropdown (Scanner 1, Scanner 2, Scanner 3) */}
+                  <div ref={scannerMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowProductsMenu(false);
+                        setShowScannerMenu((v) => !v);
+                      }}
+                      aria-expanded={showScannerMenu}
+                      aria-haspopup="menu"
+                      title={!clientUser ? 'Sign in required to unlock Scanners' : 'Live Scanners 1, 2 & 3'}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                        activeTab === 'scanner'
+                          ? 'border border-emerald-400/40 bg-emerald-500/18 text-white shadow-sm'
+                          : !clientUser
+                            ? 'border border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
+                            : 'border border-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <Radio className="h-3.5 w-3.5" />
+                      <span>Scanner</span>
+                      {activeTab === 'scanner' && (
+                        <span className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200">
+                          {activeScannerMenuItem.shortTag}
+                        </span>
+                      )}
+                      {!clientUser && <Lock className="h-2.5 w-2.5 text-amber-400/80" />}
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                          showScannerMenu ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {showScannerMenu && (
+                      <div
+                        role="menu"
+                        aria-label="Scanner Menu"
+                        className="glass-panel-glow absolute top-full left-0 z-50 mt-2 w-72 rounded-2xl p-1.5 shadow-2xl"
+                      >
+                        {scannerMenuItems.map((item) => {
+                          const isSelected =
+                            activeTab === 'scanner' && selectedScannerPreset === item.id;
+                          const matchCount = item.payload?.summary?.finalCount;
+                          const todayCount = item.payload?.summary?.touchedTodayCount ?? 0;
+                          const locked = !clientUser;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => handleSelectScannerPreset(item.id)}
+                              aria-current={isSelected ? 'page' : undefined}
+                              className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition ${
+                                isSelected
+                                  ? 'border border-emerald-400/40 bg-emerald-500/18 text-white'
+                                  : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                              }`}
+                            >
+                              <Radio className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-1.5 font-bold">
+                                  <span>{item.label}</span>
+                                  <span className="flex items-center gap-1">
+                                    {!locked && Number.isFinite(Number(matchCount)) && (
+                                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-200 tabular-nums">
+                                        {matchCount}
+                                      </span>
+                                    )}
+                                    {!locked && todayCount > 0 && (
+                                      <span className="rounded border border-emerald-400/45 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-black text-emerald-200 tabular-nums">
+                                        {todayCount}d
+                                      </span>
+                                    )}
+                                    {locked && <Lock className="h-2.5 w-2.5 text-amber-400/80" />}
+                                  </span>
+                                </div>
+                                <div className="truncate text-[10px] text-slate-400">
+                                  {item.subtitle}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   {renderNavTab({
                     id: 'notifications',
                     label: 'Notifications',
@@ -997,6 +1251,16 @@ export default function App() {
               </button>
             </div>
           </div>
+        )}
+
+        {siteKilled && (
+          <KillSwitchBanner
+            killSwitch={killSwitch}
+            scopeName="All Scanners · NIFTY Bias · Watchlist · Notifications · Live Radar"
+            isAdmin={isAdmin}
+            busy={killSwitchBusy}
+            onAction={handleAdminKillSwitchAction}
+          />
         )}
 
         {isSamplePreview && (
@@ -1130,10 +1394,19 @@ export default function App() {
         {clientUser && activeTab === 'bias' && (
           <BuySellBiasSection
             isAdmin={isAdmin}
+            siteKilled={siteKilled}
+            killSwitch={killSwitch}
             onBiasUpdated={(nextBias) => setNiftyBias(nextBias)}
           />
         )}
 
+        <Suspense
+          fallback={
+            <div className="glass-panel rounded-2xl p-8 text-center text-xs text-slate-400">
+              Loading module...
+            </div>
+          }
+        >
         {clientUser && activeTab === 'gann' && (
           <GannSq9Section
             onSelectSymbol={handleSelectSymbol}
@@ -1152,9 +1425,16 @@ export default function App() {
 
         {clientUser && activeTab === 'scanner' && (
           <ScannerPage
+            activePreset={selectedScannerPreset}
+            onPresetChange={setSelectedScannerPreset}
+            siteKilled={siteKilled}
+            killSwitch={killSwitch}
             onSelectSymbol={handleSelectSymbol}
             onScanUpdated={(res, preset = '1h_15m') => {
-              if (preset === '4h_1h' || res?.preset === '4h_1h') {
+              const p = preset || res?.preset || '1h_15m';
+              if (p === '1d_4h') {
+                setScanner1dData(res);
+              } else if (p === '4h_1h') {
                 setScanner4hData(res);
               } else {
                 setScannerData(res);
@@ -1172,6 +1452,7 @@ export default function App() {
             scannerBatches={[
               ...(scannerData?.liveEntryBatches || []),
               ...(scanner4hData?.liveEntryBatches || []),
+              ...(scanner1dData?.liveEntryBatches || []),
             ].sort((a, b) => Date.parse(b.enteredAt || 0) - Date.parse(a.enteredAt || 0))}
             gannItems={notificationFeed.gannItems}
             otherItems={notificationFeed.otherItems}
@@ -1180,7 +1461,7 @@ export default function App() {
             lastSyncedAt={notificationsSyncedAt}
             niftyBias={niftyBias}
             authStatus={authStatus}
-            marketOpen={marketOpen}
+            marketOpen={marketOpen && !siteKilled}
             mcxMarketOpen={false}
             isAdmin={isAdmin}
             onRefresh={refreshAllNotifications}
@@ -1203,6 +1484,8 @@ export default function App() {
           <MarketExplorer
             initialSymbol={selectedSymbol}
             isSamplePreview={isSamplePreview}
+            siteKilled={siteKilled}
+            killSwitch={killSwitch}
           />
         )}
 
@@ -1211,6 +1494,9 @@ export default function App() {
             onOpenTab={handleTabSelect}
             onOpenApiSettings={() => setShowAuthModal(true)}
             onNotificationsUpdated={refreshAllNotifications}
+            killSwitch={killSwitch}
+            killSwitchBusy={killSwitchBusy}
+            onKillSwitchAction={handleAdminKillSwitchAction}
           />
         )}
 
@@ -1221,6 +1507,7 @@ export default function App() {
         {isAdmin && activeTab === 'raw' && (
           <RawJsonInspector dashboard={dashboard} authStatus={authStatus} />
         )}
+        </Suspense>
       </main>
 
       <SiteFooter
@@ -1250,7 +1537,9 @@ export default function App() {
           onSnapshotUpdated={setMomentumSnapshot}
           scannerData={scannerData}
           scanner4hData={scanner4hData}
-          onOpenScanner={() => handleTabSelect('scanner')}
+          scanner1dData={scanner1dData}
+          siteKilled={siteKilled}
+          onOpenScanner={(preset) => handleSelectScannerPreset(preset || selectedScannerPreset)}
         />
       )}
 
@@ -1269,6 +1558,7 @@ export default function App() {
                   Close OK JAANU
                 </button>
               </div>
+              <Suspense fallback={null}>
               <MarketChatbot
                 drawerMode
                 contextSymbol={selectedSymbol}
@@ -1278,6 +1568,7 @@ export default function App() {
                   handleSelectSymbol(sym);
                 }}
               />
+              </Suspense>
             </div>
           )}
 
@@ -1314,6 +1605,7 @@ export default function App() {
           className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-[#020510]/85 p-3 backdrop-blur-md sm:items-center sm:p-5"
         >
           <div className="my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl overflow-y-auto sm:max-h-[90dvh]">
+            <Suspense fallback={null}>
             <AuthPanel
               authStatus={authStatus}
               isSamplePreview={isSamplePreview}
@@ -1327,6 +1619,7 @@ export default function App() {
                 await loadData(false);
               }}
             />
+            </Suspense>
           </div>
         </div>
       )}

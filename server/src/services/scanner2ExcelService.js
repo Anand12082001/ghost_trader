@@ -10,6 +10,32 @@ export const DEFAULT_SCANNER2_DAILY_INDEX_FILE = path.join(
   config.dataDir,
   'scanner2-4h-1h-daily-index.json'
 );
+export const DEFAULT_SCANNER3_DAILY_INDEX_FILE = path.join(
+  config.dataDir,
+  'scanner3-1d-4h-daily-index.json'
+);
+
+export function getScannerExcelPresetConfig(preset = '4h_1h') {
+  const clean = String(preset || '4h_1h').trim().toLowerCase();
+  if (clean === '1d_4h' || clean === '1d-4h' || clean === 'scanner3') {
+    return {
+      preset: '1d_4h',
+      filePrefix: 'scanner3-1d-4h',
+      sheetPrefix: 'Scanner3',
+      masterFileName: SCANNER3_MASTER_FILENAME,
+      rule1Label: '1D',
+      rule2Label: '4H',
+    };
+  }
+  return {
+    preset: '4h_1h',
+    filePrefix: 'scanner2-4h-1h',
+    sheetPrefix: 'Scanner2',
+    masterFileName: SCANNER2_MASTER_FILENAME,
+    rule1Label: '4H',
+    rule2Label: '1H',
+  };
+}
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -247,86 +273,90 @@ export function buildXlsxBuffer(sheets = []) {
   return Buffer.concat([...localParts, centralDirBuf, eocd]);
 }
 
-const SCANNER2_FINAL_COLUMNS = [
-  { key: 'dateKey', header: 'Date (IST)', width: 12 },
-  { key: 'symbol', header: 'Symbol', width: 14 },
-  { key: 'label', header: 'Instrument Name', width: 22 },
-  { key: 'exchange', header: 'Exchange', width: 10 },
-  { key: 'assetClass', header: 'Asset Class', width: 16 },
-  { key: 'sector', header: 'Sector', width: 18 },
-  { key: 'signal', header: 'Signal', width: 10 },
-  { key: 'priceCurrency', header: 'Currency', width: 10 },
-  { key: 'feedSource', header: 'Data Feed', width: 16 },
-  { key: 'ltp', header: 'LTP (INR)', width: 12 },
-  { key: 'dayChangePct', header: 'Day Change %', width: 13 },
-  { key: 'rule1Timeframe', header: 'Rule 1 TF', width: 11 },
-  { key: 'signalRule1', header: '4H Signal', width: 11 },
-  { key: 'supertrendRule1', header: '4H Supertrend Level', width: 18 },
-  { key: 'flipTimeRule1Ist', header: '4H Flip Time (IST)', width: 20 },
-  { key: 'barsInTrendRule1', header: '4H Bars In Trend', width: 15 },
-  { key: 'closeRule1', header: '4H Close', width: 12 },
-  { key: 'rule2Timeframe', header: 'Rule 2 TF', width: 11 },
-  { key: 'signalRule2', header: '1H Signal', width: 11 },
-  { key: 'supertrendRule2', header: '1H Supertrend Level', width: 18 },
-  { key: 'flipTimeRule2Ist', header: '1H Flip Time (IST)', width: 20 },
-  { key: 'barsInTrendRule2', header: '1H Bars In Trend', width: 15 },
-  { key: 'closeRule2', header: '1H Close', width: 12 },
-  { key: 'supportOrResistanceType', header: 'Rule 3 S/R Type', width: 16 },
-  { key: 'supportOrResistanceLabel', header: 'Rule 3 S/R Label', width: 24 },
-  { key: 'rule3Passed', header: 'Rule 3 Passed', width: 13 },
-  { key: 'touchingNow', header: 'Touching Now', width: 13 },
-  { key: 'touchedToday', header: 'Touched Today', width: 14 },
-  { key: 'touchCountToday', header: 'Today Touch Count', width: 16 },
-  { key: 'touchedTodayTimeIst', header: 'Today Touch Time (IST)', width: 22 },
-  { key: 'isFirstTouchAfterSignal', header: '1st Touch After Signal', width: 20 },
-  { key: 'touchedSinceFlip', header: 'Touched Since Flip', width: 16 },
-  { key: 'exactTouch', header: 'Exact Touch', width: 12 },
-  { key: 'touchCount', header: 'Total Touch Count', width: 16 },
-  { key: 'priorTouchCount', header: 'Touched Before Count', width: 18 },
-  { key: 'liveDistancePct', header: 'Live Gap %', width: 12 },
-  { key: 'flipStartLevelRule2', header: '1H Flip Start ST Level', width: 19 },
-  { key: 'lastTouchTimeIst', header: 'Last Touch Time (IST)', width: 22 },
-  { key: 'lastTouchPrice', header: 'Last Touch Price', width: 15 },
-  { key: 'lastTouchStLevel', header: 'Last Touch ST Level', width: 17 },
-  { key: 'lastTouchDistancePct', header: 'Last Touch Gap %', width: 15 },
-  { key: 'priorTouchesTimeline', header: 'Prior Touches Timeline', width: 34 },
-  { key: 'entryPrice', header: 'Entry Price (INR)', width: 16 },
-  { key: 'stopLoss', header: 'Stop Loss 0.5% (INR)', width: 18 },
-  { key: 'target', header: 'Target 1.0% (INR)', width: 17 },
-  { key: 'riskRewardRatio', header: 'Risk:Reward', width: 12 },
-  { key: 'tradeStatus', header: 'Monitor Status', width: 15 },
-  { key: 'currentLtp', header: 'Monitor LTP (INR)', width: 16 },
-  { key: 'pnlPct', header: 'Monitor PnL %', width: 14 },
-  { key: 'enteredAtIst', header: 'Monitor Entered (IST)', width: 20 },
-  { key: 'exitPrice', header: 'Exit Price (INR)', width: 15 },
-  { key: 'exitTimeIst', header: 'Exit Time (IST)', width: 20 },
-  { key: 'popPct', header: 'POP %', width: 10 },
-  { key: 'popSampleSize', header: 'POP Samples', width: 12 },
-  { key: 'popWins', header: 'POP Wins', width: 10 },
-  { key: 'popLosses', header: 'POP Losses', width: 11 },
-  { key: 'popExpectancyPct', header: 'POP Expectancy %', width: 16 },
-  { key: 'popTimeframe', header: 'POP Backtest TF', width: 15 },
-  { key: 'smcAvailable', header: '1H SMC Available', width: 15 },
-  { key: 'smcSignal', header: '1H SMC Signal', width: 15 },
-  { key: 'smcBias', header: '1H SMC Bias', width: 13 },
-  { key: 'smcScore', header: '1H SMC Score', width: 13 },
-  { key: 'smcConfluence', header: '1H SMC Confluence', width: 17 },
-  { key: 'smcStructureEvent', header: '1H SMC Structure', width: 18 },
-  { key: 'smcIntradayTrend', header: '1H SMC Trend', width: 14 },
-  { key: 'smcHtfTrend', header: '1H SMC HTF Trend', width: 16 },
-  { key: 'smcZone', header: '1H SMC Zone', width: 14 },
-  { key: 'smcRangePosPct', header: '1H SMC Range %', width: 15 },
-  { key: 'smcRangeLow', header: '1H SMC Range Low', width: 16 },
-  { key: 'smcEquilibrium', header: '1H SMC Equilibrium', width: 16 },
-  { key: 'smcRangeHigh', header: '1H SMC Range High', width: 16 },
-  { key: 'smcOrderBlock', header: '1H SMC Order Block', width: 28 },
-  { key: 'smcFvg', header: '1H SMC FVG', width: 26 },
-  { key: 'smcLiquidity', header: '1H SMC Liquidity', width: 26 },
-  { key: 'smcSummary', header: '1H SMC Summary', width: 42 },
-  { key: 'firstCapturedAtIst', header: 'First Captured Today (IST)', width: 22 },
-  { key: 'lastUpdatedAtIst', header: 'Last Updated (IST)', width: 22 },
-  { key: 'appearancesCount', header: 'Scans Captured', width: 14 },
-];
+export function buildScannerExcelColumns(rule1Label = '4H', rule2Label = '1H') {
+  return [
+    { key: 'dateKey', header: 'Date (IST)', width: 12 },
+    { key: 'symbol', header: 'Symbol', width: 14 },
+    { key: 'label', header: 'Instrument Name', width: 22 },
+    { key: 'exchange', header: 'Exchange', width: 10 },
+    { key: 'assetClass', header: 'Asset Class', width: 16 },
+    { key: 'sector', header: 'Sector', width: 18 },
+    { key: 'signal', header: 'Signal', width: 10 },
+    { key: 'priceCurrency', header: 'Currency', width: 10 },
+    { key: 'feedSource', header: 'Data Feed', width: 16 },
+    { key: 'ltp', header: 'LTP (INR)', width: 12 },
+    { key: 'dayChangePct', header: 'Day Change %', width: 13 },
+    { key: 'rule1Timeframe', header: 'Rule 1 TF', width: 11 },
+    { key: 'signalRule1', header: `${rule1Label} Signal`, width: 11 },
+    { key: 'supertrendRule1', header: `${rule1Label} Supertrend Level`, width: 18 },
+    { key: 'flipTimeRule1Ist', header: `${rule1Label} Flip Time (IST)`, width: 20 },
+    { key: 'barsInTrendRule1', header: `${rule1Label} Bars In Trend`, width: 15 },
+    { key: 'closeRule1', header: `${rule1Label} Close`, width: 12 },
+    { key: 'rule2Timeframe', header: 'Rule 2 TF', width: 11 },
+    { key: 'signalRule2', header: `${rule2Label} Signal`, width: 11 },
+    { key: 'supertrendRule2', header: `${rule2Label} Supertrend Level`, width: 18 },
+    { key: 'flipTimeRule2Ist', header: `${rule2Label} Flip Time (IST)`, width: 20 },
+    { key: 'barsInTrendRule2', header: `${rule2Label} Bars In Trend`, width: 15 },
+    { key: 'closeRule2', header: `${rule2Label} Close`, width: 12 },
+    { key: 'supportOrResistanceType', header: 'Rule 3 S/R Type', width: 16 },
+    { key: 'supportOrResistanceLabel', header: 'Rule 3 S/R Label', width: 24 },
+    { key: 'rule3Passed', header: 'Rule 3 Passed', width: 13 },
+    { key: 'touchingNow', header: 'Touching Now', width: 13 },
+    { key: 'touchedToday', header: 'Touched Today', width: 14 },
+    { key: 'touchCountToday', header: 'Today Touch Count', width: 16 },
+    { key: 'touchedTodayTimeIst', header: 'Today Touch Time (IST)', width: 22 },
+    { key: 'isFirstTouchAfterSignal', header: '1st Touch After Signal', width: 20 },
+    { key: 'touchedSinceFlip', header: 'Touched Since Flip', width: 16 },
+    { key: 'exactTouch', header: 'Exact Touch', width: 12 },
+    { key: 'touchCount', header: 'Total Touch Count', width: 16 },
+    { key: 'priorTouchCount', header: 'Touched Before Count', width: 18 },
+    { key: 'liveDistancePct', header: 'Live Gap %', width: 12 },
+    { key: 'flipStartLevelRule2', header: `${rule2Label} Flip Start ST Level`, width: 19 },
+    { key: 'lastTouchTimeIst', header: 'Last Touch Time (IST)', width: 22 },
+    { key: 'lastTouchPrice', header: 'Last Touch Price', width: 15 },
+    { key: 'lastTouchStLevel', header: 'Last Touch ST Level', width: 17 },
+    { key: 'lastTouchDistancePct', header: 'Last Touch Gap %', width: 15 },
+    { key: 'priorTouchesTimeline', header: 'Prior Touches Timeline', width: 34 },
+    { key: 'entryPrice', header: 'Entry Price (INR)', width: 16 },
+    { key: 'stopLoss', header: 'Stop Loss 0.5% (INR)', width: 18 },
+    { key: 'target', header: 'Target 1.0% (INR)', width: 17 },
+    { key: 'riskRewardRatio', header: 'Risk:Reward', width: 12 },
+    { key: 'tradeStatus', header: 'Monitor Status', width: 15 },
+    { key: 'currentLtp', header: 'Monitor LTP (INR)', width: 16 },
+    { key: 'pnlPct', header: 'Monitor PnL %', width: 14 },
+    { key: 'enteredAtIst', header: 'Monitor Entered (IST)', width: 20 },
+    { key: 'exitPrice', header: 'Exit Price (INR)', width: 15 },
+    { key: 'exitTimeIst', header: 'Exit Time (IST)', width: 20 },
+    { key: 'popPct', header: 'POP %', width: 10 },
+    { key: 'popSampleSize', header: 'POP Samples', width: 12 },
+    { key: 'popWins', header: 'POP Wins', width: 10 },
+    { key: 'popLosses', header: 'POP Losses', width: 11 },
+    { key: 'popExpectancyPct', header: 'POP Expectancy %', width: 16 },
+    { key: 'popTimeframe', header: 'POP Backtest TF', width: 15 },
+    { key: 'smcAvailable', header: '1H SMC Available', width: 15 },
+    { key: 'smcSignal', header: '1H SMC Signal', width: 15 },
+    { key: 'smcBias', header: '1H SMC Bias', width: 13 },
+    { key: 'smcScore', header: '1H SMC Score', width: 13 },
+    { key: 'smcConfluence', header: '1H SMC Confluence', width: 17 },
+    { key: 'smcStructureEvent', header: '1H SMC Structure', width: 18 },
+    { key: 'smcIntradayTrend', header: '1H SMC Trend', width: 14 },
+    { key: 'smcHtfTrend', header: '1H SMC HTF Trend', width: 16 },
+    { key: 'smcZone', header: '1H SMC Zone', width: 14 },
+    { key: 'smcRangePosPct', header: '1H SMC Range %', width: 15 },
+    { key: 'smcRangeLow', header: '1H SMC Range Low', width: 16 },
+    { key: 'smcEquilibrium', header: '1H SMC Equilibrium', width: 16 },
+    { key: 'smcRangeHigh', header: '1H SMC Range High', width: 16 },
+    { key: 'smcOrderBlock', header: '1H SMC Order Block', width: 28 },
+    { key: 'smcFvg', header: '1H SMC FVG', width: 26 },
+    { key: 'smcLiquidity', header: '1H SMC Liquidity', width: 26 },
+    { key: 'smcSummary', header: '1H SMC Summary', width: 42 },
+    { key: 'firstCapturedAtIst', header: 'First Captured Today (IST)', width: 22 },
+    { key: 'lastUpdatedAtIst', header: 'Last Updated (IST)', width: 22 },
+    { key: 'appearancesCount', header: 'Scans Captured', width: 14 },
+  ];
+}
+
+const SCANNER2_FINAL_COLUMNS = buildScannerExcelColumns('4H', '1H');
 
 const MONITOR_COLUMNS = [
   { key: 'dateKey', header: 'Date (IST)', width: 12 },
@@ -378,17 +408,17 @@ export function flattenScanner2EndToEndRecord(item = {}, dateKey = '', scanTimeI
     ltp: item.ltp ?? null,
     dayChangePct: item.dayChangePct ?? null,
     rule1Timeframe: item.rule1Timeframe || '4H',
-    signalRule1: item.signalRule1 || item.signal4h || '',
-    supertrendRule1: item.supertrendRule1 ?? item.supertrend4h ?? null,
-    flipTimeRule1Ist: item.flipTimeRule1Ist || item.flipTime4hIst || '',
-    barsInTrendRule1: item.barsInTrendRule1 ?? item.barsInTrend4h ?? null,
-    closeRule1: item.closeRule1 ?? item.close4h ?? null,
+    signalRule1: item.signalRule1 || item.signal1d || item.signal4h || '',
+    supertrendRule1: item.supertrendRule1 ?? item.supertrend1d ?? item.supertrend4h ?? null,
+    flipTimeRule1Ist: item.flipTimeRule1Ist || item.flipTime1dIst || item.flipTime4hIst || '',
+    barsInTrendRule1: item.barsInTrendRule1 ?? item.barsInTrend1d ?? item.barsInTrend4h ?? null,
+    closeRule1: item.closeRule1 ?? item.close1d ?? item.close4h ?? null,
     rule2Timeframe: item.rule2Timeframe || '1H',
-    signalRule2: item.signalRule2 || item.signal1h || '',
-    supertrendRule2: item.supertrendRule2 ?? item.supertrend1h ?? null,
-    flipTimeRule2Ist: item.flipTimeRule2Ist || item.flipTime1hIst || '',
-    barsInTrendRule2: item.barsInTrendRule2 ?? item.barsInTrend1h ?? null,
-    closeRule2: item.closeRule2 ?? item.close1h ?? null,
+    signalRule2: item.signalRule2 || item.signal4h || item.signal1h || '',
+    supertrendRule2: item.supertrendRule2 ?? item.supertrend4h ?? item.supertrend1h ?? null,
+    flipTimeRule2Ist: item.flipTimeRule2Ist || item.flipTime4hIst || item.flipTime1hIst || '',
+    barsInTrendRule2: item.barsInTrendRule2 ?? item.barsInTrend4h ?? item.barsInTrend1h ?? null,
+    closeRule2: item.closeRule2 ?? item.close4h ?? item.close1h ?? null,
     supportOrResistanceType: item.supportOrResistanceType || '',
     supportOrResistanceLabel: item.supportOrResistanceLabel || '',
     rule3Passed: Boolean(item.rule3Passed),
@@ -449,23 +479,31 @@ export function flattenScanner2EndToEndRecord(item = {}, dateKey = '', scanTimeI
 
 export function getScanner2DailyDocPaths({
   dateKey,
+  preset = '4h_1h',
   dataDir = config.dataDir,
   exportsDir = path.join(dataDir, 'exports'),
 }) {
+  const cfg = getScannerExcelPresetConfig(preset);
   const cleanDate = String(dateKey || getIstClock().dateKey).replace(/[^0-9-]/g, '');
-  const fileName = `scanner2-4h-1h-${cleanDate}.xlsx`;
+  const fileName = `${cfg.filePrefix}-${cleanDate}.xlsx`;
   return {
+    preset: cfg.preset,
+    sheetPrefix: cfg.sheetPrefix,
+    masterFileName: cfg.masterFileName,
+    rule1Label: cfg.rule1Label,
+    rule2Label: cfg.rule2Label,
     dateKey: cleanDate,
     fileName,
     xlsxPath: path.join(exportsDir, fileName),
-    dailyJsonPath: path.join(dataDir, `scanner2-4h-1h-daily-${cleanDate}.json`),
-    dailyDocKey: `scanner2-4h-1h-daily-${cleanDate}`,
-    indexPath: path.join(dataDir, 'scanner2-4h-1h-daily-index.json'),
-    indexDocKey: 'scanner2-4h-1h-daily-index',
+    dailyJsonPath: path.join(dataDir, `${cfg.filePrefix}-daily-${cleanDate}.json`),
+    dailyDocKey: `${cfg.filePrefix}-daily-${cleanDate}`,
+    indexPath: path.join(dataDir, `${cfg.filePrefix}-daily-index.json`),
+    indexDocKey: `${cfg.filePrefix}-daily-index`,
   };
 }
 
 export const SCANNER2_MASTER_FILENAME = 'scanner2-4h-1h-master.xlsx';
+export const SCANNER3_MASTER_FILENAME = 'scanner3-1d-4h-master.xlsx';
 
 const DAILY_OVERVIEW_COLUMNS = [
   { key: 'dateKey', header: 'Date (IST)', width: 13 },
@@ -480,6 +518,11 @@ const DAILY_OVERVIEW_COLUMNS = [
 ];
 
 export function buildScanner2DailyWorkbookBuffer(dailyLedger = {}) {
+  const cfg = getScannerExcelPresetConfig(dailyLedger.preset || '4h_1h');
+  const columns =
+    cfg.preset === '4h_1h'
+      ? SCANNER2_FINAL_COLUMNS
+      : buildScannerExcelColumns(cfg.rule1Label, cfg.rule2Label);
   const records = Object.values(dailyLedger.recordsByKey || {}).sort((a, b) =>
     String(a.symbol || '').localeCompare(String(b.symbol || ''))
   );
@@ -491,8 +534,8 @@ export function buildScanner2DailyWorkbookBuffer(dailyLedger = {}) {
 
   return buildXlsxBuffer([
     {
-      name: `Scanner2_${dailyLedger.dateKey || 'Daily'}`,
-      columns: SCANNER2_FINAL_COLUMNS,
+      name: `${cfg.sheetPrefix}_${dailyLedger.dateKey || 'Daily'}`,
+      columns,
       rows: records,
     },
     {
@@ -504,17 +547,23 @@ export function buildScanner2DailyWorkbookBuffer(dailyLedger = {}) {
 }
 
 /**
- * Combines all archived daily Scanner 2 datasets into one single Master `.xlsx` workbook
+ * Combines all archived daily Scanner 2 / Scanner 3 datasets into one single Master `.xlsx` workbook
  * containing:
  *   1) `All_Dates_Combined` (unified end-to-end table across all dates)
  *   2) `Daily_Overview` (day-wise summary counts & win rate)
  *   3) `All_Hit_Monitors` (unified SL/Target monitor across all dates)
  *   4) Per-date sheets (up to last 25 dates)
  */
-export function buildScanner2MasterWorkbookBuffer(dailyDocs = []) {
+export function buildScanner2MasterWorkbookBuffer(dailyDocs = [], options = {}) {
   const orderedDocs = [...dailyDocs]
     .filter((d) => d && d.dateKey)
     .sort((a, b) => String(b.dateKey).localeCompare(String(a.dateKey)));
+
+  const cfg = getScannerExcelPresetConfig(options.preset || orderedDocs[0]?.preset || '4h_1h');
+  const columns =
+    cfg.preset === '4h_1h'
+      ? SCANNER2_FINAL_COLUMNS
+      : buildScannerExcelColumns(cfg.rule1Label, cfg.rule2Label);
 
   const combinedRows = [];
   const overviewRows = [];
@@ -553,13 +602,13 @@ export function buildScanner2MasterWorkbookBuffer(dailyDocs = []) {
       activeCount: monitors.filter((m) => m.status === 'ACTIVE').length,
       winRatePct: resolved > 0 ? Number(((targetHitCount / resolved) * 100).toFixed(2)) : null,
       updatedAtIst: doc.updatedAtIst || '',
-      fileName: doc.fileName || `scanner2-4h-1h-${doc.dateKey}.xlsx`,
+      fileName: doc.fileName || `${cfg.filePrefix}-${doc.dateKey}.xlsx`,
     });
 
     if (perDateSheets.length < 25) {
       perDateSheets.push({
         name: String(doc.dateKey),
-        columns: SCANNER2_FINAL_COLUMNS,
+        columns,
         rows: records,
       });
     }
@@ -568,7 +617,7 @@ export function buildScanner2MasterWorkbookBuffer(dailyDocs = []) {
   return buildXlsxBuffer([
     {
       name: 'All_Dates_Combined',
-      columns: SCANNER2_FINAL_COLUMNS,
+      columns,
       rows: combinedRows,
     },
     {
@@ -587,6 +636,7 @@ export function buildScanner2MasterWorkbookBuffer(dailyDocs = []) {
 
 async function loadAllScanner2DailyDocs({
   dates = [],
+  preset = '4h_1h',
   dataDir = config.dataDir,
   exportsDir = path.join(dataDir, 'exports'),
   storeImpl = mongoStore,
@@ -601,7 +651,7 @@ async function loadAllScanner2DailyDocs({
 
   const docs = [];
   for (const dk of uniqueDates) {
-    const p = getScanner2DailyDocPaths({ dateKey: dk, dataDir, exportsDir });
+    const p = getScanner2DailyDocPaths({ dateKey: dk, preset, dataDir, exportsDir });
     try {
       const doc = await storeImpl.readJsonWithFallback(p.dailyJsonPath, p.dailyDocKey);
       if (doc) docs.push(doc);
@@ -613,10 +663,10 @@ async function loadAllScanner2DailyDocs({
 }
 
 /**
- * Collects end-to-end Scanner 2 (4H -> 1H) final Rule 3 filtered scrips for the trading date,
- * keeps historical intraday captures merged with latest Hit Monitor SL/Target statuses,
- * and saves a dated `.xlsx` file (`scanner2-4h-1h-YYYY-MM-DD.xlsx`) + MongoDB daily state
- * + updates the single combined Master `.xlsx` (`scanner2-4h-1h-master.xlsx`).
+ * Collects end-to-end Scanner 2 (4H -> 1H) or Scanner 3 (1D -> 4H) final Rule 3 filtered scrips
+ * for the trading date, keeps historical intraday captures merged with latest Hit Monitor
+ * SL/Target statuses, and saves a dated `.xlsx` file + MongoDB daily state
+ * + updates the single combined Master `.xlsx` file for that scanner.
  */
 export async function recordAndSaveScanner2DailyExcel({
   payload,
@@ -624,13 +674,14 @@ export async function recordAndSaveScanner2DailyExcel({
   exportsDir = path.join(dataDir, 'exports'),
   storeImpl = mongoStore,
 } = {}) {
-  if (!payload || (payload.preset && payload.preset !== '4h_1h')) {
+  if (!payload || (payload.preset && payload.preset !== '4h_1h' && payload.preset !== '1d_4h')) {
     return null;
   }
 
+  const cfg = getScannerExcelPresetConfig(payload.preset || '4h_1h');
   const dateKey = payload.dateKey || getIstClock().dateKey;
   const scanTimeIst = payload.scannedAtIst || '';
-  const paths = getScanner2DailyDocPaths({ dateKey, dataDir, exportsDir });
+  const paths = getScanner2DailyDocPaths({ dateKey, preset: cfg.preset, dataDir, exportsDir });
 
   let existing = null;
   try {
@@ -666,7 +717,7 @@ export async function recordAndSaveScanner2DailyExcel({
   const finalList = Object.values(recordsByKey);
   const dailyDoc = {
     schemaVersion: 1,
-    preset: '4h_1h',
+    preset: cfg.preset,
     dateKey,
     fileName: paths.fileName,
     xlsxPath: paths.xlsxPath,
@@ -729,7 +780,7 @@ export async function recordAndSaveScanner2DailyExcel({
     .catch(() => {});
 
   // Rebuild and auto-save the single combined Master Excel file across all archived dates
-  const masterPath = path.join(exportsDir, SCANNER2_MASTER_FILENAME);
+  const masterPath = path.join(exportsDir, cfg.masterFileName);
   let masterDiskSaved = false;
   let masterTotalScrips = dailyDoc.scripsCount;
   try {
@@ -738,6 +789,7 @@ export async function recordAndSaveScanner2DailyExcel({
       .filter((dk) => dk !== dateKey);
     const prevDocs = await loadAllScanner2DailyDocs({
       dates: otherDates,
+      preset: cfg.preset,
       dataDir,
       exportsDir,
       storeImpl,
@@ -747,7 +799,7 @@ export async function recordAndSaveScanner2DailyExcel({
       (sum, d) => sum + Object.keys(d?.recordsByKey || {}).length,
       0
     );
-    const masterBuf = buildScanner2MasterWorkbookBuffer(allDocs);
+    const masterBuf = buildScanner2MasterWorkbookBuffer(allDocs, { preset: cfg.preset });
     await fs.mkdir(exportsDir, { recursive: true });
     await fs.writeFile(masterPath, masterBuf);
     masterDiskSaved = true;
@@ -757,6 +809,7 @@ export async function recordAndSaveScanner2DailyExcel({
 
   return {
     ok: true,
+    preset: cfg.preset,
     dateKey,
     fileName: paths.fileName,
     xlsxPath: paths.xlsxPath,
@@ -769,7 +822,7 @@ export async function recordAndSaveScanner2DailyExcel({
     activeCount: dailyDoc.activeCount,
     updatedAtIst: dailyDoc.updatedAtIst,
     availableDates: orderedDates.slice(0, 30),
-    masterFileName: SCANNER2_MASTER_FILENAME,
+    masterFileName: cfg.masterFileName,
     masterPath,
     masterDiskSaved,
     masterDatesCount: orderedDates.length,
@@ -778,11 +831,13 @@ export async function recordAndSaveScanner2DailyExcel({
 }
 
 export async function listScanner2DailyExports({
+  preset = '4h_1h',
   dataDir = config.dataDir,
   exportsDir = path.join(dataDir, 'exports'),
   storeImpl = mongoStore,
 } = {}) {
-  const paths = getScanner2DailyDocPaths({ dataDir, exportsDir });
+  const cfg = getScannerExcelPresetConfig(preset);
+  const paths = getScanner2DailyDocPaths({ preset: cfg.preset, dataDir, exportsDir });
   let indexDoc = null;
   try {
     indexDoc = await storeImpl.readJsonWithFallback(paths.indexPath, paths.indexDocKey);
@@ -792,37 +847,42 @@ export async function listScanner2DailyExports({
   const dates = Array.isArray(indexDoc?.dates) ? indexDoc.dates : [];
   return {
     ok: true,
+    preset: cfg.preset,
     todayDateKey: getIstClock().dateKey,
     exportsDir,
-    masterFileName: SCANNER2_MASTER_FILENAME,
+    masterFileName: cfg.masterFileName,
     dates,
   };
 }
 
 export async function getScanner2MasterExcelExport({
+  preset = '4h_1h',
   dataDir = config.dataDir,
   exportsDir = path.join(dataDir, 'exports'),
   storeImpl = mongoStore,
 } = {}) {
-  const listing = await listScanner2DailyExports({ dataDir, exportsDir, storeImpl });
+  const cfg = getScannerExcelPresetConfig(preset);
+  const listing = await listScanner2DailyExports({ preset: cfg.preset, dataDir, exportsDir, storeImpl });
   const docs = await loadAllScanner2DailyDocs({
     dates: listing.dates,
+    preset: cfg.preset,
     dataDir,
     exportsDir,
     storeImpl,
   });
 
   if (docs.length > 0) {
-    const buffer = buildScanner2MasterWorkbookBuffer(docs);
+    const buffer = buildScanner2MasterWorkbookBuffer(docs, { preset: cfg.preset });
     const totalScripsCount = docs.reduce(
       (sum, d) => sum + Object.keys(d?.recordsByKey || {}).length,
       0
     );
     return {
       ok: true,
+      preset: cfg.preset,
       mode: 'master',
-      fileName: SCANNER2_MASTER_FILENAME,
-      xlsxPath: path.join(exportsDir, SCANNER2_MASTER_FILENAME),
+      fileName: cfg.masterFileName,
+      xlsxPath: path.join(exportsDir, cfg.masterFileName),
       datesCount: docs.length,
       totalScripsCount,
       buffer,
@@ -830,24 +890,26 @@ export async function getScanner2MasterExcelExport({
   }
 
   try {
-    const masterPath = path.join(exportsDir, SCANNER2_MASTER_FILENAME);
+    const masterPath = path.join(exportsDir, cfg.masterFileName);
     const diskBuf = await fs.readFile(masterPath);
     return {
       ok: true,
+      preset: cfg.preset,
       mode: 'master',
-      fileName: SCANNER2_MASTER_FILENAME,
+      fileName: cfg.masterFileName,
       xlsxPath: masterPath,
       datesCount: 0,
       totalScripsCount: 0,
       buffer: diskBuf,
     };
   } catch {
-    const emptyBuf = buildScanner2MasterWorkbookBuffer([]);
+    const emptyBuf = buildScanner2MasterWorkbookBuffer([], { preset: cfg.preset });
     return {
       ok: true,
+      preset: cfg.preset,
       mode: 'master',
-      fileName: SCANNER2_MASTER_FILENAME,
-      xlsxPath: path.join(exportsDir, SCANNER2_MASTER_FILENAME),
+      fileName: cfg.masterFileName,
+      xlsxPath: path.join(exportsDir, cfg.masterFileName),
       datesCount: 0,
       totalScripsCount: 0,
       buffer: emptyBuf,
@@ -856,18 +918,20 @@ export async function getScanner2MasterExcelExport({
 }
 
 export async function getScanner2DailyExcelExport({
+  preset = '4h_1h',
   dateKey = '',
   dataDir = config.dataDir,
   exportsDir = path.join(dataDir, 'exports'),
   storeImpl = mongoStore,
 } = {}) {
+  const cfg = getScannerExcelPresetConfig(preset);
   let targetDate = String(dateKey || '').trim();
   if (!targetDate) {
-    const list = await listScanner2DailyExports({ dataDir, exportsDir, storeImpl });
+    const list = await listScanner2DailyExports({ preset: cfg.preset, dataDir, exportsDir, storeImpl });
     targetDate = list.dates?.[0]?.dateKey || getIstClock().dateKey;
   }
 
-  const paths = getScanner2DailyDocPaths({ dateKey: targetDate, dataDir, exportsDir });
+  const paths = getScanner2DailyDocPaths({ dateKey: targetDate, preset: cfg.preset, dataDir, exportsDir });
   let dailyDoc = null;
   try {
     dailyDoc = await storeImpl.readJsonWithFallback(paths.dailyJsonPath, paths.dailyDocKey);
@@ -879,6 +943,7 @@ export async function getScanner2DailyExcelExport({
     const buffer = buildScanner2DailyWorkbookBuffer(dailyDoc);
     return {
       ok: true,
+      preset: cfg.preset,
       dateKey: paths.dateKey,
       fileName: paths.fileName,
       xlsxPath: paths.xlsxPath,
@@ -891,6 +956,7 @@ export async function getScanner2DailyExcelExport({
     const diskBuf = await fs.readFile(paths.xlsxPath);
     return {
       ok: true,
+      preset: cfg.preset,
       dateKey: paths.dateKey,
       fileName: paths.fileName,
       xlsxPath: paths.xlsxPath,
@@ -899,12 +965,14 @@ export async function getScanner2DailyExcelExport({
     };
   } catch {
     const emptyBuf = buildScanner2DailyWorkbookBuffer({
+      preset: cfg.preset,
       dateKey: paths.dateKey,
       recordsByKey: {},
       monitoredTrades: [],
     });
     return {
       ok: true,
+      preset: cfg.preset,
       dateKey: paths.dateKey,
       fileName: paths.fileName,
       xlsxPath: paths.xlsxPath,
@@ -912,5 +980,24 @@ export async function getScanner2DailyExcelExport({
       buffer: emptyBuf,
     };
   }
+}
+
+export function recordAndSaveScanner3DailyExcel(options = {}) {
+  return recordAndSaveScanner2DailyExcel({
+    ...options,
+    payload: options?.payload ? { ...options.payload, preset: '1d_4h' } : options?.payload,
+  });
+}
+
+export function listScanner3DailyExports(options = {}) {
+  return listScanner2DailyExports({ ...options, preset: '1d_4h' });
+}
+
+export function getScanner3DailyExcelExport(options = {}) {
+  return getScanner2DailyExcelExport({ ...options, preset: '1d_4h' });
+}
+
+export function getScanner3MasterExcelExport(options = {}) {
+  return getScanner2MasterExcelExport({ ...options, preset: '1d_4h' });
 }
 

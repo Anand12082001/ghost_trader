@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { config } from '../config/env.js';
+import { NSE_FNO_SYMBOLS } from '../config/nseFnoUniverse.js';
 import { getNiftyStockSector } from '../config/niftySectorMap.js';
 import { NIFTY_50_UNIVERSE } from '../config/niftyUniverse.js';
 import { fetchHistoricalCandles, fetchQuote } from './growwClient.js';
@@ -17,12 +18,17 @@ import { calcSupertrendSeries } from './technicalIndicators.js';
 
 export const DEFAULT_SCANNER_FILE = path.join(config.dataDir, 'scanner-nifty50.json');
 export const DEFAULT_SCANNER_4H_1H_FILE = path.join(config.dataDir, 'scanner-nifty50-4h-1h.json');
+export const DEFAULT_SCANNER_1D_4H_FILE = path.join(config.dataDir, 'scanner-fno-1d-4h.json');
 
 export const SCANNER_PRESETS = {
   '1h_15m': {
     id: '1h_15m',
     label: '1H → 15m Scanner',
     shortLabel: '1H → 15m',
+    universeLabel: 'NIFTY 50',
+    assetClass: 'NIFTY_50',
+    defaultUniverse: 'NIFTY_50',
+    cacheTtlMs: 60_000,
     rule1Interval: 60,
     rule1Label: '1H',
     rule2Interval: 15,
@@ -33,8 +39,12 @@ export const SCANNER_PRESETS = {
   },
   '4h_1h': {
     id: '4h_1h',
-    label: '4H → 1H Scanner',
+    label: '4H → 1H F&O Scanner',
     shortLabel: '4H → 1H',
+    universeLabel: 'NSE F&O',
+    assetClass: 'NSE_FNO',
+    defaultUniverse: 'NSE_FNO',
+    cacheTtlMs: 180_000,
     rule1Interval: 240,
     rule1Label: '4H',
     rule2Interval: 60,
@@ -43,10 +53,38 @@ export const SCANNER_PRESETS = {
     popFallbackLabel: '4H (3M)',
     defaultFile: DEFAULT_SCANNER_4H_1H_FILE,
   },
+  '1d_4h': {
+    id: '1d_4h',
+    label: '1D → 4H F&O Scanner',
+    shortLabel: '1D → 4H',
+    universeLabel: 'NSE F&O',
+    assetClass: 'NSE_FNO',
+    defaultUniverse: 'NSE_FNO',
+    cacheTtlMs: 300_000,
+    rule1Interval: 1440,
+    rule1Label: '1D',
+    rule2Interval: 240,
+    rule2Label: '4H',
+    popPrimaryLabel: '4H+1D',
+    popFallbackLabel: '1D (1Y)',
+    defaultFile: DEFAULT_SCANNER_1D_4H_FILE,
+  },
 };
 
 export function resolveScannerPreset(rawPreset = '1h_15m') {
   const key = String(rawPreset || '1h_15m').trim().toLowerCase();
+  if (
+    key === '1d_4h' ||
+    key === '1d-4h' ||
+    key === '1d' ||
+    key === 'scanner3' ||
+    key === 'daily_4h' ||
+    key === 'daily-4h' ||
+    key === 'fno' ||
+    key === 'fno_1d_4h'
+  ) {
+    return SCANNER_PRESETS['1d_4h'];
+  }
   if (key === '4h_1h' || key === '4h-1h' || key === '4h' || key === '4hr_1hr' || key === '4hr-1hr') {
     return SCANNER_PRESETS['4h_1h'];
   }
@@ -110,11 +148,47 @@ export const MCX_SCANNER_UNIVERSE = [
   },
 ];
 
-const SCANNER_CACHE_TTL_MS = 10_000;
+const SCANNER_CACHE_TTL_MS = 60_000;
 const SCANNER_SCHEMA_VERSION = 'mcx-inr-v3';
 const SCANNER_SL_PCT = 0.5;
 const SCANNER_TARGET_PCT = 1.0;
 const scannerCacheByPreset = new Map();
+const inFlightScannerByKey = new Map();
+
+/**
+ * Strips server-only & duplicate arrays before sending scanner JSON over HTTP.
+ * `compact: true` also omits `rule1Matches` & `rule2Matches` (saving ~800 KB on F&O background polls).
+ */
+export function formatScannerHttpPayload(payload = {}, { compact = false } = {}) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const {
+    entryLedger: _omitLedger,
+    newEntries: _omitNewEntries,
+    latestEntryBatch: _omitLatestBatch,
+    rule1Matches,
+    rule2Matches,
+    notificationBatch,
+    liveEntryBatches,
+    ...rest
+  } = payload;
+
+  if (compact) {
+    return {
+      ...rest,
+      compact: true,
+      notificationBatch: Array.isArray(notificationBatch) ? notificationBatch.slice(0, 40) : [],
+      liveEntryBatches: Array.isArray(liveEntryBatches) ? liveEntryBatches.slice(0, 8) : [],
+    };
+  }
+
+  return {
+    ...rest,
+    rule1Matches: Array.isArray(rule1Matches) ? rule1Matches : [],
+    rule2Matches: Array.isArray(rule2Matches) ? rule2Matches : [],
+    notificationBatch: Array.isArray(notificationBatch) ? notificationBatch : [],
+    liveEntryBatches: Array.isArray(liveEntryBatches) ? liveEntryBatches : [],
+  };
+}
 
 const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata',
@@ -483,6 +557,7 @@ async function fetchInstrumentCandles({
   fetchImpl = fetch,
   includeMcxQuote = true,
   allow4hHourlyFallback = true,
+  includeIntraday = true,
 }) {
   const { symbol, exchange = 'NSE', benchmarkSymbol = null, searchId = null } = item;
   let candles = [];
@@ -645,7 +720,14 @@ async function fetchInstrumentCandles({
   if (accessToken) {
     try {
       const now = new Date();
-      const lookbackDays = Number(intervalInMinutes) >= 240 ? 90 : Number(intervalInMinutes) >= 60 ? 45 : 12;
+      const lookbackDays =
+        Number(intervalInMinutes) >= 1440
+          ? 365
+          : Number(intervalInMinutes) >= 240
+            ? 90
+            : Number(intervalInMinutes) >= 60
+              ? 45
+              : 12;
       const from = new Date(now.getTime() - lookbackDays * 86_400_000);
       const res = await fetchHistoricalCandles(
         accessToken,
@@ -670,7 +752,7 @@ async function fetchInstrumentCandles({
 
   if (candles.length === 0 || !quote) {
     const pub = await fetchPublicMarketChart(
-      { tradingSymbol: symbol, exchange: 'NSE', intervalInMinutes },
+      { tradingSymbol: symbol, exchange: 'NSE', intervalInMinutes, includeIntraday },
       fetchImpl
     ).catch(() => null);
     if (candles.length === 0 && Array.isArray(pub?.candles)) {
@@ -691,6 +773,7 @@ async function fetchInstrumentCandles({
         fetchImpl,
         includeMcxQuote: false,
         allow4hHourlyFallback: false,
+        includeIntraday,
       }).catch(() => null);
       if (res1h?.candles?.length > 0) {
         candles1hCache = res1h.candles;
@@ -926,7 +1009,8 @@ export function updateScannerEntryLedger({
   includeMcx = true,
   now = new Date(),
 }) {
-  const idTag = presetCfg?.id === '4h_1h' ? '4H1H-' : '';
+  const idTag =
+    presetCfg?.id === '4h_1h' ? '4H1H-' : presetCfg?.id === '1d_4h' ? '1D4H-' : '';
   const validPrevLedger =
     prevDoc?.schemaVersion === SCANNER_SCHEMA_VERSION &&
     prevDoc?.entryLedger?.dateKey === dateKey;
@@ -1236,21 +1320,32 @@ export function updateScannerEntryLedger({
   };
 }
 
-function buildScannerUniverse({ symbols = null, includeMcx = false, mcxSymbols = null }) {
+function buildScannerUniverse({
+  symbols = null,
+  includeMcx = false,
+  mcxSymbols = null,
+  presetCfg = SCANNER_PRESETS['1h_15m'],
+}) {
+  const isFnoDefault = presetCfg?.defaultUniverse === 'NSE_FNO';
   const eqSymbols =
     Array.isArray(symbols) && symbols.length > 0
       ? symbols.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
-      : NIFTY_50_UNIVERSE.map((x) => x.symbol);
+      : isFnoDefault
+        ? NSE_FNO_SYMBOLS
+        : NIFTY_50_UNIVERSE.map((x) => x.symbol);
 
-  const equityItems = eqSymbols.map((sym) => ({
-    symbol: sym,
-    label: sym,
-    sector: getNiftyStockSector(sym),
-    exchange: 'NSE',
-    assetClass: 'NIFTY_50',
-    searchId: null,
-    benchmarkSymbol: null,
-  }));
+  const equityItems = eqSymbols.map((sym) => {
+    const mappedSector = getNiftyStockSector(sym);
+    return {
+      symbol: sym,
+      label: sym,
+      sector: mappedSector === 'OTHER' && isFnoDefault ? 'NSE F&O' : mappedSector,
+      exchange: 'NSE',
+      assetClass: presetCfg?.assetClass || 'NIFTY_50',
+      searchId: null,
+      benchmarkSymbol: null,
+    };
+  });
 
   let mcxItems = [];
   if (includeMcx && Array.isArray(mcxSymbols) && mcxSymbols.length > 0) {
@@ -1316,8 +1411,11 @@ export async function runNifty50SupertrendScanner({
   const safePeriod = Math.max(2, Math.min(50, Math.round(Number(period) || 10)));
   const safeMultiplier = Math.max(0.5, Math.min(10, Number(Number(multiplier) || 3).toFixed(2)));
   const safeTolerancePct = Math.max(0, Math.min(2, Number(Number(tolerancePct ?? 0.1).toFixed(2))));
+  const effectiveConcurrency =
+    !symbols && presetCfg.defaultUniverse === 'NSE_FNO' && concurrency === 12 ? 8 : concurrency;
+  const includeIntradayCharts = presetCfg.defaultUniverse !== 'NSE_FNO';
 
-  const universeItems = buildScannerUniverse({ symbols, includeMcx, mcxSymbols });
+  const universeItems = buildScannerUniverse({ symbols, includeMcx, mcxSymbols, presetCfg });
   const hasMcx = universeItems.some((x) => x.exchange === 'MCX');
   const niftyUniverseCount = universeItems.filter((x) => x.exchange !== 'MCX').length;
   const mcxUniverseCount = universeItems.filter((x) => x.exchange === 'MCX').length;
@@ -1333,13 +1431,14 @@ export async function runNifty50SupertrendScanner({
   const marketOpen = nseMarketOpen || mcxMarketOpen;
   const cacheKey = `${presetCfg.id}:${safePeriod}:${safeMultiplier}:${safeTolerancePct}:${niftyUniverseCount}:${mcxUniverseCount}:${hasMcx ? 'mcx' : 'nse'}`;
   const cachedEntry = scannerCacheByPreset.get(presetCfg.id);
+  const cacheTtlMs = presetCfg.cacheTtlMs || SCANNER_CACHE_TTL_MS;
 
   if (
     isDefaultRuntime &&
     !force &&
     cachedEntry?.payload &&
     cachedEntry.key === cacheKey &&
-    (!marketOpen || Date.now() - cachedEntry.timestamp < SCANNER_CACHE_TTL_MS)
+    (!marketOpen || Date.now() - cachedEntry.timestamp < cacheTtlMs)
   ) {
     const normalizedCached = normalizeSnapshotTodayTouches(cachedEntry.payload, getIstClock().dateKey);
     return {
@@ -1349,6 +1448,21 @@ export async function runNifty50SupertrendScanner({
       newEntries: [],
     };
   }
+
+  // Single-flight deduplication: concurrent callers for the same preset share ONE scan
+  if (isDefaultRuntime && inFlightScannerByKey.has(cacheKey)) {
+    const shared = await inFlightScannerByKey.get(cacheKey);
+    const normalizedShared = normalizeSnapshotTodayTouches(shared, getIstClock().dateKey);
+    return {
+      ...normalizedShared,
+      cached: true,
+      deduped: true,
+      newEntriesCount: 0,
+      newEntries: [],
+    };
+  }
+
+  const runCore = async () => {
 
   let prevDoc = null;
   try {
@@ -1368,7 +1482,11 @@ export async function runNifty50SupertrendScanner({
     prevDoc?.params?.multiplier === safeMultiplier &&
     prevDoc?.params?.tolerancePct === safeTolerancePct &&
     Array.isArray(prevDoc?.rule1Matches) &&
-    (!symbols || prevDoc?.summary?.universeCount === universeItems.length) &&
+    (!symbols
+      ? presetCfg.defaultUniverse !== 'NSE_FNO' ||
+        (prevDoc?.universe?.includes('NSE F&O') &&
+          Number(prevDoc?.summary?.universeCount || 0) >= NSE_FNO_SYMBOLS.length)
+      : prevDoc?.summary?.universeCount === universeItems.length) &&
     (hasMcx
       ? prevDoc.rule1Matches.some((m) => m.exchange === 'MCX') &&
         prevDoc.rule1Matches.every(
@@ -1405,8 +1523,8 @@ export async function runNifty50SupertrendScanner({
   const nseRegularSessionToday = isNseRegularSessionOpen(now);
   const { rule1Interval, rule1Label, rule2Interval, rule2Label } = presetCfg;
 
-  // Stage 1: Scan all NIFTY 50 stocks & MCX commodities on Rule 1 timeframe (1H or 4H)
-  const stage1Results = await mapWithConcurrency(universeItems, concurrency, async (item) => {
+  // Stage 1: Scan universe on Rule 1 timeframe (1H, 4H, or 1D)
+  const stage1Results = await mapWithConcurrency(universeItems, effectiveConcurrency, async (item) => {
     const {
       candles,
       quote,
@@ -1421,6 +1539,7 @@ export async function runNifty50SupertrendScanner({
       accessToken,
       fetchImpl,
       includeMcxQuote: true,
+      includeIntraday: includeIntradayCharts,
     });
     const stRule1 = calcSupertrendSeries(candles, safePeriod, safeMultiplier);
     if (!stRule1 || stRule1.value == null || (stRule1.trend !== 1 && stRule1.trend !== -1)) {
@@ -1433,14 +1552,17 @@ export async function runNifty50SupertrendScanner({
     }
 
     const lastBar1 = candles[candles.length - 1];
+    const prevClose1d = rule1Interval === 1440 && candles.length >= 2 ? Number(candles[candles.length - 2]?.[4] || 0) : null;
     const evalPrice1 = round2(quote?.last_price || lastBar1?.[4] || 0);
     const ltp = item.exchange === 'MCX' && mcxInrLtp ? mcxInrLtp : evalPrice1;
     const dayChangePct =
       item.exchange === 'MCX' && mcxDayChangePct != null
         ? mcxDayChangePct
-        : Number.isFinite(Number(quote?.day_change_perc))
-          ? round2(quote.day_change_perc)
-          : null;
+        : prevClose1d > 0 && evalPrice1 > 0
+          ? round2(((evalPrice1 - prevClose1d) / prevClose1d) * 100)
+          : Number.isFinite(Number(quote?.day_change_perc))
+            ? round2(quote.day_change_perc)
+            : null;
     const rule1Signal = stRule1.trend === 1 ? 'BUY' : 'SELL';
     const rule1Level = round2(stRule1.value);
     const rule1FlipIst = formatIstSec(stRule1.flipTimeSec);
@@ -1474,7 +1596,7 @@ export async function runNifty50SupertrendScanner({
       flipTimeRule1Ist: rule1FlipIst,
       barsInTrendRule1: stRule1.barsInTrend,
       closeRule1: rule1Close,
-      // Keep explicit timeframe keys (1H for 1h_15m; 4H for 4h_1h)
+      // Keep explicit timeframe keys (1H for 1h_15m; 4H for 4h_1h; 1D for 1d_4h)
       ...(rule1Interval === 60
         ? {
             trend1h: stRule1.trend,
@@ -1485,15 +1607,26 @@ export async function runNifty50SupertrendScanner({
             barsInTrend1h: stRule1.barsInTrend,
             close1h: rule1Close,
           }
-        : {
-            trend4h: stRule1.trend,
-            signal4h: rule1Signal,
-            supertrend4h: rule1Level,
-            flipTime4hSec: stRule1.flipTimeSec,
-            flipTime4hIst: rule1FlipIst,
-            barsInTrend4h: stRule1.barsInTrend,
-            close4h: rule1Close,
-          }),
+        : rule1Interval === 240
+          ? {
+              trend4h: stRule1.trend,
+              signal4h: rule1Signal,
+              supertrend4h: rule1Level,
+              flipTime4hSec: stRule1.flipTimeSec,
+              flipTime4hIst: rule1FlipIst,
+              barsInTrend4h: stRule1.barsInTrend,
+              close4h: rule1Close,
+            }
+          : {
+              trend1d: stRule1.trend,
+              signal1d: rule1Signal,
+              supertrend1d: rule1Level,
+              flipTime1dSec: stRule1.flipTimeSec,
+              flipTime1dIst: rule1FlipIst,
+              barsInTrend1d: stRule1.barsInTrend,
+              close1d: rule1Close,
+            }),
+      _prevClose1d: prevClose1d,
       _candlesRule1: candles,
       _stRule1: stRule1,
       _candles1hPrefetched: candles1hCache || (rule1Interval === 60 ? candles : null),
@@ -1522,8 +1655,8 @@ export async function runNifty50SupertrendScanner({
     }
   }
 
-  // Stage 2: Re-scan ONLY Rule 1 items on Rule 2 timeframe (15m or 1H) and keep matching BUY/SELL
-  const stage2Results = await mapWithConcurrency(rule1Matches, concurrency, async (itemRule1) => {
+  // Stage 2: Re-scan ONLY Rule 1 items on Rule 2 timeframe (15m, 1H, or 4H) and keep matching BUY/SELL
+  const stage2Results = await mapWithConcurrency(rule1Matches, effectiveConcurrency, async (itemRule1) => {
     let candlesRule2 = [];
     let quoteRule2 = null;
     if (rule2Interval === 60 && Array.isArray(itemRule1._candles1hPrefetched) && itemRule1._candles1hPrefetched.length > 0) {
@@ -1535,6 +1668,7 @@ export async function runNifty50SupertrendScanner({
         accessToken,
         fetchImpl,
         includeMcxQuote: false,
+        includeIntraday: includeIntradayCharts,
       });
       candlesRule2 = res2.candles;
       quoteRule2 = res2.quote;
@@ -1551,12 +1685,26 @@ export async function runNifty50SupertrendScanner({
       itemRule1.exchange === 'MCX' && itemRule1.mcxInrLtp
         ? itemRule1.mcxInrLtp
         : round2(quoteRule2?.last_price || itemRule1.ltp || lastBar2?.[4] || 0);
+    let priorDayClose1h = null;
+    if (!includeIntradayCharts && rule2Interval === 60 && candlesRule2.length >= 2) {
+      const lastDateKey2 = getIstDateKeyFromSec(lastBar2?.[0]);
+      for (let k = candlesRule2.length - 2; k >= 0; k -= 1) {
+        if (getIstDateKeyFromSec(candlesRule2[k]?.[0]) < lastDateKey2) {
+          priorDayClose1h = Number(candlesRule2[k]?.[4] || 0) || null;
+          break;
+        }
+      }
+    }
     const dayChangePct =
       itemRule1.exchange === 'MCX' && itemRule1.dayChangePct != null
         ? itemRule1.dayChangePct
-        : quoteRule2?.day_change_perc != null
-          ? round2(quoteRule2.day_change_perc)
-          : itemRule1.dayChangePct;
+        : itemRule1._prevClose1d > 0 && ltp > 0 && !includeIntradayCharts
+          ? round2(((ltp - itemRule1._prevClose1d) / itemRule1._prevClose1d) * 100)
+          : priorDayClose1h > 0 && ltp > 0
+            ? round2(((ltp - priorDayClose1h) / priorDayClose1h) * 100)
+            : quoteRule2?.day_change_perc != null
+              ? round2(quoteRule2.day_change_perc)
+              : itemRule1.dayChangePct;
     const aligned = stRule2.trend === itemRule1.trendRule1;
     const rule2Signal = stRule2.trend === 1 ? 'BUY' : 'SELL';
     const rule2Level = round2(stRule2.value);
@@ -1574,15 +1722,25 @@ export async function runNifty50SupertrendScanner({
             barsInTrend15m: stRule2.barsInTrend,
             close15m: rule2Close,
           }
-        : {
-            trend1h: stRule2.trend,
-            signal1h: rule2Signal,
-            supertrend1h: rule2Level,
-            flipTime1hSec: stRule2.flipTimeSec,
-            flipTime1hIst: rule2FlipIst,
-            barsInTrend1h: stRule2.barsInTrend,
-            close1h: rule2Close,
-          };
+        : rule2Interval === 60
+          ? {
+              trend1h: stRule2.trend,
+              signal1h: rule2Signal,
+              supertrend1h: rule2Level,
+              flipTime1hSec: stRule2.flipTimeSec,
+              flipTime1hIst: rule2FlipIst,
+              barsInTrend1h: stRule2.barsInTrend,
+              close1h: rule2Close,
+            }
+          : {
+              trend4h: stRule2.trend,
+              signal4h: rule2Signal,
+              supertrend4h: rule2Level,
+              flipTime4hSec: stRule2.flipTimeSec,
+              flipTime4hIst: rule2FlipIst,
+              barsInTrend4h: stRule2.barsInTrend,
+              close4h: rule2Close,
+            };
 
     if (!aligned) {
       return {
@@ -1680,20 +1838,40 @@ export async function runNifty50SupertrendScanner({
   }
 
   // Enrich Rule 3 filtered matches ONLY with 1-hour SMC indicator + historical walk-forward POP %
-  for (const item of finalMatches) {
-    const candlesFor1hSmc =
+  await mapWithConcurrency(finalMatches, Math.min(6, effectiveConcurrency), async (item) => {
+    let candlesFor1hSmc =
       rule1Interval === 60
         ? item._candlesRule1
         : rule2Interval === 60
           ? item._candlesRule2
           : item._candles1hPrefetched;
+    let smcTimeframe = '1H';
+
+    if ((!candlesFor1hSmc || candlesFor1hSmc.length < 8) && item.symbol) {
+      const res1h = await fetchInstrumentCandles({
+        item,
+        intervalInMinutes: 60,
+        accessToken,
+        fetchImpl,
+        includeMcxQuote: false,
+        includeIntraday: false,
+      }).catch(() => null);
+      if (res1h?.candles?.length >= 8) {
+        candlesFor1hSmc = res1h.candles;
+      } else if (item._candlesRule2?.length >= 8) {
+        candlesFor1hSmc = item._candlesRule2;
+        smcTimeframe = rule2Label;
+      }
+    }
+
     if (candlesFor1hSmc?.length >= 8) {
-      const smc1h = analyzeSmartMoneyConcepts({
+      const smcAnalysis = analyzeSmartMoneyConcepts({
         intradayCandles: candlesFor1hSmc,
+        dailyCandles: rule1Interval === 1440 ? item._candlesRule1 : null,
         livePrice: item.ltp,
         tradeDirection: item.signal,
       });
-      item.smc = { ...smc1h, timeframe: '1H' };
+      item.smc = { ...smcAnalysis, timeframe: smcTimeframe };
     } else {
       item.smc = null;
     }
@@ -1709,7 +1887,7 @@ export async function runNifty50SupertrendScanner({
       slPct: SCANNER_SL_PCT,
       targetPct: SCANNER_TARGET_PCT,
     });
-  }
+  });
 
   // Strip heavy transient candle/series arrays before caching & returning JSON
   for (const row of enrichedRule1) {
@@ -1718,6 +1896,7 @@ export async function runNifty50SupertrendScanner({
     delete row._stRule1;
     delete row._stRule2;
     delete row._candles1hPrefetched;
+    delete row._prevClose1d;
   }
 
   finalMatches.sort((a, b) => {
@@ -1800,7 +1979,7 @@ export async function runNifty50SupertrendScanner({
     presetLabel: presetCfg.label,
     rule1Timeframe: rule1Label,
     rule2Timeframe: rule2Label,
-    universe: hasMcx ? 'NIFTY 50 + MCX' : 'NIFTY 50',
+    universe: hasMcx ? `${presetCfg.universeLabel} + MCX` : presetCfg.universeLabel,
     exchange: hasMcx ? 'NSE+MCX' : 'NSE',
     nseMarketOpen,
     mcxMarketOpen,
@@ -1826,6 +2005,7 @@ export async function runNifty50SupertrendScanner({
     summary: {
       universeCount: universeItems.length,
       niftyCount: niftyUniverseCount,
+      fnoCount: presetCfg.defaultUniverse === 'NSE_FNO' ? niftyUniverseCount : 0,
       mcxCount: mcxUniverseCount,
       evaluatedRule1Count: rule1Matches.length,
       evaluated1hCount: rule1Matches.length,
@@ -1864,7 +2044,7 @@ export async function runNifty50SupertrendScanner({
     entryLedger: ledgerUpdate.entryLedger,
   };
 
-  if (presetCfg.id === '4h_1h') {
+  if (presetCfg.id === '4h_1h' || presetCfg.id === '1d_4h') {
     try {
       payload.dailyExcelExport = await recordAndSaveScanner2DailyExcel({
         payload,
@@ -1895,6 +2075,128 @@ export async function runNifty50SupertrendScanner({
   }
 
   return payload;
+  };
+
+  if (!isDefaultRuntime) {
+    return runCore();
+  }
+
+  const scanPromise = runCore().finally(() => {
+    inFlightScannerByKey.delete(cacheKey);
+  });
+  inFlightScannerByKey.set(cacheKey, scanPromise);
+  return scanPromise;
+}
+
+export async function readSavedScannerSnapshot({
+  preset = '1h_15m',
+  scannerFile = null,
+  includeMcx = false,
+} = {}) {
+  const presetCfg = resolveScannerPreset(preset);
+  const resolvedScannerFile = scannerFile || presetCfg.defaultFile;
+  let saved = null;
+  try {
+    saved = await mongoStore.readJsonWithFallback(
+      resolvedScannerFile,
+      docKeyFromFile(resolvedScannerFile)
+    );
+  } catch {
+    saved = null;
+  }
+
+  if (!saved || typeof saved !== 'object') {
+    const defaultCount = presetCfg.defaultUniverse === 'NSE_FNO' ? NSE_FNO_SYMBOLS.length : NIFTY_50_UNIVERSE.length;
+    return {
+      schemaVersion: SCANNER_SCHEMA_VERSION,
+      preset: presetCfg.id,
+      presetLabel: presetCfg.label,
+      rule1Timeframe: presetCfg.rule1Label,
+      rule2Timeframe: presetCfg.rule2Label,
+      universe: presetCfg.universeLabel,
+      exchange: 'NSE',
+      marketOpen: false,
+      marketClosed: true,
+      cachedSnapshot: true,
+      hasSavedSnapshot: false,
+      dateKey: getIstClock().dateKey,
+      summary: {
+        universeCount: defaultCount,
+        niftyCount: presetCfg.defaultUniverse === 'NSE_FNO' ? 0 : defaultCount,
+        fnoCount: presetCfg.defaultUniverse === 'NSE_FNO' ? defaultCount : 0,
+        mcxCount: 0,
+        evaluatedRule1Count: 0,
+        evaluated1hCount: 0,
+        failedCount: 0,
+        rule1Count: 0,
+        rule2Count: 0,
+        finalCount: 0,
+        touchingNowCount: 0,
+        touchedTodayCount: 0,
+      },
+      finalMatches: [],
+      radarFirstTouchAlerts: [],
+      rule2Matches: [],
+      rule1Matches: [],
+      failedSymbols: [],
+      newEntries: [],
+      notificationBatch: [],
+      liveEntryBatches: [],
+      latestEntryBatch: null,
+      monitoredTrades: [],
+      tradeSummary: {
+        totalMonitored: 0,
+        activeCount: 0,
+        targetHitCount: 0,
+        slHitCount: 0,
+        resolvedCount: 0,
+        winRatePct: null,
+      },
+    };
+  }
+
+  const normalized = normalizeSnapshotTodayTouches(saved, getIstClock().dateKey);
+  const stripMcx = (arr) =>
+    includeMcx || !Array.isArray(arr) ? arr || [] : arr.filter((x) => (x?.exchange || 'NSE') !== 'MCX');
+
+  const finalMatches = stripMcx(normalized.finalMatches);
+  const rule2Matches = stripMcx(normalized.rule2Matches);
+  const rule1Matches = stripMcx(normalized.rule1Matches);
+  const notificationBatch = stripMcx(normalized.notificationBatch);
+  const monitoredTrades = stripMcx(normalized.monitoredTrades);
+  const radarFirstTouchAlerts = stripMcx(normalized.radarFirstTouchAlerts);
+
+  return {
+    ...normalized,
+    preset: normalized.preset || presetCfg.id,
+    presetLabel: normalized.presetLabel || presetCfg.label,
+    rule1Timeframe: normalized.rule1Timeframe || presetCfg.rule1Label,
+    rule2Timeframe: normalized.rule2Timeframe || presetCfg.rule2Label,
+    universe: includeMcx ? normalized.universe || presetCfg.universeLabel : presetCfg.universeLabel,
+    marketOpen: false,
+    marketClosed: true,
+    cachedSnapshot: true,
+    hasSavedSnapshot: true,
+    newEntries: [],
+    newEntriesCount: 0,
+    finalMatches,
+    rule2Matches,
+    rule1Matches,
+    notificationBatch,
+    monitoredTrades,
+    radarFirstTouchAlerts,
+    summary: {
+      ...(normalized.summary || {}),
+      mcxCount: includeMcx ? normalized.summary?.mcxCount ?? 0 : 0,
+      finalMcxCount: includeMcx ? normalized.summary?.finalMcxCount ?? 0 : 0,
+      finalCount: finalMatches.length,
+      rule2Count: rule2Matches.length,
+      rule1Count: rule1Matches.length,
+      touchedTodayCount: finalMatches.filter((x) => x.touchedToday).length,
+      touchingNowCount: finalMatches.filter((x) => x.touchingNow).length,
+      liveNotificationCount: notificationBatch.length,
+    },
+  };
 }
 
 export function run4h1hSupertrendScanner(options = {}) {
@@ -1904,18 +2206,26 @@ export function run4h1hSupertrendScanner(options = {}) {
   });
 }
 
+export function run1d4hSupertrendScanner(options = {}) {
+  return runNifty50SupertrendScanner({
+    ...options,
+    preset: '1d_4h',
+  });
+}
+
 export function startScannerAutoScheduler({
   preset = '1h_15m',
   getAccessToken = () => '',
   startupDelayMs = 25_000,
   intervalMs = 180_000,
   includeMcx = Boolean(config.features?.scannerIncludeMcx),
+  isMarketOpenFn = isNseMarketOpen,
 } = {}) {
   const presetCfg = resolveScannerPreset(preset);
   let enabled = true;
 
   const executeTick = async () => {
-    const nseOpen = isNseMarketOpen();
+    const nseOpen = Boolean(isMarketOpenFn());
     const mcxOpen = includeMcx ? getMcxMarketHoursStatus('NON_AGRI').isOpen : false;
     if (!nseOpen && !mcxOpen) return null;
     try {
@@ -1924,6 +2234,7 @@ export function startScannerAutoScheduler({
         force: true,
         accessToken: typeof getAccessToken === 'function' ? getAccessToken() : '',
         includeMcx,
+        isMarketOpenFn,
       });
     } catch {
       return null;
@@ -1951,6 +2262,16 @@ export function startScanner2AutoScheduler(options = {}) {
   return startScannerAutoScheduler({
     preset: '4h_1h',
     startupDelayMs: 65_000,
+    intervalMs: 300_000,
+    ...options,
+  });
+}
+
+export function startScanner3AutoScheduler(options = {}) {
+  return startScannerAutoScheduler({
+    preset: '1d_4h',
+    startupDelayMs: 42_000,
+    intervalMs: 300_000,
     ...options,
   });
 }

@@ -64,6 +64,8 @@ export default function CornerMomentumMonitor({
   onSnapshotUpdated = null,
   scannerData = null,
   scanner4hData = null,
+  scanner1dData = null,
+  siteKilled = false,
   onOpenScanner = null,
 }) {
   const [snapshot, setSnapshot] = useState(null);
@@ -104,9 +106,9 @@ export default function CornerMomentumMonitor({
   const popupsEnabledRef = useRef(popupsEnabled);
   popupsEnabledRef.current = popupsEnabled;
 
-  // Combine Scanner 1 (1H->15m) + Scanner 2 (4H->1H) filtered scripts touching for the 1st time after signal came
+  // Combine Scanner 1 (1H->15m) + Scanner 2 (4H->1H) + Scanner 3 (1D->4H) filtered scripts touching for the 1st time after signal came
   const scannerFirstTouchAlerts = [];
-  for (const scanPayload of [scannerData, scanner4hData]) {
+  for (const scanPayload of [scannerData, scanner4hData, scanner1dData]) {
     const rawAlerts = Array.isArray(scanPayload?.radarFirstTouchAlerts)
       ? scanPayload.radarFirstTouchAlerts
       : [];
@@ -118,7 +120,7 @@ export default function CornerMomentumMonitor({
 
   useEffect(() => {
     if (scannerFirstTouchAlerts.length === 0) {
-      if (scannerData || scanner4hData) firstScannerBootRef.current = false;
+      if (scannerData || scanner4hData || scanner1dData) firstScannerBootRef.current = false;
       return;
     }
 
@@ -126,7 +128,7 @@ export default function CornerMomentumMonitor({
       firstScannerBootRef.current = false;
       scannerFirstTouchAlerts.forEach((a) => seenScannerIdsRef.current.add(a.id));
       const bootScannerPopups = scannerFirstTouchAlerts.slice(0, 2);
-      if (popupsEnabledRef.current && bootScannerPopups.length > 0) {
+      if (!siteKilled && popupsEnabledRef.current && bootScannerPopups.length > 0) {
         setVisiblePopups((prev) => {
           const merged = [
             ...bootScannerPopups,
@@ -146,7 +148,7 @@ export default function CornerMomentumMonitor({
       }
     }
 
-    if (freshScannerAlerts.length > 0 && popupsEnabledRef.current) {
+    if (!siteKilled && freshScannerAlerts.length > 0 && popupsEnabledRef.current) {
       if (soundEnabledRef.current) {
         playAlertTone(false);
       }
@@ -159,7 +161,7 @@ export default function CornerMomentumMonitor({
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scannerAlertsSig, Boolean(scannerData), Boolean(scanner4hData)]);
+  }, [scannerAlertsSig, Boolean(scannerData), Boolean(scanner4hData), Boolean(scanner1dData)]);
 
   const handleChangeCorner = (nextCorner) => {
     setCorner(nextCorner);
@@ -213,7 +215,7 @@ export default function CornerMomentumMonitor({
       firstBootRef.current = false;
       const bootAlerts = incomingAlerts.slice(0, 2);
       incomingAlerts.forEach((a) => seenIdsRef.current.add(a.id));
-      if (popupsEnabledRef.current && bootAlerts.length > 0) {
+      if (!siteKilled && popupsEnabledRef.current && bootAlerts.length > 0) {
         setVisiblePopups(bootAlerts);
       }
       return;
@@ -227,7 +229,7 @@ export default function CornerMomentumMonitor({
       }
     }
 
-    if (freshAlerts.length > 0 && popupsEnabledRef.current) {
+    if (!siteKilled && freshAlerts.length > 0 && popupsEnabledRef.current) {
       if (soundEnabledRef.current) {
         playAlertTone(false);
       }
@@ -255,18 +257,20 @@ export default function CornerMomentumMonitor({
 
   useEffect(() => {
     fetchMonitor(false);
-    // Pause background memory polling when market is closed; Scan Now still works manually
-    if (!marketOpen) return undefined;
-    // Server sweeps quotes every 2 minutes; poll memory snapshot every 15s while tab is visible
+    // Pause background memory polling when market is closed or Master Kill Switch is ON; last snapshot remains visible
+    if (!marketOpen || siteKilled) return undefined;
+    // Server sweeps quotes periodically; poll memory snapshot every 60s while tab is visible to keep Vercel usage low
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       fetchMonitor(false);
-    }, 15_000);
+    }, 60_000);
     return () => window.clearInterval(timer);
-  }, [fetchMonitor, marketOpen]);
+  }, [fetchMonitor, marketOpen, siteKilled]);
 
   useOnNseRegularOpen(() => {
-    void fetchMonitor(true);
+    if (!siteKilled) {
+      void fetchMonitor(true);
+    }
   });
 
   const handleTogglePause = async () => {
@@ -428,7 +432,13 @@ export default function CornerMomentumMonitor({
                     >
                       <Zap className="h-3 w-3" />
                       {isScannerFirstTouch
-                        ? `${alert.preset === '4h_1h' ? 'SCANNER 2 (4H→1H)' : 'SCANNER 1 (1H→15m)'} · 1ST TOUCH`
+                        ? `${
+                            alert.preset === '1d_4h'
+                              ? 'SCANNER 3 (1D→4H)'
+                              : alert.preset === '4h_1h'
+                                ? 'SCANNER 2 (4H→1H)'
+                                : 'SCANNER 1 (1H→15m)'
+                          } · 1ST TOUCH`
                         : isIndex
                           ? 'SUDDEN INDEX MOVE'
                           : `HIGH VOL · >3% (${alert.windowMinutes || '5–10'}m)`}
@@ -598,7 +608,7 @@ export default function CornerMomentumMonitor({
                       <button
                         type="button"
                         onClick={() => {
-                          onOpenScanner();
+                          onOpenScanner(alert.preset);
                           setDrawerOpen(false);
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30"

@@ -2,6 +2,7 @@ import path from 'node:path';
 import express from 'express';
 import { config } from '../config/env.js';
 import { NIFTY_500_SYMBOLS } from '../config/nifty500Universe.js';
+import { createBoundedCache } from '../services/boundedCache.js';
 import {
   GrowwApiError,
   exchangeAccessToken,
@@ -34,9 +35,13 @@ import {
 } from '../services/optionChainService.js';
 import { analyzeChatQuery } from '../services/marketChatbotService.js';
 import {
+  DEFAULT_SCANNER_1D_4H_FILE,
   DEFAULT_SCANNER_4H_1H_FILE,
   DEFAULT_SCANNER_FILE,
+  formatScannerHttpPayload,
+  readSavedScannerSnapshot,
   resolveScannerPreset,
+  run1d4hSupertrendScanner,
   run4h1hSupertrendScanner,
   runNifty50SupertrendScanner,
 } from '../services/scannerService.js';
@@ -127,6 +132,7 @@ export function createGrowwRouter({
   momentumMonitor = null,
   gannScheduler = null,
   marketOpenScheduler = null,
+  killSwitchService = null,
   clientAuthService = null,
   accountCallbackService = null,
   adminNotificationService = null,
@@ -186,6 +192,7 @@ export function createGrowwRouter({
       const p = req.path;
       const isPublic =
         p === '/health' ||
+        p === '/system/kill-switch' ||
         p === '/auth/status' ||
         p.startsWith('/client-auth/') ||
         p.startsWith('/account-opening/') ||
@@ -302,6 +309,100 @@ export function createGrowwRouter({
     return next();
   }
 
+  function requireWebsiteActive(_req, res, next) {
+    if (!killSwitchService || !killSwitchService.isKilled()) {
+      return next();
+    }
+    const status = killSwitchService.getStatus();
+    return res.status(503).json({
+      ok: false,
+      status: 'PAUSED',
+      killed: true,
+      pausedByKillSwitch: true,
+      code: 'MASTER_KILL_SWITCH_ACTIVE',
+      message: status.reasonLabel || 'Website live feeds are currently paused by Master Kill Switch.',
+      killSwitch: status,
+    });
+  }
+
+  function setSmartCache(res, { isPublic = false, maxAge = 0, sMaxAge = 0, swr = 0, bypass = false } = {}) {
+    if (bypass || (maxAge <= 0 && sMaxAge <= 0)) {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      return;
+    }
+    if (isPublic) {
+      const parts = ['public', `max-age=${Math.max(0, maxAge)}`];
+      if (sMaxAge > 0) parts.push(`s-maxage=${sMaxAge}`);
+      if (swr > 0) parts.push(`stale-while-revalidate=${swr}`);
+      res.set('Cache-Control', parts.join(', '));
+      return;
+    }
+    const parts = ['private', `max-age=${Math.max(0, maxAge)}`];
+    if (swr > 0) parts.push(`stale-while-revalidate=${swr}`);
+    res.set('Cache-Control', parts.join(', '));
+  }
+
+  router.get('/system/kill-switch', (_req, res) => {
+    setSmartCache(res, { isPublic: true, maxAge: 20, sMaxAge: 30, swr: 60 });
+    if (!killSwitchService) {
+      return res.json({
+        enabled: false,
+        mode: 'AUTO',
+        killed: false,
+        running: true,
+        reason: 'DISABLED',
+        reasonLabel: 'Master Kill Switch not attached',
+        scopes: {
+          scanners: true,
+          niftyBias: true,
+          watchlist: true,
+          notifications: true,
+          liveRadar: true,
+        },
+      });
+    }
+    return res.json(killSwitchService.getStatus());
+  });
+
+  router.get('/admin/kill-switch', requireAdmin, (_req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (!killSwitchService) {
+      return res.status(503).json({
+        status: 'ERROR',
+        code: 'KILL_SWITCH_UNAVAILABLE',
+        message: 'Master Kill Switch service is not enabled on this server instance.',
+      });
+    }
+    return res.json(killSwitchService.getAdminStatus());
+  });
+
+  router.post('/admin/kill-switch', requireAdmin, async (req, res, next) => {
+    try {
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      if (!killSwitchService) {
+        return res.status(503).json({
+          status: 'ERROR',
+          code: 'KILL_SWITCH_UNAVAILABLE',
+          message: 'Master Kill Switch service is not enabled on this server instance.',
+        });
+      }
+      const actor = req.clientUser?.email || req.clientUser?.name || 'admin';
+      const status = await killSwitchService.applyAction({
+        action: req.body?.action,
+        mode: req.body?.mode,
+        note: req.body?.note,
+        actor,
+      });
+      return res.json({
+        ok: true,
+        killSwitch: killSwitchService.getAdminStatus(),
+        status,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   function redactManualBiasForViewer(payload) {
     if (!payload || typeof payload !== 'object') return payload;
     if (!payload.weights || typeof payload.weights !== 'object') return payload;
@@ -408,13 +509,22 @@ export function createGrowwRouter({
     }
   });
 
-  // User & Admin Notification Messaging Endpoints
+  // User & Admin Notification Messaging Endpoints (always serve saved notifications when killed)
   router.get('/notifications', async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const viewer =
         req.clientUser || (enforceClientAuth ? null : { id: 'default', email: '', role: 'user' });
       const result = await adminNotifications.listNotificationsForUser(viewer);
+      if (killSwitchService?.isKilled()) {
+        setSmartCache(res, { isPublic: false, maxAge: 60, swr: 120 });
+        return res.json({
+          ...result,
+          cachedSnapshot: true,
+          pausedByKillSwitch: true,
+          killSwitch: killSwitchService.getStatus(),
+        });
+      }
+      setSmartCache(res, { isPublic: false, maxAge: 30, swr: 60 });
       res.json(result);
     } catch (err) {
       next(err);
@@ -488,6 +598,7 @@ export function createGrowwRouter({
       },
       ...(gann ? { gannScheduler: gann } : {}),
       ...(marketOpenStatus ? { marketOpenScheduler: marketOpenStatus } : {}),
+      ...(killSwitchService ? { killSwitch: killSwitchService.getStatus() } : {}),
     });
   });
 
@@ -591,7 +702,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.get('/groww/market', async (req, res, next) => {
+  router.get('/groww/market', requireWebsiteActive, async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const tradingSymbol = String(req.query.tradingSymbol || 'RELIANCE').trim().toUpperCase();
@@ -696,7 +807,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.get('/groww/tick', async (req, res, next) => {
+  router.get('/groww/tick', requireWebsiteActive, async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const tradingSymbol = String(req.query.tradingSymbol || 'RELIANCE').trim().toUpperCase();
@@ -740,7 +851,7 @@ export function createGrowwRouter({
     }
   });
 
-  const watchlistCache = new Map();
+  const watchlistCache = createBoundedCache({ maxEntries: 40, ttlMs: 60_000 });
   let growwWatchlistForbiddenUntil = 0;
   const DEFAULT_WATCHLIST_SYMBOLS = ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'NIFTY'];
   const SEARCHABLE_INDEX_ITEMS = [
@@ -765,6 +876,7 @@ export function createGrowwRouter({
   }
 
   router.get('/groww/symbols', (req, res) => {
+    setSmartCache(res, { isPublic: true, maxAge: 300, sMaxAge: 3600, swr: 86400 });
     const q = String(req.query.q || '').trim().toUpperCase();
     const pool = [
       ...SEARCHABLE_INDEX_ITEMS,
@@ -828,18 +940,92 @@ export function createGrowwRouter({
     }
   });
 
+  const resolveWatchlistSnapshotFile = () =>
+    sheetOptions.watchlistSnapshotFile ||
+    (sheetOptions.dataFile
+      ? path.join(path.dirname(sheetOptions.dataFile), 'watchlist-snapshot.json')
+      : path.join(config.dataDir, 'watchlist-snapshot.json'));
+
+  async function saveWatchlistSnapshot(items = []) {
+    if (!Array.isArray(items) || items.length === 0) return;
+    const snapFile = resolveWatchlistSnapshotFile();
+    try {
+      const prev =
+        (await mongoStore.readJsonWithFallback(snapFile, docKeyFromFile(snapFile)).catch(() => null)) ||
+        {};
+      const bySymbol = { ...(prev.bySymbol || {}) };
+      for (const item of items) {
+        if (item?.symbol) {
+          bySymbol[String(item.symbol).toUpperCase()] = item;
+        }
+      }
+      await mongoStore
+        .writeJsonAndSync(
+          snapFile,
+          { updatedAt: new Date().toISOString(), bySymbol, items: Object.values(bySymbol) },
+          docKeyFromFile(snapFile)
+        )
+        .catch(() => {});
+    } catch {
+      // Non-fatal watchlist cache write
+    }
+  }
+
   router.get('/groww/watchlist', async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const symbols = normalizeUserWatchlist(
         String(req.query.symbols || DEFAULT_WATCHLIST_SYMBOLS.join(',')).split(',')
       );
       const effectiveSymbols = symbols.length > 0 ? symbols : DEFAULT_WATCHLIST_SYMBOLS;
       const force = req.query.force === 'true';
       const cacheKey = effectiveSymbols.join(',');
+      setSmartCache(res, {
+        isPublic: true,
+        maxAge: force ? 0 : killSwitchService?.isKilled() ? 60 : 15,
+        sMaxAge: force ? 0 : killSwitchService?.isKilled() ? 120 : 30,
+        swr: 60,
+        bypass: force,
+      });
 
-      if (!force && fetchImpl === fetch && !isNseMarketOpen() && watchlistCache.has(cacheKey)) {
-        return res.json({ ...watchlistCache.get(cacheKey), marketClosed: true, cachedSnapshot: true });
+      if (killSwitchService?.isKilled()) {
+        const ksStatus = killSwitchService.getStatus();
+        const memCached = watchlistCache.get(cacheKey, { ignoreTtl: true });
+        if (memCached?.items?.length > 0) {
+          return res.json({
+            ...memCached,
+            source: 'last_scanned_snapshot',
+            marketClosed: true,
+            cachedSnapshot: true,
+            pausedByKillSwitch: true,
+            killSwitch: ksStatus,
+          });
+        }
+        const snapFile = resolveWatchlistSnapshotFile();
+        const saved = await mongoStore
+          .readJsonWithFallback(snapFile, docKeyFromFile(snapFile))
+          .catch(() => null);
+        const bySymbol = saved?.bySymbol || {};
+        const matched = effectiveSymbols
+          .map((sym) => bySymbol[String(sym).toUpperCase()])
+          .filter(Boolean);
+        const items = matched.length > 0 ? matched : Array.isArray(saved?.items) ? saved.items : [];
+        return res.json({
+          source: 'last_scanned_snapshot',
+          items,
+          updatedAt: saved?.updatedAt || null,
+          marketClosed: true,
+          cachedSnapshot: true,
+          pausedByKillSwitch: true,
+          killSwitch: ksStatus,
+        });
+      }
+
+      if (!force && fetchImpl === fetch && watchlistCache.has(cacheKey)) {
+        const cached = watchlistCache.get(cacheKey);
+        return res.json({
+          ...cached,
+          ...(!isNseMarketOpen() ? { marketClosed: true, cachedSnapshot: true } : { cached: true }),
+        });
       }
 
       const token = store.getAccessToken();
@@ -888,6 +1074,7 @@ export function createGrowwRouter({
           if (items.length > 0) {
             const payload = { source: 'groww', items };
             watchlistCache.set(cacheKey, payload);
+            void saveWatchlistSnapshot(items);
             return res.json(payload);
           }
         } catch (err) {
@@ -908,6 +1095,7 @@ export function createGrowwRouter({
       const payload = { source: 'public_fallback', items };
       if (items.length > 0) {
         watchlistCache.set(cacheKey, payload);
+        void saveWatchlistSnapshot(items);
       }
       return res.json(payload);
     } catch (err) {
@@ -917,9 +1105,48 @@ export function createGrowwRouter({
 
   router.get('/bias', async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const refresh = req.query.refresh !== 'false';
       const force = req.query.force === 'true';
+      setSmartCache(res, {
+        isPublic: true,
+        maxAge: force ? 0 : killSwitchService?.isKilled() ? 60 : 30,
+        sMaxAge: force ? 0 : killSwitchService?.isKilled() ? 120 : 60,
+        swr: 120,
+        bypass: force,
+      });
+      if (killSwitchService?.isKilled()) {
+        const ksStatus = killSwitchService.getStatus();
+        const liveFilePath =
+          sheetOptions.liveFile ||
+          (sheetOptions.dataFile
+            ? path.join(path.dirname(sheetOptions.dataFile), 'live-bias-snapshot.json')
+            : DEFAULT_LIVE_BIAS_FILE);
+        const savedLive = await loadSavedSheetData(liveFilePath).catch(() => null);
+        if (savedLive && (savedLive.niftyBias || savedLive.weights)) {
+          return res.json({
+            ...redactManualBiasForViewer(savedLive),
+            source: 'last_scanned_snapshot',
+            marketOpen: false,
+            marketClosed: true,
+            cachedSnapshot: true,
+            pausedByKillSwitch: true,
+            killSwitch: ksStatus,
+          });
+        }
+        return res.json({
+          hasSavedData: false,
+          source: 'last_scanned_snapshot',
+          marketOpen: false,
+          marketClosed: true,
+          cachedSnapshot: true,
+          pausedByKillSwitch: true,
+          killSwitch: ksStatus,
+          niftyBias: null,
+          weights: null,
+          breakdown: null,
+          stocks: [],
+        });
+      }
       const indicatorInterval = Number(req.query.indicatorInterval || 5);
       const bias = await getBuySellBias({
         refresh,
@@ -935,7 +1162,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.post('/bias/sync', async (req, res, next) => {
+  router.post('/bias/sync', requireWebsiteActive, async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       if (req.query.source === 'sheet') {
@@ -970,7 +1197,7 @@ export function createGrowwRouter({
     });
   });
 
-  router.get('/bias/hedge', async (req, res, next) => {
+  router.get('/bias/hedge', requireWebsiteActive, async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const indicatorInterval = Number(req.query.indicatorInterval || 5);
@@ -1061,8 +1288,26 @@ export function createGrowwRouter({
 
   router.get('/monitor/live', async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      if (killSwitchService?.isKilled()) {
+        setSmartCache(res, { isPublic: false, maxAge: 60, swr: 120 });
+        const ksStatus = killSwitchService.getStatus();
+        const data = await liveMonitor.getSnapshot({ refresh: false, allowFetch: false });
+        return res.json({
+          ...data,
+          marketClosed: true,
+          cachedSnapshot: true,
+          pausedByKillSwitch: true,
+          killSwitch: ksStatus,
+          monitorStats: {
+            ...(data.monitorStats || {}),
+            isMonitoring: false,
+            paused: true,
+            pausedByKillSwitch: true,
+          },
+        });
+      }
       const refresh = req.query.refresh === 'true';
+      setSmartCache(res, { isPublic: false, maxAge: 30, swr: 60, bypass: refresh });
       const data = await liveMonitor.getSnapshot({ refresh });
       res.json(data);
     } catch (err) {
@@ -1070,7 +1315,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.post('/monitor/toggle', (req, res) => {
+  router.post('/monitor/toggle', requireWebsiteActive, (req, res) => {
     const paused = Boolean(req.body?.paused);
     res.json(liveMonitor.setPaused(paused));
   });
@@ -1152,8 +1397,8 @@ export function createGrowwRouter({
 
   router.get('/gann/index-options', async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const force = req.query.force === 'true' || req.query.refresh === 'true';
+      setSmartCache(res, { isPublic: false, maxAge: 30, swr: 60, bypass: force });
       const gannFile = resolveGannFilePath(
         sheetOptions.gannIndexFile,
         DEFAULT_GANN_INDEX_FILE,
@@ -1442,7 +1687,7 @@ export function createGrowwRouter({
     }
   });
 
-  router.post('/history/capture', async (req, res, next) => {
+  router.post('/history/capture', requireWebsiteActive, async (req, res, next) => {
     try {
       res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const historyFilePath =
@@ -1476,8 +1721,8 @@ export function createGrowwRouter({
 
   router.get('/oi/predictions', async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const force = req.query.force === 'true' || req.query.refresh === 'true';
+      setSmartCache(res, { isPublic: false, maxAge: 30, swr: 60, bypass: force });
       const oiFilePath =
         sheetOptions.oiFile ||
         (sheetOptions.dataFile
@@ -1497,6 +1742,14 @@ export function createGrowwRouter({
 
   const resolveScannerFile = (presetId = '1h_15m') => {
     const presetCfg = resolveScannerPreset(presetId);
+    if (presetCfg.id === '1d_4h') {
+      return (
+        sheetOptions.scanner1d4hFile ||
+        (sheetOptions.dataFile
+          ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-fno-1d-4h.json')
+          : DEFAULT_SCANNER_1D_4H_FILE)
+      );
+    }
     if (presetCfg.id === '4h_1h') {
       return (
         sheetOptions.scanner4h1hFile ||
@@ -1515,17 +1768,46 @@ export function createGrowwRouter({
 
   const handleScannerRequest = (presetOverride = null) => async (req, res, next) => {
     try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
       const presetCfg = resolveScannerPreset(
         presetOverride || req.query.preset || req.query.mode || '1h_15m'
       );
+      const compact = req.query.compact === '1' || req.query.compact === 'true';
       const force = req.query.force === 'true' || req.query.refresh === 'true';
-      const period = Number(req.query.period || 10);
-      const multiplier = Number(req.query.multiplier || 3);
-      const tolerancePct = Number(req.query.tolerancePct ?? 0.1);
       const includeMcx = sheetOptions.scannerMcxSymbols
         ? req.query.includeMcx !== 'false'
         : Boolean(scannerIncludeMcx);
+
+      if (killSwitchService?.isKilled()) {
+        setSmartCache(res, { isPublic: false, maxAge: 60, swr: 180 });
+        const ksStatus = killSwitchService.getStatus();
+        const saved = await readSavedScannerSnapshot({
+          preset: presetCfg.id,
+          scannerFile: resolveScannerFile(presetCfg.id),
+          includeMcx,
+        });
+        return res.json(
+          formatScannerHttpPayload(
+            {
+              ...saved,
+              pausedByKillSwitch: true,
+              killSwitch: ksStatus,
+            },
+            { compact }
+          )
+        );
+      }
+
+      const browserMaxAge = presetCfg.id === '1d_4h' ? 120 : presetCfg.id === '4h_1h' ? 90 : 30;
+      setSmartCache(res, {
+        isPublic: false,
+        maxAge: browserMaxAge,
+        swr: browserMaxAge * 2,
+        bypass: force,
+      });
+
+      const period = Number(req.query.period || 10);
+      const multiplier = Number(req.query.multiplier || 3);
+      const tolerancePct = Number(req.query.tolerancePct ?? 0.1);
       const data = await runNifty50SupertrendScanner({
         preset: presetCfg.id,
         period,
@@ -1539,7 +1821,7 @@ export function createGrowwRouter({
         includeMcx,
         scannerFile: resolveScannerFile(presetCfg.id),
       });
-      res.json(data);
+      res.json(formatScannerHttpPayload(data, { compact }));
     } catch (err) {
       next(err);
     }
@@ -1547,23 +1829,9 @@ export function createGrowwRouter({
 
   router.get('/scanner', handleScannerRequest(null));
   router.get('/scanner/4h-1h', handleScannerRequest('4h_1h'));
+  router.get('/scanner/1d-4h', handleScannerRequest('1d_4h'));
 
-  router.get('/scanner/4h-1h/daily-logs', async (_req, res, next) => {
-    try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const scanner4hFile = resolveScannerFile('4h_1h');
-      const dataDir = path.dirname(scanner4hFile);
-      const listing = await listScanner2DailyExports({
-        dataDir,
-        exportsDir: path.join(dataDir, 'exports'),
-      });
-      res.json(listing);
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  const sendScanner2ExcelResponse = (res, exported) => {
+  const sendScannerExcelResponse = (res, exported) => {
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1575,44 +1843,68 @@ export function createGrowwRouter({
     res.send(exported.buffer);
   };
 
-  router.get('/scanner/4h-1h/excel/master', async (_req, res, next) => {
-    try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const scanner4hFile = resolveScannerFile('4h_1h');
-      const dataDir = path.dirname(scanner4hFile);
-      const exported = await getScanner2MasterExcelExport({
-        dataDir,
-        exportsDir: path.join(dataDir, 'exports'),
-      });
-      sendScanner2ExcelResponse(res, exported);
-    } catch (err) {
-      next(err);
-    }
-  });
+  const mountScannerExcelRoutes = (routeSegment, presetId) => {
+    router.get(`/scanner/${routeSegment}/daily-logs`, async (_req, res, next) => {
+      try {
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+        const scannerFile = resolveScannerFile(presetId);
+        const dataDir = path.dirname(scannerFile);
+        const listing = await listScanner2DailyExports({
+          preset: presetId,
+          dataDir,
+          exportsDir: path.join(dataDir, 'exports'),
+        });
+        res.json(listing);
+      } catch (err) {
+        next(err);
+      }
+    });
 
-  router.get('/scanner/4h-1h/excel', async (req, res, next) => {
-    try {
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const scanner4hFile = resolveScannerFile('4h_1h');
-      const dataDir = path.dirname(scanner4hFile);
-      const dateKey = String(req.query.date || '').trim();
-      const mode = String(req.query.mode || '').trim().toLowerCase();
-      const exported =
-        mode === 'master' || dateKey.toLowerCase() === 'master'
-          ? await getScanner2MasterExcelExport({
-              dataDir,
-              exportsDir: path.join(dataDir, 'exports'),
-            })
-          : await getScanner2DailyExcelExport({
-              dateKey,
-              dataDir,
-              exportsDir: path.join(dataDir, 'exports'),
-            });
-      sendScanner2ExcelResponse(res, exported);
-    } catch (err) {
-      next(err);
-    }
-  });
+    router.get(`/scanner/${routeSegment}/excel/master`, async (_req, res, next) => {
+      try {
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+        const scannerFile = resolveScannerFile(presetId);
+        const dataDir = path.dirname(scannerFile);
+        const exported = await getScanner2MasterExcelExport({
+          preset: presetId,
+          dataDir,
+          exportsDir: path.join(dataDir, 'exports'),
+        });
+        sendScannerExcelResponse(res, exported);
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    router.get(`/scanner/${routeSegment}/excel`, async (req, res, next) => {
+      try {
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+        const scannerFile = resolveScannerFile(presetId);
+        const dataDir = path.dirname(scannerFile);
+        const dateKey = String(req.query.date || '').trim();
+        const mode = String(req.query.mode || '').trim().toLowerCase();
+        const exported =
+          mode === 'master' || dateKey.toLowerCase() === 'master'
+            ? await getScanner2MasterExcelExport({
+                preset: presetId,
+                dataDir,
+                exportsDir: path.join(dataDir, 'exports'),
+              })
+            : await getScanner2DailyExcelExport({
+                preset: presetId,
+                dateKey,
+                dataDir,
+                exportsDir: path.join(dataDir, 'exports'),
+              });
+        sendScannerExcelResponse(res, exported);
+      } catch (err) {
+        next(err);
+      }
+    });
+  };
+
+  mountScannerExcelRoutes('4h-1h', '4h_1h');
+  mountScannerExcelRoutes('1d-4h', '1d_4h');
 
   const guardAdminDelete = (req, res, next) =>
     enforceClientAuth ? requireAdmin(req, res, next) : next();
@@ -1770,6 +2062,29 @@ export function createGrowwRouter({
       }
 
       const clock = getIstClock();
+      if (killSwitchService && killSwitchService.isKilled()) {
+        const ks = killSwitchService.getStatus();
+        return res.json({
+          ok: true,
+          skipped: true,
+          code: 'MASTER_KILL_SWITCH_ACTIVE',
+          reason: ks.reasonLabel,
+          dateKey: clock.dateKey,
+          killSwitch: ks,
+          tasks: {
+            biasHistory: 'paused_by_kill_switch',
+            gannNifty500: gannNifty500Paused ? 'paused' : 'paused_by_kill_switch',
+            indexGann: 'paused_by_kill_switch',
+            exclusiveNifty: exclusiveNiftyPaused ? 'paused' : 'paused_by_kill_switch',
+            scanner1_1h_15m: 'paused_by_kill_switch',
+            scanner2_4h_1h_excel: 'paused_by_kill_switch',
+            scanner3_1d_4h_fno_excel: 'paused_by_kill_switch',
+            tipsReport: 'paused_by_kill_switch',
+            oiPredictions: 'paused_by_kill_switch',
+            momentumRadar: 'paused_by_kill_switch',
+          },
+        });
+      }
       if (!clock.isWeekday && req.query.force !== 'true') {
         return res.json({
           ok: true,
@@ -1799,17 +2114,57 @@ export function createGrowwRouter({
         ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'gann-session-state.json')
         : DEFAULT_GANN_STATE_FILE;
 
-      const jobs = await Promise.allSettled([
-        getBuySellBias({ refresh: true, force: true, accessToken: token, fetchImpl, ...sheetOptions }).then((bias) =>
-          upsertDailyHistory(bias, {
-            historyFile: historyFilePath,
-            dateKey: clock.dateKey,
-            captureMode,
+      // Run heavy market jobs in sequential stages so Vercel Fluid Compute peak heap stays low
+      // (instead of firing 10 jobs / 1,100+ outbound HTTP calls at the exact same millisecond)
+      const runJob = async (fn) => {
+        try {
+          await fn();
+          return { status: 'fulfilled' };
+        } catch (reason) {
+          return { status: 'rejected', reason };
+        }
+      };
+
+      const jobs = new Array(10);
+      // Stage 1: Lightweight core snapshots
+      const stage1 = await Promise.all([
+        runJob(() =>
+          getBuySellBias({ refresh: true, force: true, accessToken: token, fetchImpl, ...sheetOptions }).then(
+            (bias) =>
+              upsertDailyHistory(bias, {
+                historyFile: historyFilePath,
+                dateKey: clock.dateKey,
+                captureMode,
+              })
+          )
+        ),
+        runJob(() =>
+          scanIndexOptionsGannEntries({
+            force: true,
+            gannFile: indexGannFile,
+            gannStateFile: indexGannStateFile,
+            fetchImpl,
+            isMarketOpenFn: isNseMarketOpen,
           })
         ),
-        gannNifty500Paused
-          ? Promise.resolve({ paused: true })
-          : scanNifty500GannEntries({
+        runJob(() =>
+          getIndicesOiPredictions({
+            force: true,
+            accessToken: token,
+            oiFile: oiFilePath,
+            fetchImpl,
+          })
+        ),
+      ]);
+      jobs[0] = stage1[0];
+      jobs[2] = stage1[1];
+      jobs[7] = stage1[2];
+
+      // Stage 2: Paused optional scans (no-ops while paused) + NIFTY 50 Scanner 1 + Tips Report
+      jobs[1] = gannNifty500Paused
+        ? { status: 'fulfilled' }
+        : await runJob(() =>
+            scanNifty500GannEntries({
               force: true,
               accessToken: token,
               dataFile: sheetOptions.dataFile || config.sheet.dataFile,
@@ -1817,22 +2172,19 @@ export function createGrowwRouter({
               gannStateFile: gannNiftyStateFile,
               fetchImpl,
               isMarketOpenFn: isNseMarketOpen,
-            }),
-        scanIndexOptionsGannEntries({
-          force: true,
-          gannFile: indexGannFile,
-          gannStateFile: indexGannStateFile,
-          fetchImpl,
-          isMarketOpenFn: isNseMarketOpen,
-        }),
-        exclusiveNiftyPaused
-          ? Promise.resolve({ paused: true })
-          : getExclusiveNiftySnapshot({
+            })
+          );
+      jobs[3] = exclusiveNiftyPaused
+        ? { status: 'fulfilled' }
+        : await runJob(() =>
+            getExclusiveNiftySnapshot({
               force: true,
               accessToken: token,
               dataFile: exclusiveFilePath,
               fetchImpl,
-            }),
+            })
+          );
+      jobs[4] = await runJob(() =>
         runNifty50SupertrendScanner({
           preset: '1h_15m',
           force: true,
@@ -1842,7 +2194,20 @@ export function createGrowwRouter({
           mcxSymbols: sheetOptions.scannerMcxSymbols,
           includeMcx: Boolean(scannerIncludeMcx),
           scannerFile: resolveScannerFile('1h_15m'),
-        }),
+        })
+      );
+      jobs[6] = await runJob(() =>
+        getDailyTipsReport({
+          refresh: true,
+          accessToken: token,
+          oiFile: oiFilePath,
+          reportFile: reportFilePath,
+          fetchImpl,
+        })
+      );
+
+      // Stage 3: Heavy 218-stock F&O Scanners sequentially (keeps peak memory bounded!)
+      jobs[5] = await runJob(() =>
         run4h1hSupertrendScanner({
           force: true,
           accessToken: token,
@@ -1851,24 +2216,26 @@ export function createGrowwRouter({
           mcxSymbols: sheetOptions.scannerMcxSymbols,
           includeMcx: Boolean(scannerIncludeMcx),
           scannerFile: resolveScannerFile('4h_1h'),
-        }),
-        getDailyTipsReport({
-          refresh: true,
-          accessToken: token,
-          oiFile: oiFilePath,
-          reportFile: reportFilePath,
-          fetchImpl,
-        }),
-        getIndicesOiPredictions({
+        })
+      );
+      jobs[9] = await runJob(() =>
+        run1d4hSupertrendScanner({
           force: true,
           accessToken: token,
-          oiFile: oiFilePath,
           fetchImpl,
-        }),
+          symbols: sheetOptions.scannerSymbols,
+          mcxSymbols: sheetOptions.scannerMcxSymbols,
+          includeMcx: Boolean(scannerIncludeMcx),
+          scannerFile: resolveScannerFile('1d_4h'),
+        })
+      );
+
+      // Stage 4: Momentum Radar sweep
+      jobs[8] = await runJob(() =>
         typeof liveMonitor?.triggerNow === 'function'
           ? liveMonitor.triggerNow({ isWarmup: false })
-          : Promise.resolve(null),
-      ]);
+          : Promise.resolve(null)
+      );
 
       return res.json({
         ok: true,
@@ -1881,6 +2248,7 @@ export function createGrowwRouter({
           exclusiveNifty: exclusiveNiftyPaused ? 'paused' : jobs[3].status,
           scanner1_1h_15m: jobs[4].status,
           scanner2_4h_1h_excel: jobs[5].status,
+          scanner3_1d_4h_fno_excel: jobs[9].status,
           tipsReport: jobs[6].status,
           oiPredictions: jobs[7].status,
           momentumRadar: jobs[8].status,

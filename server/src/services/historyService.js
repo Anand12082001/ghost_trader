@@ -204,6 +204,7 @@ export function startDailyHistoryScheduler({
   historyFile = DEFAULT_HISTORY_FILE,
   intervalMs = 60_000,
   startupDelayMs = 2_000,
+  shouldRunFn = () => true,
   nowFn = () => new Date(),
 } = {}) {
   const state = {
@@ -216,7 +217,7 @@ export function startDailyHistoryScheduler({
   let lastLiveRefreshMs = 0;
 
   async function executeTick({ forceOpenCapture = false } = {}) {
-    if (typeof captureFn !== 'function') return null;
+    if (typeof captureFn !== 'function' || !shouldRunFn()) return null;
     try {
       const now = nowFn();
       const nowMs = now.getTime();

@@ -830,10 +830,11 @@ export function createLiveMomentumMonitor({
     };
   }
 
-  async function getSnapshot({ refresh = false } = {}) {
+  async function getSnapshot({ refresh = false, allowFetch = true } = {}) {
     const marketOpen = Boolean(isMarketOpenFn());
     const shouldFetchNow =
-      Boolean(refresh) || (marketOpen && (stockSamples.size === 0 || !indexQuotes.NIFTY));
+      Boolean(allowFetch) &&
+      (Boolean(refresh) || (marketOpen && (stockSamples.size === 0 || !indexQuotes.NIFTY)));
 
     if (shouldFetchNow) {
       await Promise.allSettled([

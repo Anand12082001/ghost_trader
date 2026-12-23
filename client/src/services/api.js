@@ -30,11 +30,12 @@ export function setClientToken(token) {
   }
 }
 
+const inFlightGetRequests = new Map();
+
 async function apiFetch(url, options = {}) {
   const token = getClientToken();
   const targetUrl = resolveApiUrl(url);
   const fetchOptions = {
-    cache: 'no-store',
     credentials: 'include',
     ...options,
     headers: {
@@ -50,27 +51,35 @@ async function apiFetch(url, options = {}) {
   const allowGatewayRetry =
     options.retryOnGatewayError === true ||
     (isIdempotentRead && options.retryOnGatewayError !== false);
-  const maxAttempts =
-    options.retryOnNetworkError === false && !allowGatewayRetry
-      ? 1
-      : allowGatewayRetry
-        ? 4
-        : 2;
+  // Keep retry attempts tight (max 2) so transient slowdowns never trigger 4x Vercel invocation storms
+  const maxAttempts = allowGatewayRetry ? 2 : 1;
+  const dedupeKey = isIdempotentRead && options.dedupe !== false ? `${token}:${targetUrl}` : '';
+  if (dedupeKey && inFlightGetRequests.has(dedupeKey)) {
+    return inFlightGetRequests.get(dedupeKey);
+  }
+
+  const runRequest = async () => {
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       res = await fetch(targetUrl, fetchOptions);
+      if (res.status === 503) {
+        const peek = await res.clone().json().catch(() => null);
+        if (peek?.code === 'MASTER_KILL_SWITCH_ACTIVE') {
+          break;
+        }
+      }
       if (
         (res.status === 502 || res.status === 503 || res.status === 504) &&
         allowGatewayRetry &&
         attempt < maxAttempts
       ) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 1200));
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
         continue;
       }
       break;
     } catch (networkErr) {
       if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+        await new Promise((resolve) => setTimeout(resolve, attempt * 800));
         continue;
       }
       const hostHint =
@@ -98,6 +107,13 @@ async function apiFetch(url, options = {}) {
         window.dispatchEvent(new CustomEvent('gt:client-auth-required', { detail: data }));
       }
     }
+    if (res.status === 503 && data?.code === 'MASTER_KILL_SWITCH_ACTIVE') {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('gt:kill-switch-update', { detail: data.killSwitch || null })
+        );
+      }
+    }
     const friendlyGatewayMsg =
       !data?.message && (res.status === 502 || res.status === 503 || res.status === 504)
         ? `Ghost Trader backend is restarting or temporarily unavailable (HTTP ${res.status}). Please retry in a few seconds.`
@@ -105,10 +121,21 @@ async function apiFetch(url, options = {}) {
     const err = new Error(data?.message || friendlyGatewayMsg || `HTTP ${res.status}`);
     err.status = res.status;
     err.code = data?.code;
+    err.killSwitch = data?.killSwitch || null;
     err.data = data;
     throw err;
   }
   return data;
+  };
+
+  if (!dedupeKey) {
+    return runRequest();
+  }
+  const reqPromise = runRequest().finally(() => {
+    inFlightGetRequests.delete(dedupeKey);
+  });
+  inFlightGetRequests.set(dedupeKey, reqPromise);
+  return reqPromise;
 }
 
 async function downloadXlsxFile(pathWithQuery, fallbackFileName) {
@@ -251,10 +278,10 @@ export const api = {
     ),
   getWatchlist: (symbols = 'RELIANCE,TCS,HDFCBANK,INFY,NIFTY', force = false) =>
     apiFetch(
-      `/api/groww/watchlist?symbols=${encodeURIComponent(symbols)}${force ? '&force=true' : ''}&_=${Date.now()}`
+      `/api/groww/watchlist?symbols=${encodeURIComponent(symbols)}${force ? `&force=true&_=${Date.now()}` : ''}`
     ),
   searchMarketSymbols: (q = '') =>
-    apiFetch(`/api/groww/symbols?q=${encodeURIComponent(q)}&_=${Date.now()}`),
+    apiFetch(`/api/groww/symbols?q=${encodeURIComponent(q)}`),
   getSavedUserWatchlist: () => apiFetch(`/api/groww/user-watchlist?_=${Date.now()}`),
   saveUserWatchlist: (symbols = []) =>
     apiFetch('/api/groww/user-watchlist', {
@@ -265,7 +292,7 @@ export const api = {
     apiFetch(
       `/api/bias?refresh=${refresh ? 'true' : 'false'}&indicatorInterval=${encodeURIComponent(
         indicatorInterval
-      )}&_=${Date.now()}`
+      )}`
     ),
   syncBias: (indicatorInterval = 15) =>
     apiFetch('/api/bias/sync', {
@@ -297,7 +324,7 @@ export const api = {
       )}&_=${Date.now()}`
     ),
   getLiveMomentumMonitor: (refresh = false) =>
-    apiFetch(`/api/monitor/live?refresh=${refresh}&_=${Date.now()}`),
+    apiFetch(`/api/monitor/live?refresh=${refresh ? 'true' : 'false'}${refresh ? `&_=${Date.now()}` : ''}`),
   toggleMomentumMonitor: (paused) =>
     apiFetch('/api/monitor/toggle', {
       method: 'POST',
@@ -323,9 +350,9 @@ export const api = {
       method: 'DELETE',
     }),
   getOiPredictions: (force = false) =>
-    apiFetch(`/api/oi/predictions?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
+    apiFetch(`/api/oi/predictions?force=${force ? 'true' : 'false'}${force ? `&_=${Date.now()}` : ''}`),
   getGannNifty500: async (force = false) => {
-    const qs = `force=${force ? 'true' : 'false'}&_=${Date.now()}`;
+    const qs = `force=${force ? 'true' : 'false'}${force ? `&_=${Date.now()}` : ''}`;
     try {
       return await apiFetch(`/api/gann/nifty500?${qs}`);
     } catch (err) {
@@ -337,7 +364,7 @@ export const api = {
   },
   getGannNifty100: (force = false) => api.getGannNifty500(force),
   getGannIndexOptions: (force = false) =>
-    apiFetch(`/api/gann/index-options?force=${force ? 'true' : 'false'}&_=${Date.now()}`),
+    apiFetch(`/api/gann/index-options?force=${force ? 'true' : 'false'}${force ? `&_=${Date.now()}` : ''}`),
   resetGannIndexOptionsState: () =>
     apiFetch('/api/gann/index-options/reset-state', {
       method: 'POST',
@@ -355,6 +382,7 @@ export const api = {
     multiplier = 3,
     tolerancePct = 0.1,
     includeMcx = false,
+    compact = false,
   } = {}) => {
     const params = new URLSearchParams({
       preset: String(preset || '1h_15m'),
@@ -363,12 +391,19 @@ export const api = {
       multiplier: String(multiplier),
       tolerancePct: String(tolerancePct),
       includeMcx: includeMcx ? 'true' : 'false',
-      _: String(Date.now()),
     });
+    if (compact) params.set('compact', '1');
+    if (force) params.set('_', String(Date.now()));
     return apiFetch(`/api/scanner?${params.toString()}`);
   },
-  getScanner2DailyLogs: () => apiFetch(`/api/scanner/4h-1h/daily-logs?_=${Date.now()}`),
-  downloadScanner2DailyExcel: async (dateKey = '') => {
+  getScannerExcelDailyLogs: (preset = '4h_1h') => {
+    const seg = String(preset || '').trim().toLowerCase() === '1d_4h' ? '1d-4h' : '4h-1h';
+    return apiFetch(`/api/scanner/${seg}/daily-logs`);
+  },
+  downloadScannerDailyExcel: async (preset = '4h_1h', dateKey = '') => {
+    const isS3 = String(preset || '').trim().toLowerCase() === '1d_4h';
+    const seg = isS3 ? '1d-4h' : '4h-1h';
+    const prefix = isS3 ? 'scanner3-1d-4h' : 'scanner2-4h-1h';
     const clean = String(dateKey || '').trim();
     const isMaster = clean.toLowerCase() === 'master';
     const qs = isMaster
@@ -377,15 +412,25 @@ export const api = {
         ? `?date=${encodeURIComponent(clean)}&_=${Date.now()}`
         : `?_=${Date.now()}`;
     const fallbackName = isMaster
-      ? 'scanner2-4h-1h-master.xlsx'
-      : `scanner2-4h-1h-${clean || new Date().toISOString().slice(0, 10)}.xlsx`;
+      ? `${prefix}-master.xlsx`
+      : `${prefix}-${clean || new Date().toISOString().slice(0, 10)}.xlsx`;
     return downloadXlsxFile(
-      isMaster ? `/api/scanner/4h-1h/excel/master?_=${Date.now()}` : `/api/scanner/4h-1h/excel${qs}`,
+      isMaster ? `/api/scanner/${seg}/excel/master?_=${Date.now()}` : `/api/scanner/${seg}/excel${qs}`,
       fallbackName
     );
   },
-  downloadScanner2MasterExcel: async () =>
-    downloadXlsxFile(`/api/scanner/4h-1h/excel/master?_=${Date.now()}`, 'scanner2-4h-1h-master.xlsx'),
+  downloadScannerMasterExcel: async (preset = '4h_1h') => {
+    const isS3 = String(preset || '').trim().toLowerCase() === '1d_4h';
+    const seg = isS3 ? '1d-4h' : '4h-1h';
+    const prefix = isS3 ? 'scanner3-1d-4h' : 'scanner2-4h-1h';
+    return downloadXlsxFile(`/api/scanner/${seg}/excel/master?_=${Date.now()}`, `${prefix}-master.xlsx`);
+  },
+  getScanner2DailyLogs: () => api.getScannerExcelDailyLogs('4h_1h'),
+  downloadScanner2DailyExcel: (dateKey = '') => api.downloadScannerDailyExcel('4h_1h', dateKey),
+  downloadScanner2MasterExcel: () => api.downloadScannerMasterExcel('4h_1h'),
+  getScanner3DailyLogs: () => api.getScannerExcelDailyLogs('1d_4h'),
+  downloadScanner3DailyExcel: (dateKey = '') => api.downloadScannerDailyExcel('1d_4h', dateKey),
+  downloadScanner3MasterExcel: () => api.downloadScannerMasterExcel('1d_4h'),
   getMyViewAudit: () => apiFetch(`/api/tips/audit?_=${Date.now()}`),
   getExclusiveNifty: ({
     force = false,
@@ -457,4 +502,14 @@ export const api = {
     ),
   getOrderDetails: (orderId, segment = 'CASH') =>
     apiFetch(`/api/groww/order/${encodeURIComponent(orderId)}?segment=${encodeURIComponent(segment)}`),
+  getKillSwitchStatus: () =>
+    apiFetch('/api/system/kill-switch', { retryOnGatewayError: false }),
+  getAdminKillSwitch: () =>
+    apiFetch(`/api/admin/kill-switch?_=${Date.now()}`, { retryOnGatewayError: false }),
+  setAdminKillSwitch: ({ action, note = '' } = {}) =>
+    apiFetch('/api/admin/kill-switch', {
+      method: 'POST',
+      body: JSON.stringify({ action, note }),
+      retryOnGatewayError: false,
+    }),
 };

@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createApp } from '../src/app.js';
+import { NSE_FNO_SYMBOLS, NSE_FNO_SYMBOL_SET } from '../src/config/nseFnoUniverse.js';
 import { analyzeChatQuery, parseUserPrompt } from '../src/services/marketChatbotService.js';
 import { toYahooSymbol } from '../src/services/publicMarketFeed.js';
 import {
   computeRule3PopStats,
   computeScannerTradeLevels,
   evaluateSupertrendTouchRule3,
+  run1d4hSupertrendScanner,
   run4h1hSupertrendScanner,
   runNifty50SupertrendScanner,
   updateScannerEntryLedger,
@@ -1153,10 +1155,217 @@ test('Scanner 1 & 2 exclude MCX by default and Gann 500 + Exclusive Nifty respec
       assert.equal(cronRes.tasks.exclusiveNifty, 'paused');
       assert.notEqual(cronRes.tasks.scanner1_1h_15m, 'rejected');
       assert.notEqual(cronRes.tasks.scanner2_4h_1h_excel, 'rejected');
+      assert.notEqual(cronRes.tasks.scanner3_1d_4h_fno_excel, 'rejected');
     } finally {
       await new Promise((resolve) => server.close(resolve));
       if (prevSecret === undefined) delete process.env.CRON_SECRET;
       else process.env.CRON_SECRET = prevSecret;
+    }
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Scanner 3 preset (1D -> 4H) scans all 218 NSE F&O universe, enforces Rule 1=1D, Rule 2=4H, Rule 3=4H S/R touch, POP%, SMC, and Excel', async () => {
+  assert.equal(NSE_FNO_SYMBOLS.length, 218);
+  assert.equal(NSE_FNO_SYMBOL_SET.size, 218);
+  assert.ok(NSE_FNO_SYMBOL_SET.has('360ONE'));
+  assert.ok(NSE_FNO_SYMBOL_SET.has('RELIANCE'));
+  assert.ok(NSE_FNO_SYMBOL_SET.has('TMPV'));
+
+  const bull1d = buildBullishTrendCandles({ startSec: 1735000000, stepSec: 86400, basePrice: 1500 });
+  const bull4hTouch = buildBullishTrendCandles({
+    startSec: 1762000000,
+    stepSec: 14400,
+    basePrice: 1500,
+    touchLatest: true,
+  });
+  const bull4hNoTouch = buildBullishTrendCandles({
+    startSec: 1762000000,
+    stepSec: 14400,
+    basePrice: 1500,
+    touchEarlier: false,
+  });
+  const bear4h = buildBearishTrendCandles({ startSec: 1762000000, stepSec: 14400, basePrice: 1500 });
+  const bars1h = buildBullishTrendCandles({ startSec: 1764000000, stepSec: 3600, basePrice: 1500 });
+
+  const requested1dDefaultSymbols = new Set();
+  const requested4hDefaultSymbols = new Set();
+  const makeDefaultUniverseFetch = (bucket) => async (url) => {
+    const m = String(url).match(/\/chart\/([^?]+)/);
+    if (m) bucket.add(decodeURIComponent(m[1]).replace(/\.NS$/, ''));
+    return new Response(
+      JSON.stringify({
+        chart: {
+          result: [
+            {
+              meta: { regularMarketPrice: 100 },
+              timestamp: [1764000000],
+              indicators: { quote: [{ open: [100], high: [101], low: [99], close: [100], volume: [1] }] },
+            },
+          ],
+        },
+      }),
+      { status: 200 }
+    );
+  };
+
+  const toYahoo = (candles, ltp) => ({
+    chart: {
+      result: [
+        {
+          meta: { regularMarketPrice: ltp, previousClose: candles[candles.length - 2][4] },
+          timestamp: candles.map((c) => c[0]),
+          indicators: {
+            quote: [
+              {
+                open: candles.map((c) => c[1]),
+                high: candles.map((c) => c[2]),
+                low: candles.map((c) => c[3]),
+                close: candles.map((c) => c[4]),
+                volume: candles.map((c) => c[5]),
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+
+  const mockFetch = async (url) => {
+    const str = String(url);
+    const is1d = str.includes('interval=1d');
+    const is4h = str.includes('interval=4h');
+    const is1h = str.includes('interval=60m');
+    if (str.includes('RULE3_FNO')) {
+      const candles = is1d ? bull1d.candles : is4h ? bull4hTouch.candles : is1h ? bars1h.candles : bull4hTouch.candles;
+      return new Response(JSON.stringify(toYahoo(candles, candles[candles.length - 1][4])), { status: 200 });
+    }
+    if (str.includes('RULE2_ONLY_FNO')) {
+      const candles = is1d ? bull1d.candles : is4h ? bull4hNoTouch.candles : bars1h.candles;
+      return new Response(JSON.stringify(toYahoo(candles, candles[candles.length - 1][4])), { status: 200 });
+    }
+    if (str.includes('RULE1_ONLY_FNO')) {
+      const candles = is1d ? bull1d.candles : bear4h.candles;
+      return new Response(JSON.stringify(toYahoo(candles, candles[candles.length - 1][4])), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gt-scanner-1d4h-'));
+  try {
+    // 1) Without custom symbols, BOTH Scanner 2 & Scanner 3 resolve and scan all 218 NSE F&O stocks (zero MCX)
+    const defaultS2Res = await run4h1hSupertrendScanner({
+      force: true,
+      fetchImpl: makeDefaultUniverseFetch(requested4hDefaultSymbols),
+      scannerFile: path.join(tmpDir, 'default-universe-4h-1h.json'),
+      isMarketOpenFn: () => true,
+      concurrency: 20,
+    });
+    assert.equal(defaultS2Res.preset, '4h_1h');
+    assert.equal(defaultS2Res.universe, 'NSE F&O');
+    assert.equal(defaultS2Res.summary.universeCount, 218);
+    assert.equal(defaultS2Res.summary.fnoCount, 218);
+    assert.equal(defaultS2Res.summary.mcxCount, 0);
+    assert.equal(requested4hDefaultSymbols.size, 218);
+
+    const defaultRes = await run1d4hSupertrendScanner({
+      force: true,
+      fetchImpl: makeDefaultUniverseFetch(requested1dDefaultSymbols),
+      scannerFile: path.join(tmpDir, 'default-universe-1d-4h.json'),
+      isMarketOpenFn: () => true,
+      concurrency: 20,
+    });
+    assert.equal(defaultRes.preset, '1d_4h');
+    assert.equal(defaultRes.universe, 'NSE F&O');
+    assert.equal(defaultRes.summary.universeCount, 218);
+    assert.equal(defaultRes.summary.fnoCount, 218);
+    assert.equal(defaultRes.summary.mcxCount, 0);
+    assert.equal(requested1dDefaultSymbols.size, 218);
+
+    // 2) Full 3-rule filtering on 1D -> 4H + POP% + 1H SMC + Daily & Master Excel export
+    const scanner3File = path.join(tmpDir, 'scanner-fno-1d-4h.json');
+    const result = await run1d4hSupertrendScanner({
+      force: true,
+      includeMcx: false,
+      symbols: ['RULE3_FNO', 'RULE2_ONLY_FNO', 'RULE1_ONLY_FNO'],
+      fetchImpl: mockFetch,
+      scannerFile: scanner3File,
+      isMarketOpenFn: () => true,
+      concurrency: 3,
+    });
+
+    assert.equal(result.preset, '1d_4h');
+    assert.equal(result.rule1Timeframe, '1D');
+    assert.equal(result.rule2Timeframe, '4H');
+    assert.equal(result.universe, 'NSE F&O');
+    assert.equal(result.summary.rule1Count, 3);
+    assert.equal(result.summary.rule2Count, 2);
+    assert.equal(result.summary.finalCount, 1);
+
+    const hit = result.finalMatches[0];
+    assert.equal(hit.symbol, 'RULE3_FNO');
+    assert.equal(hit.assetClass, 'NSE_FNO');
+    assert.equal(hit.rule1Timeframe, '1D');
+    assert.equal(hit.rule2Timeframe, '4H');
+    assert.equal(hit.signalRule1, 'BUY');
+    assert.equal(hit.signalRule2, 'BUY');
+    assert.equal(hit.supportOrResistanceLabel, '4H Supertrend Support');
+    assert.equal(hit.tradePlan.slPct, 0.5);
+    assert.equal(hit.tradePlan.targetPct, 1.0);
+    assert.ok(hit.pop && ['4H+1D', '1D (1Y)'].includes(hit.pop.timeframe));
+    assert.ok(hit.smc && hit.smc.timeframe === '1H');
+
+    const nonRule3 = result.rule2Matches.find((m) => m.symbol === 'RULE2_ONLY_FNO');
+    assert.ok(nonRule3);
+    assert.equal(nonRule3.pop, undefined);
+    assert.equal(nonRule3.smc, undefined);
+
+    assert.equal(result.notificationBatch[0].preset, '1d_4h');
+    assert.equal(result.notificationBatch[0].rule1Timeframe, '1D');
+    assert.equal(result.notificationBatch[0].rule2Timeframe, '4H');
+    assert.ok(result.dailyExcelExport?.ok);
+    assert.match(result.dailyExcelExport.fileName, /^scanner3-1d-4h-\d{4}-\d{2}-\d{2}\.xlsx$/);
+    assert.equal(result.dailyExcelExport.masterFileName, 'scanner3-1d-4h-master.xlsx');
+
+    // 3) HTTP routes for Scanner 3 & its Daily + Master Excel exports
+    const app = createApp({
+      store: createSessionStore(),
+      enforceClientAuth: false,
+      fetchImpl: mockFetch,
+      sheetOptions: {
+        scannerSymbols: ['RULE3_FNO', 'RULE2_ONLY_FNO', 'RULE1_ONLY_FNO'],
+        scanner1d4hFile: path.join(tmpDir, 'route-1d-4h.json'),
+      },
+    });
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const { port } = server.address();
+    try {
+      const r1 = await fetch(`http://127.0.0.1:${port}/api/scanner?preset=1d_4h&force=true`).then((r) => r.json());
+      assert.equal(r1.preset, '1d_4h');
+      assert.equal(r1.finalMatches[0].symbol, 'RULE3_FNO');
+
+      const r2 = await fetch(`http://127.0.0.1:${port}/api/scanner/1d-4h?force=true`).then((r) => r.json());
+      assert.equal(r2.preset, '1d_4h');
+      assert.equal(r2.finalMatches[0].symbol, 'RULE3_FNO');
+
+      const logsJson = await fetch(`http://127.0.0.1:${port}/api/scanner/1d-4h/daily-logs`).then((r) => r.json());
+      assert.equal(logsJson.preset, '1d_4h');
+      assert.equal(logsJson.masterFileName, 'scanner3-1d-4h-master.xlsx');
+      assert.ok(logsJson.dates.length >= 1);
+
+      const xlsxRes = await fetch(`http://127.0.0.1:${port}/api/scanner/1d-4h/excel`);
+      assert.equal(xlsxRes.status, 200);
+      assert.ok(xlsxRes.headers.get('content-disposition').includes('scanner3-1d-4h-'));
+
+      const masterRes = await fetch(`http://127.0.0.1:${port}/api/scanner/1d-4h/excel/master`);
+      assert.equal(masterRes.status, 200);
+      assert.ok(masterRes.headers.get('content-disposition').includes('scanner3-1d-4h-master.xlsx'));
+      const masterBuf = Buffer.from(await masterRes.arrayBuffer());
+      assert.equal(masterBuf.subarray(0, 2).toString('utf8'), 'PK');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

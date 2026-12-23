@@ -237,7 +237,7 @@ export function parseUserPrompt(rawMessage = '', contextSymbol = '', _history = 
     return { mode: 'eod_report', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
-  if (/\b(SCANNER|SUPERTREND\s*SCAN|1H\s*15M\s*SCAN|MY\s*VIEW|4\s*ORIGINS?|TOP\s*4|TODAY'?S?\s*TIPS|ALL\s+TIPS)\b/i.test(message)) {
+  if (/\b(SCANNER|SUPERTREND\s*SCAN|1H\s*15M\s*SCAN|4H\s*1H\s*SCAN|1D\s*4H\s*SCAN|F\s*&\s*O\s*SCAN|MY\s*VIEW|4\s*ORIGINS?|TOP\s*4|TODAY'?S?\s*TIPS|ALL\s+TIPS)\b/i.test(message)) {
     return { mode: 'scanner', language, querySymbol: null, isOptionQuery: false, strikePrice: null, optionType: null };
   }
 
@@ -1612,10 +1612,24 @@ export async function analyzeChatQuery({
     }
 
     const { runNifty50SupertrendScanner } = await import('./scannerService.js');
+    const chatPreset = /\b(SCANNER\s*3|1D[\s→\->/]+4H|DAILY[\s→\->/]+4H|F\s*&\s*O\s*SCAN|FNO\s*SCAN)\b/i.test(
+      message
+    )
+      ? '1d_4h'
+      : /\b(SCANNER\s*2|4H[\s→\->/]+1H|4HR[\s→\->/]+1HR)\b/i.test(message)
+        ? '4h_1h'
+        : '1h_15m';
     const scannerFile =
-      sheetOptions.scannerFile ||
-      (sheetOptions.dataFile ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50.json') : undefined);
+      chatPreset === '1d_4h'
+        ? sheetOptions.scanner1d4hFile ||
+          (sheetOptions.dataFile ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-fno-1d-4h.json') : undefined)
+        : chatPreset === '4h_1h'
+          ? sheetOptions.scanner4h1hFile ||
+            (sheetOptions.dataFile ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50-4h-1h.json') : undefined)
+          : sheetOptions.scannerFile ||
+            (sheetOptions.dataFile ? sheetOptions.dataFile.replace(/[^\\/]+$/, 'scanner-nifty50.json') : undefined);
     const scanRes = await runNifty50SupertrendScanner({
+      preset: chatPreset,
       accessToken,
       fetchImpl,
       includeMcx: sheetOptions.scannerMcxSymbols ? true : Boolean(sheetOptions.scannerIncludeMcx),
@@ -1623,24 +1637,27 @@ export async function analyzeChatQuery({
       ...(sheetOptions.scannerSymbols ? { symbols: sheetOptions.scannerSymbols } : {}),
       ...(sheetOptions.scannerMcxSymbols ? { mcxSymbols: sheetOptions.scannerMcxSymbols } : {}),
     });
+    const r1Tf = scanRes.rule1Timeframe || '1H';
+    const r2Tf = scanRes.rule2Timeframe || '15m';
+    const smcTf = scanRes.finalMatches?.[0]?.smc?.timeframe || '1H';
     const finals = scanRes.finalMatches || [];
     const mcxCountLabel =
       (scanRes.summary?.mcxCount ?? 0) > 0
-        ? ` (NIFTY ${scanRes.summary?.finalNiftyCount ?? 0} + MCX ${scanRes.summary?.finalMcxCount ?? 0})`
+        ? ` (${scanRes.universe || 'NIFTY 50'} ${scanRes.summary?.finalNiftyCount ?? 0} + MCX ${scanRes.summary?.finalMcxCount ?? 0})`
         : '';
     const lines = [
-      `Live **${scanRes.universe || 'NIFTY 50'} Supertrend Scanner** (1H → 15m Aligned → 15m Support/Resistance Touch):`,
-      `• **Rule 1 (1H Supertrend)**: ${scanRes.summary?.rule1Count ?? 0} | **Rule 2 (1H+15m Match)**: ${scanRes.summary?.rule2Count ?? 0} | **Rule 3 (Final Touch Matches)**: ${finals.length}${mcxCountLabel}`,
+      `Live **${scanRes.universe || 'NIFTY 50'} Supertrend Scanner** (${r1Tf} → ${r2Tf} Aligned → ${r2Tf} Support/Resistance Touch):`,
+      `• **Rule 1 (${r1Tf} Supertrend)**: ${scanRes.summary?.rule1Count ?? 0} | **Rule 2 (${r1Tf}+${r2Tf} Match)**: ${scanRes.summary?.rule2Count ?? 0} | **Rule 3 (Final Touch Matches)**: ${finals.length}${mcxCountLabel}`,
       ...(finals.length > 0
         ? finals.slice(0, 8).map(
             (s) =>
               `• **${s.symbol}${s.exchange === 'MCX' ? ' (MCX)' : ''}** (**${s.signal}**) @ ₹${formatInr(s.ltp)} | SL ₹${formatInr(s.tradePlan?.stopLoss)} · Tgt ₹${formatInr(s.tradePlan?.target)} (${
                 s.tradePlan?.status || 'ACTIVE'
               }${s.pop?.popPct != null ? ` · POP ${s.pop.popPct}%` : ''}${
-                s.smc?.available ? ` · 1H ${s.smc.signal}` : ''
+                s.smc?.available ? ` · ${s.smc?.timeframe || smcTf} ${s.smc.signal}` : ''
               } · ${s.priorTouchCount ?? 0} prior touch${(s.priorTouchCount ?? 0) === 1 ? '' : 'es'})`
           )
-        : ['• No NIFTY 50 instruments currently satisfy all 3 Supertrend touch conditions right now.']),
+        : [`• No ${scanRes.universe || 'NIFTY 50'} instruments currently satisfy all 3 Supertrend touch conditions right now.`]),
     ];
 
     return {

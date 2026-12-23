@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
+import { createBoundedCache } from './boundedCache.js';
 import {
   NIFTY_100_SYMBOL_SET,
   NIFTY_500_SYMBOLS,
@@ -102,9 +103,9 @@ let lastGannCache = { key: '', timestamp: 0, payload: null };
 let lastIndexGannCache = { key: '', timestamp: 0, payload: null };
 const inFlightGannScans = new Map();
 const inFlightIndexGannScans = new Map();
-const growwForbiddenUntilByToken = new Map();
-const nearFutureContractCache = new Map();
-const smcChartCache = new Map();
+const growwForbiddenUntilByToken = createBoundedCache({ maxEntries: 16, ttlMs: GROWW_FORBIDDEN_COOLDOWN_MS });
+const nearFutureContractCache = createBoundedCache({ maxEntries: 60, ttlMs: NEAR_FUTURE_CONTRACT_TTL_MS });
+const smcChartCache = createBoundedCache({ maxEntries: 40, ttlMs: 3 * 60_000 });
 const SMC_CHART_TTL_MS = 3 * 60_000;
 
 function resolveSmcChartTarget(row, metaBySymbol) {

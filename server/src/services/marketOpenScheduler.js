@@ -66,13 +66,14 @@ export function startMarketOpenOrchestrator({
   bootOpenDelayMs = 2_000,
   isRegularSessionFn = isNseRegularSessionOpen,
   isMarketOpenFn = isNseMarketOpen,
+  shouldRunFn = () => true,
   getClockFn = getIstClock,
   getNextOpenFn = getNextNseOpen915Ist,
   nowFn = () => new Date(),
 } = {}) {
   const state = {
     enabled: true,
-    triggerIst: '09:15:02 IST (Mon–Fri)',
+    triggerIst: '09:15:02 IST (Mon–Fri, excl. NSE Holidays)',
     lastTriggeredAt: null,
     lastTriggeredDateKey: null,
     lastTriggerReason: null,
@@ -84,8 +85,12 @@ export function startMarketOpenOrchestrator({
   let bootTimer = null;
   let running = false;
 
-  async function runAllMarketOpenServices(reason = '09:15_MARKET_OPEN') {
+  async function runAllMarketOpenServices(reason = '09:15_MARKET_OPEN', { ignoreGuard = false } = {}) {
     if (running) return null;
+    if (!ignoreGuard && !shouldRunFn()) {
+      state.lastTriggerReason = `${reason}_SKIPPED_BY_KILL_SWITCH`;
+      return { skipped: true, reason: 'MASTER_KILL_SWITCH_OR_HOLIDAY' };
+    }
     running = true;
     const now = nowFn();
     const clock = getClockFn(now);
@@ -142,8 +147,9 @@ export function startMarketOpenOrchestrator({
   armNextOpenTimer();
 
   // If booted during active session (>= 09:15 IST), trigger immediately after short warm-up
-  if (bootOpenDelayMs >= 0 && (isRegularSessionFn(nowFn()) || isMarketOpenFn(nowFn()))) {
+  if (bootOpenDelayMs >= 0 && shouldRunFn() && (isRegularSessionFn(nowFn()) || isMarketOpenFn(nowFn()))) {
     bootTimer = setTimeout(() => {
+      if (!shouldRunFn()) return;
       const mode = isRegularSessionFn(nowFn()) ? 'BOOT_IN_REGULAR_SESSION' : 'BOOT_PREOPEN';
       void runAllMarketOpenServices(mode);
     }, bootOpenDelayMs);
@@ -151,7 +157,7 @@ export function startMarketOpenOrchestrator({
   }
 
   return {
-    triggerNow: (reason = 'MANUAL_TRIGGER') => runAllMarketOpenServices(reason),
+    triggerNow: (reason = 'MANUAL_TRIGGER', opts = {}) => runAllMarketOpenServices(reason, opts),
     getStatus: () => ({
       ...state,
       regularSessionOpen: Boolean(isRegularSessionFn(nowFn())),

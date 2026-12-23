@@ -583,7 +583,9 @@ function decorateMasterIndex(raw) {
   };
 }
 
-const memoryMasterByFile = new Map();
+import { createBoundedCache } from './boundedCache.js';
+
+const memoryMasterByFile = createBoundedCache({ maxEntries: 1, ttlMs: 30 * 60_000 });
 
 /**
  * Loads cached daily NSE/BSE + MCX Instrument Master CSV (with offline universe fallback).

@@ -8,11 +8,13 @@ import { getIndicesOiPredictions } from './services/optionChainService.js';
 import {
   startScannerAutoScheduler,
   startScanner2AutoScheduler,
+  startScanner3AutoScheduler,
 } from './services/scannerService.js';
 import { getDailyTipsReport } from './services/tipsTrackerService.js';
 import { exchangeAccessToken } from './services/growwClient.js';
 import { startGannAutoScheduler } from './services/gannSq9Service.js';
 import { startDailyHistoryScheduler } from './services/historyService.js';
+import { createMasterKillSwitchService } from './services/killSwitchService.js';
 import { createLiveMomentumMonitor } from './services/liveMomentumMonitorService.js';
 import { mongoStore } from './services/mongoStore.js';
 import { sessionStore } from './services/sessionStore.js';
@@ -39,6 +41,7 @@ async function ensureServerlessInitialized({ skipExternalAuth = false } = {}) {
           sessionStore.hydrateSession(savedSession);
         }
       }
+      await killSwitchService.loadPersistedState().catch(() => {});
     })().catch(() => {});
   }
   await mongoHydratePromise;
@@ -82,6 +85,19 @@ async function ensureServerlessInitialized({ skipExternalAuth = false } = {}) {
   }
 }
 
+let marketOpenScheduler = null;
+let momentumMonitor = null;
+
+const killSwitchService = createMasterKillSwitchService({
+  onPause: () => {
+    momentumMonitor?.setPaused(true);
+  },
+  onResume: () => {
+    momentumMonitor?.setPaused(false);
+    void marketOpenScheduler?.triggerNow('KILL_SWITCH_RESTART', { ignoreGuard: true });
+  },
+});
+
 const historyScheduler = isServerlessRuntime
   ? null
   : startDailyHistoryScheduler({
@@ -91,18 +107,23 @@ const historyScheduler = isServerlessRuntime
           force: true,
           accessToken: sessionStore.getAccessToken(),
         }),
+      shouldRunFn: () => killSwitchService.isRunning(),
       startupDelayMs: 6_000,
       intervalMs: 180_000,
     });
 
-const momentumMonitor = isServerlessRuntime
+momentumMonitor = isServerlessRuntime
   ? null
   : createLiveMomentumMonitor({
       store: sessionStore,
+      isMarketOpenFn: () => killSwitchService.isRunning(),
       startupDelayMs: 120_000,
       checkIntervalMs: 180_000,
       fetchConcurrency: 4,
     });
+if (momentumMonitor && killSwitchService.isKilled()) {
+  momentumMonitor.setPaused(true);
+}
 momentumMonitor?.start();
 
 const gannScheduler = isServerlessRuntime
@@ -129,6 +150,7 @@ const scanner1Scheduler = isServerlessRuntime
       preset: '1h_15m',
       getAccessToken: () => sessionStore.getAccessToken(),
       includeMcx: config.features.scannerIncludeMcx,
+      isMarketOpenFn: () => killSwitchService.isRunning(),
       startupDelayMs: 20_000,
       intervalMs: 180_000,
     });
@@ -138,15 +160,27 @@ const scanner2Scheduler = isServerlessRuntime
   : startScanner2AutoScheduler({
       getAccessToken: () => sessionStore.getAccessToken(),
       includeMcx: config.features.scannerIncludeMcx,
+      isMarketOpenFn: () => killSwitchService.isRunning(),
       startupDelayMs: 30_000,
-      intervalMs: 180_000,
+      intervalMs: 300_000,
     });
 
-// Exact 09:15:02 AM IST weekday Market-Open Orchestrator: launches ALL active engines together at market open
-const marketOpenScheduler = isServerlessRuntime
+const scanner3Scheduler = isServerlessRuntime
+  ? null
+  : startScanner3AutoScheduler({
+      getAccessToken: () => sessionStore.getAccessToken(),
+      includeMcx: config.features.scannerIncludeMcx,
+      isMarketOpenFn: () => killSwitchService.isRunning(),
+      startupDelayMs: 42_000,
+      intervalMs: 300_000,
+    });
+
+// Exact 09:15:02 AM IST weekday Market-Open Orchestrator: launches ALL active engines together at market open (skips NSE Holidays & Admin Pause)
+marketOpenScheduler = isServerlessRuntime
   ? null
   : startMarketOpenOrchestrator({
       bootOpenDelayMs: 3_000,
+      shouldRunFn: () => killSwitchService.isRunning(),
       tasks: [
         {
           name: 'excelNifty50Bias',
@@ -172,6 +206,10 @@ const marketOpenScheduler = isServerlessRuntime
         {
           name: 'scanner2_4h_1h_excel',
           run: () => scanner2Scheduler?.tick({ forceOpen: true }),
+        },
+        {
+          name: 'scanner3_1d_4h_fno_excel',
+          run: () => scanner3Scheduler?.tick({ forceOpen: true }),
         },
         {
           name: 'momentumRadar',
@@ -203,6 +241,7 @@ const coreApp = createApp({
   momentumMonitor,
   gannScheduler,
   marketOpenScheduler,
+  killSwitchService,
   clientAuthService,
   enforceClientAuth: true,
   gannNifty500Paused: config.features.gannNifty500Paused,
@@ -227,6 +266,11 @@ function buildServerlessApp() {
 const app = isServerlessRuntime ? buildServerlessApp() : coreApp;
 
 if (!isServerlessRuntime) {
+  void killSwitchService.loadPersistedState().then(() => {
+    momentumMonitor?.setPaused(killSwitchService.isKilled());
+    killSwitchService.startScheduler();
+  });
+
   if (mongoStore.isConfigured()) {
     mongoStore.verifyConnection().then((status) => {
       if (status.connected) {
