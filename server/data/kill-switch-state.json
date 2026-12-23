@@ -1,0 +1,25 @@
+{
+  "mode": "MANUAL_PAUSE",
+  "updatedAt": "2026-12-22T19:23:41.480Z",
+  "updatedBy": "muruga.zebu@gmail.com",
+  "note": "Paused manually by Administrator",
+  "overrideAutoOffAtMs": null,
+  "history": [
+    {
+      "action": "ADMIN_PAUSE",
+      "mode": "MANUAL_PAUSE",
+      "actor": "muruga.zebu@gmail.com",
+      "note": "Paused manually by Administrator",
+      "at": "2026-12-22T19:23:41.480Z",
+      "atIst": "23 Dec 2026, 12:53:41 am IST"
+    },
+    {
+      "action": "ADMIN_RESTART",
+      "mode": "MANUAL_RUN",
+      "actor": "muruga.zebu@gmail.com",
+      "note": "Restarted manually by Administrator (runs until next 04:00 PM IST or Admin pause)",
+      "at": "2026-12-22T19:19:37.315Z",
+      "atIst": "23 Dec 2026, 12:49:37 am IST"
+    }
+  ]
+}

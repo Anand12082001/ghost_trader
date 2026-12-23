@@ -1,0 +1,434 @@
+{
+  "viewCursorIso": "2026-12-10T00:39:14.948Z",
+  "updatedAt": "2026-12-17T04:59:01.770Z",
+  "events": [
+    {
+      "seqId": "1796863155176-2jcjji",
+      "timestamp": "2026-12-10T00:39:15.176Z",
+      "eventType": "ADMIN_VIEW_CURSOR_ADVANCED",
+      "actor": "muruga.zebu@gmail.com",
+      "payload": {
+        "viewCursorIso": "2026-12-10T00:39:14.948Z",
+        "reason": "UI view archived cleanly (append-only audit preserved)"
+      }
+    },
+    {
+      "seqId": "1796877487422-o0bm63",
+      "timestamp": "2026-12-10T04:38:07.422Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25800 PE:NIFTY:R0:1796874300",
+        "symbol": "NIFTY 25800 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 99.85,
+        "stopLoss": 64.9,
+        "target1": 140.04,
+        "target2": 174.99,
+        "invalidationSpot": 26026.69,
+        "candleBatchLabel": "09:15 am – 10:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796877845931-okprra",
+      "timestamp": "2026-12-10T04:44:05.931Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25750 PE:NIFTY:R0:1796874300",
+        "symbol": "NIFTY 25750 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 89.9,
+        "stopLoss": 58.44,
+        "target1": 126.08,
+        "target2": 157.55,
+        "invalidationSpot": 26026.69,
+        "candleBatchLabel": "09:15 am – 10:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796878026130-u12ph0",
+      "timestamp": "2026-12-10T04:47:06.130Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25750 PE:NIFTY:R0:1796877900",
+        "symbol": "NIFTY 25750 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 92.5,
+        "stopLoss": 73.2,
+        "target1": 114.69,
+        "target2": 134,
+        "invalidationSpot": 25937.82,
+        "candleBatchLabel": "10:15 am – 11:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796879101605-a2yu0z",
+      "timestamp": "2026-12-10T05:05:01.605Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25700 PE:NIFTY:R0:1796877900",
+        "symbol": "NIFTY 25700 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 88.65,
+        "stopLoss": 68.64,
+        "target1": 111.66,
+        "target2": 131.67,
+        "invalidationSpot": 25938.36,
+        "candleBatchLabel": "10:15 am – 11:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796882931050-8xgao9",
+      "timestamp": "2026-12-10T06:08:51.050Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25750 PE:NIFTY:R0:1796881500",
+        "symbol": "NIFTY 25750 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 96.35,
+        "stopLoss": 79.32,
+        "target1": 115.93,
+        "target2": 132.96,
+        "invalidationSpot": 25905.03,
+        "candleBatchLabel": "11:15 am – 12:15 pm IST"
+      }
+    },
+    {
+      "seqId": "1796884825358-0aq7yl",
+      "timestamp": "2026-12-10T06:40:25.358Z",
+      "eventType": "POSITION_CLOSED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "CLOSE:EXCLUSIVE_NIFTY_PRO:NIFTY 25800 PE:NIFTY:R0:1796874300",
+        "symbol": "NIFTY 25800 PE",
+        "status": "TIME STOP EXIT",
+        "exitPrice": 100.6,
+        "pnlPts": 0.75,
+        "pnlPct": 0.75
+      }
+    },
+    {
+      "seqId": "1796884826191-kagayl",
+      "timestamp": "2026-12-10T06:40:26.191Z",
+      "eventType": "POSITION_CLOSED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "CLOSE:EXCLUSIVE_NIFTY_PRO:NIFTY 25700 PE:NIFTY:R0:1796877900",
+        "symbol": "NIFTY 25700 PE",
+        "status": "STOPLOSS HIT",
+        "exitPrice": 68.4,
+        "pnlPts": -20.25,
+        "pnlPct": -22.84
+      }
+    },
+    {
+      "seqId": "1796884826668-fhzmlr",
+      "timestamp": "2026-12-10T06:40:26.668Z",
+      "eventType": "IMMEDIATE_EXIT_GANN_BROKEN",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXIT:EXCLUSIVE_NIFTY_PRO:NIFTY 25750 PE:NIFTY:R0:1796881500",
+        "symbol": "NIFTY 25750 PE",
+        "exitPrice": 83.6,
+        "pnlPts": -12.75,
+        "reason": "IMMEDIATE EXIT: NIFTY broke above kept Gann High ₹25887.60 (reached ₹25895.40) after PE setup was generated at 10 Dec, 11:38 am IST. Exit provided tip immediately!"
+      }
+    },
+    {
+      "seqId": "1796885186152-ke5vzh",
+      "timestamp": "2026-12-10T06:46:26.152Z",
+      "eventType": "POSITION_CLOSED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "CLOSE:EXCLUSIVE_NIFTY_PRO:NIFTY 25750 PE:NIFTY:R0:1796874300",
+        "symbol": "NIFTY 25750 PE",
+        "status": "TIME STOP EXIT",
+        "exitPrice": 81.25,
+        "pnlPts": -8.65,
+        "pnlPct": -9.62
+      }
+    },
+    {
+      "seqId": "1796885365850-q3pot7",
+      "timestamp": "2026-12-10T06:49:25.850Z",
+      "eventType": "POSITION_CLOSED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "CLOSE:EXCLUSIVE_NIFTY_PRO:NIFTY 25750 PE:NIFTY:R0:1796877900",
+        "symbol": "NIFTY 25750 PE",
+        "status": "TIME STOP EXIT",
+        "exitPrice": 88.45,
+        "pnlPts": -4.05,
+        "pnlPct": -4.38
+      }
+    },
+    {
+      "seqId": "1796962005793-2s56ml",
+      "timestamp": "2026-12-11T04:06:45.793Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25550 PE:NIFTY:R0:1796960700",
+        "symbol": "NIFTY 25550 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A+ DUAL LOCK",
+        "entryPrice": 95.55,
+        "stopLoss": 64.11,
+        "target1": 131.71,
+        "target2": 163.15,
+        "invalidationSpot": 25742.55,
+        "candleBatchLabel": "09:15 am – 10:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796962901498-r6osxt",
+      "timestamp": "2026-12-11T04:21:41.498Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25600 PE:NIFTY:R1:1796960700",
+        "symbol": "NIFTY 25600 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A+ DUAL LOCK",
+        "entryPrice": 102.5,
+        "stopLoss": 77.06,
+        "target1": 131.76,
+        "target2": 157.2,
+        "invalidationSpot": 25753.76,
+        "candleBatchLabel": "09:15 am – 10:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796962901889-i1t50m",
+      "timestamp": "2026-12-11T04:21:41.889Z",
+      "eventType": "IMMEDIATE_EXIT_GANN_BROKEN",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXIT:EXCLUSIVE_NIFTY_PRO:NIFTY 25550 PE:NIFTY:R0:1796960700",
+        "symbol": "NIFTY 25550 PE",
+        "exitPrice": 85.75,
+        "pnlPts": -9.8,
+        "reason": "IMMEDIATE EXIT: NIFTY broke above kept Gann High ₹25724.75 (reached ₹25735.80) after PE setup was generated at 11 Dec, 09:36 am IST. Exit provided tip immediately!"
+      }
+    },
+    {
+      "seqId": "1796966500221-4u7hup",
+      "timestamp": "2026-12-11T05:21:40.221Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25500 PE:NIFTY:R1:1796960700",
+        "symbol": "NIFTY 25500 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 83.8,
+        "stopLoss": 54.47,
+        "target1": 117.53,
+        "target2": 146.86,
+        "invalidationSpot": 25772.52,
+        "candleBatchLabel": "09:15 am – 10:15 am IST"
+      }
+    },
+    {
+      "seqId": "1796970107872-u0nos1",
+      "timestamp": "2026-12-11T06:21:47.872Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25600 PE:NIFTY:R1:1796967900",
+        "symbol": "NIFTY 25600 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 91.55,
+        "stopLoss": 64.29,
+        "target1": 122.9,
+        "target2": 150.16,
+        "invalidationSpot": 25726.76,
+        "candleBatchLabel": "11:15 am – 12:15 pm IST"
+      }
+    },
+    {
+      "seqId": "1796970108286-vsydjv",
+      "timestamp": "2026-12-11T06:21:48.286Z",
+      "eventType": "POSITION_CLOSED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "CLOSE:EXCLUSIVE_NIFTY_PRO:NIFTY 25600 PE:NIFTY:R1:1796960700",
+        "symbol": "NIFTY 25600 PE",
+        "status": "TIME STOP EXIT",
+        "exitPrice": 91.55,
+        "pnlPts": -10.95,
+        "pnlPct": -10.68
+      }
+    },
+    {
+      "seqId": "1796971906054-6oh0cy",
+      "timestamp": "2026-12-11T06:51:46.054Z",
+      "eventType": "IMMEDIATE_EXIT_GANN_BROKEN",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXIT:EXCLUSIVE_NIFTY_PRO:NIFTY 25500 PE:NIFTY:R1:1796960700",
+        "symbol": "NIFTY 25500 PE",
+        "exitPrice": 46.5,
+        "pnlPts": -37.3,
+        "reason": "IMMEDIATE EXIT: NIFTY broke above kept Gann High ₹25754.45 (reached ₹25765.45) after PE setup was generated at 11 Dec, 09:51 am IST. Exit provided tip immediately!"
+      }
+    },
+    {
+      "seqId": "1796971906485-8aqj6e",
+      "timestamp": "2026-12-11T06:51:46.485Z",
+      "eventType": "IMMEDIATE_EXIT_GANN_BROKEN",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXIT:EXCLUSIVE_NIFTY_PRO:NIFTY 25600 PE:NIFTY:R1:1796967900",
+        "symbol": "NIFTY 25600 PE",
+        "exitPrice": 71.1,
+        "pnlPts": -20.45,
+        "reason": "IMMEDIATE EXIT: NIFTY broke above kept Gann High ₹25710.95 (reached ₹25765.45) after PE setup was generated at 11 Dec, 11:51 am IST. Exit provided tip immediately!"
+      }
+    },
+    {
+      "seqId": "1797225702069-xu8co6",
+      "timestamp": "2026-12-14T05:21:42.069Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25900 CE:NIFTY:S0:1797223500",
+        "symbol": "NIFTY 25900 CE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 105.25,
+        "stopLoss": 68.41,
+        "target1": 147.61,
+        "target2": 184.45,
+        "invalidationSpot": 25865.08,
+        "candleBatchLabel": "10:15 am – 11:15 am IST"
+      }
+    },
+    {
+      "seqId": "1797228401232-9r2rjv",
+      "timestamp": "2026-12-14T06:06:41.232Z",
+      "eventType": "IMMEDIATE_EXIT_GANN_BROKEN",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXIT:EXCLUSIVE_NIFTY_PRO:NIFTY 25900 CE:NIFTY:S0:1797223500",
+        "symbol": "NIFTY 25900 CE",
+        "exitPrice": 93.65,
+        "pnlPts": -11.6,
+        "reason": "IMMEDIATE EXIT: NIFTY broke below kept Gann Low ₹25870.60 (reached ₹25862.10) after CE setup was generated at 14 Dec, 10:36 am IST. Exit provided tip immediately!"
+      }
+    },
+    {
+      "seqId": "1797232901478-mmwlvx",
+      "timestamp": "2026-12-14T07:21:41.478Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25900 PE:NIFTY:R2:1797230700",
+        "symbol": "NIFTY 25900 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A+ DUAL LOCK",
+        "entryPrice": 103.4,
+        "stopLoss": 69.05,
+        "target1": 144.3,
+        "target2": 177.25,
+        "invalidationSpot": 25918.72,
+        "candleBatchLabel": "12:15 pm – 01:15 pm IST"
+      }
+    },
+    {
+      "seqId": "1797238301802-hl3ctf",
+      "timestamp": "2026-12-14T08:51:41.802Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25850 PE:NIFTY:R0:1797234300",
+        "symbol": "NIFTY 25850 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 94.3,
+        "stopLoss": 72.74,
+        "target1": 119.36,
+        "target2": 140.65,
+        "invalidationSpot": 25906.97,
+        "candleBatchLabel": "01:15 pm – 02:15 pm IST"
+      }
+    },
+    {
+      "seqId": "1797239875030-aql3xs",
+      "timestamp": "2026-12-14T09:17:55.030Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25850 PE:NIFTY:R1:1797237900",
+        "symbol": "NIFTY 25850 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 85.35,
+        "stopLoss": 61.35,
+        "target1": 114.81,
+        "target2": 136.95,
+        "invalidationSpot": 25892.43,
+        "candleBatchLabel": "02:15 pm – 03:15 pm IST"
+      }
+    },
+    {
+      "seqId": "1797407312074-4ag1z0",
+      "timestamp": "2026-12-16T07:48:32.073Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25550 PE:NIFTY FUT:R0:1797407100",
+        "symbol": "NIFTY 25550 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A+ DUAL LOCK",
+        "entryPrice": 92.6,
+        "stopLoss": 60.19,
+        "target1": 129.87,
+        "target2": 162.28,
+        "invalidationSpot": 25829.3,
+        "candleBatchLabel": "01:15 pm – 02:15 pm IST"
+      }
+    },
+    {
+      "seqId": "1797483361891-1a84zo",
+      "timestamp": "2026-12-17T04:56:01.891Z",
+      "eventType": "SIGNAL_EMITTED",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXCLUSIVE_NIFTY_PRO:NIFTY 25400 PE:NIFTY:R1:1797482700",
+        "symbol": "NIFTY 25400 PE",
+        "setupMode": "REVERSAL",
+        "setupGrade": "A CONFIRMED",
+        "entryPrice": 87.95,
+        "stopLoss": 57.17,
+        "target1": 123.35,
+        "target2": 154.13,
+        "invalidationSpot": 25584.93,
+        "candleBatchLabel": "10:15 am – 11:15 am IST"
+      }
+    },
+    {
+      "seqId": "1797483541770-l49qcu",
+      "timestamp": "2026-12-17T04:59:01.770Z",
+      "eventType": "IMMEDIATE_EXIT_GANN_BROKEN",
+      "actor": "system",
+      "payload": {
+        "dedupeKey": "EXIT:EXCLUSIVE_NIFTY_PRO:NIFTY 25400 PE:NIFTY:R1:1797482700",
+        "symbol": "NIFTY 25400 PE",
+        "exitPrice": 85.5,
+        "pnlPts": -2.45,
+        "reason": "IMMEDIATE EXIT: NIFTY broke below kept Gann Low ₹25515.60 (reached ₹25508.65) after CE setup was generated at 17 Dec, 10:22 am IST. Exit provided tip immediately!"
+      }
+    }
+  ]
+}

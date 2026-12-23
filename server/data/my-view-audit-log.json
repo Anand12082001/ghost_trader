@@ -1,0 +1,204 @@
+{
+  "updatedAt": "2026-12-10T01:24:05.622Z",
+  "archivedDates": [],
+  "events": [
+    {
+      "seqId": "1796865845622-c9qubn",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O1-POWERGRID-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O1-POWERGRID-BUY-414",
+        "origin": "NIFTY_BIAS_INDICATORS",
+        "symbol": "POWERGRID",
+        "direction": "BUY",
+        "lifecycleState": "PENDING_ENTRY",
+        "entryZone": "₹265.45 – ₹266.84",
+        "doNotChaseBeyond": 267.2,
+        "stopLoss": 264.96,
+        "target1": 283,
+        "target2": 284.07,
+        "riskPerLotInr": 1.18,
+        "validUntil": "2026-12-10T02:09:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-6t8f6m",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O1-ETERNAL-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O1-ETERNAL-BUY-414",
+        "origin": "NIFTY_BIAS_INDICATORS",
+        "symbol": "ETERNAL",
+        "direction": "BUY",
+        "lifecycleState": "PENDING_ENTRY",
+        "entryZone": "₹400.19 – ₹400.75",
+        "doNotChaseBeyond": 401.37,
+        "stopLoss": 398.43,
+        "target1": 403.8,
+        "target2": 405.65,
+        "riskPerLotInr": 2.04,
+        "validUntil": "2026-12-10T02:09:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-hijl3t",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O1-JSWSTEEL-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O1-JSWSTEEL-BUY-414",
+        "origin": "NIFTY_BIAS_INDICATORS",
+        "symbol": "JSWSTEEL",
+        "direction": "BUY",
+        "lifecycleState": "PENDING_ENTRY",
+        "entryZone": "₹1,351.70 – ₹1,352.91",
+        "doNotChaseBeyond": 1354.34,
+        "stopLoss": 1346.9,
+        "target1": 1360.6,
+        "target2": 1365.46,
+        "riskPerLotInr": 5.41,
+        "validUntil": "2026-12-10T02:09:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-si9bte",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O1-GRASIM-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O1-GRASIM-BUY-414",
+        "origin": "NIFTY_BIAS_INDICATORS",
+        "symbol": "GRASIM",
+        "direction": "BUY",
+        "lifecycleState": "PENDING_ENTRY",
+        "entryZone": "₹3,116.60 – ₹3,118.22",
+        "doNotChaseBeyond": 3121.52,
+        "stopLoss": 3104.94,
+        "target1": 3152,
+        "target2": 3181.63,
+        "riskPerLotInr": 12.47,
+        "validUntil": "2026-12-10T02:09:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-3p8ypi",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O2-NIFTY 26100 CE-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O2-NIFTY 26100 CE-BUY-414",
+        "origin": "MARKET_BIAS_OI_LEVELS",
+        "symbol": "NIFTY 26100 CE",
+        "direction": "BUY OPTION",
+        "lifecycleState": "ENTERED",
+        "entryZone": "₹129.79 – ₹139.26",
+        "doNotChaseBeyond": 143.31,
+        "stopLoss": 113.57,
+        "target1": 167.64,
+        "target2": 187.11,
+        "riskPerLotInr": 1405.95,
+        "validUntil": "2026-12-10T01:54:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-nov0qv",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O2-BANKNIFTY 66100 CE-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O2-BANKNIFTY 66100 CE-BUY-414",
+        "origin": "MARKET_BIAS_OI_LEVELS",
+        "symbol": "BANKNIFTY 66100 CE",
+        "direction": "BUY OPTION",
+        "lifecycleState": "ENTERED",
+        "entryZone": "₹373.54 – ₹399.95",
+        "doNotChaseBeyond": 400,
+        "stopLoss": 326.84,
+        "target1": 482.49,
+        "target2": 538.52,
+        "riskPerLotInr": 1867.8,
+        "validUntil": "2026-12-10T01:54:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-ty4glr",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O2-SENSEX 84500 CE-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O2-SENSEX 84500 CE-BUY-414",
+        "origin": "MARKET_BIAS_OI_LEVELS",
+        "symbol": "SENSEX 84500 CE",
+        "direction": "BUY OPTION",
+        "lifecycleState": "ENTERED",
+        "entryZone": "₹357.22 – ₹383.26",
+        "doNotChaseBeyond": 394.43,
+        "stopLoss": 312.56,
+        "target1": 461.41,
+        "target2": 515,
+        "riskPerLotInr": 1190.8,
+        "validUntil": "2026-12-10T01:54:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-cbmj3e",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O3-ETERNAL26DECFUT-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O3-ETERNAL26DECFUT-BUY-414",
+        "origin": "LIVE_FUTURES_ANALYSIS",
+        "symbol": "ETERNAL26DECFUT",
+        "direction": "BUY FUTURES",
+        "lifecycleState": "ENTERED",
+        "entryZone": "₹403.90 – ₹405.11",
+        "doNotChaseBeyond": 405.73,
+        "stopLoss": 402.47,
+        "target1": 407.56,
+        "target2": 409.59,
+        "riskPerLotInr": 5892.75,
+        "validUntil": "2026-12-10T01:59:04.000Z"
+      }
+    },
+    {
+      "seqId": "1796865845622-53119o",
+      "timestamp": "2026-12-10T01:24:05.622Z",
+      "timestampIst": "06:54:05 am IST",
+      "eventType": "SIGNAL_PUBLISHED",
+      "actor": "system",
+      "dedupeKey": "PUB:MV-20261210-O3-BANKNIFTY26DECFUT-BUY-414",
+      "payload": {
+        "tipId": "MV-20261210-O3-BANKNIFTY26DECFUT-BUY-414",
+        "origin": "LIVE_FUTURES_ANALYSIS",
+        "symbol": "BANKNIFTY26DECFUT",
+        "direction": "BUY FUTURES",
+        "lifecycleState": "ENTERED",
+        "entryZone": "₹64,443.45 – ₹64,562.63",
+        "doNotChaseBeyond": 64605.53,
+        "stopLoss": 64244.88,
+        "target1": 64890.28,
+        "target2": 65122.62,
+        "riskPerLotInr": 8835.6,
+        "validUntil": "2026-12-10T01:59:04.000Z"
+      }
+    }
+  ]
+}
